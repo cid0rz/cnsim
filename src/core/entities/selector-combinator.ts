@@ -1,195 +1,134 @@
-import { BaseEntity, Direction, SimulationContext } from './base-entity.js';
-import { ConnectorDef, WireConnectorId } from '../graph/connector.js';
-import {
-  SignalID,
-  SignalMap,
-  createSignalMap,
-  setSignal,
-  getSignal,
-  signalMapEntries
-} from '../types/signal.js';
-import { SignalNetworkSelection } from './arithmetic-combinator.js';
+import { CombinatorBase, Direction, SimulationContext, sigLabel } from './base-entity.js';
+import { SignalID, SignalMap, createSignalMap, setKey, signalKey, sortedKeys, compareSignalKeys } from '../types/signal.js';
+import { ITEM_STACK_SIZES } from '../types/signal-catalog.js';
 
-export type SelectorMode = 'select' | 'count' | 'random' | 'stack_size';
+/** Selector operations supported by the simulator (names match Factorio blueprints). */
+export type SelectorMode = 'select' | 'count' | 'random' | 'stack-size' | 'quality-transfer';
 
+/** Mirrors Factorio's SelectorCombinatorParameters (subset). */
 export interface SelectorParameters {
-  mode: SelectorMode;
-  // Select mode
-  sort_ascending?: boolean;
-  index_constant?: number; // 0 or 1-based index
+  operation: SelectorMode;
+  /** select: true = sort descending (index 0 is the largest). Factorio default true. */
+  select_max?: boolean;
+  /** select: 0-based index. */
+  index_constant?: number;
   index_signal?: SignalID;
-
-  // Count mode
-  count_output_signal?: SignalID;
-
-  // Random mode
-  random_update_interval?: number; // in ticks
-
-  // Stack size mode
-  stack_size_input_signal?: SignalID;
-  stack_size_output_signal?: SignalID;
-
-  // Output signal
-  output_signal?: SignalID;
-  signal_networks?: SignalNetworkSelection;
+  /** count: signal that receives the number of distinct inputs. */
+  count_signal?: SignalID;
+  /** random: ticks between picks (0/1 = every tick). */
+  random_update_interval?: number;
+  /** quality-transfer (static): output this signal with the given quality. */
+  quality_destination_signal?: SignalID;
+  quality_source_static?: string;
 }
 
-// Built-in item stack sizes for stack_size mode
-export const ITEM_STACK_SIZES: Record<string, number> = {
-  'iron-plate': 100,
-  'copper-plate': 100,
-  'steel-plate': 100,
-  'iron-ore': 50,
-  'copper-ore': 50,
-  'coal': 50,
-  'stone': 50,
-  'wood': 100,
-  'electronic-circuit': 200,
-  'advanced-circuit': 200,
-  'processing-unit': 100,
-  'transport-belt': 100,
-  'inserter': 50,
-  'pipe': 100,
-  'automation-science-pack': 200,
-  'logistic-science-pack': 200,
-  'chemical-science-pack': 200,
-  'production-science-pack': 200,
-  'utility-science-pack': 200,
-  'space-science-pack': 200
-};
-
-export class SelectorCombinator extends BaseEntity {
+/**
+ * Selector combinator (Factorio 2.0). Sorting is by value with a deterministic
+ * signal-order tie break; input values are passed through unchanged.
+ */
+export class SelectorCombinator extends CombinatorBase {
+  readonly kind = 'selector' as const;
   public params: SelectorParameters;
-  private lastRandomTick = -1;
-  private currentRandomSignal: { signal: SignalID; count: number } | null = null;
+  private lastRandomTick = -Infinity;
+  private randomKey: string | undefined;
 
-  constructor(
-    id: number,
-    position: { x: number; y: number },
-    direction: Direction = 0,
-    params?: SelectorParameters
-  ) {
+  constructor(id: number, position: { x: number; y: number }, direction: Direction = 0, params?: Partial<SelectorParameters>) {
     super(id, 'selector-combinator', position, direction);
-    this.params = params ?? {
-      mode: 'select',
-      sort_ascending: false,
-      index_constant: 1,
-      output_signal: undefined,
-      signal_networks: { red: true, green: true }
-    };
-  }
-
-  public getConnectors(): ConnectorDef[] {
-    return [
-      {
-        connectorId: WireConnectorId.CombinatorInputRed,
-        color: 'red',
-        portType: 'input',
-        label: 'Input Red'
-      },
-      {
-        connectorId: WireConnectorId.CombinatorInputGreen,
-        color: 'green',
-        portType: 'input',
-        label: 'Input Green'
-      },
-      {
-        connectorId: WireConnectorId.CombinatorOutputRed,
-        color: 'red',
-        portType: 'output',
-        label: 'Output Red'
-      },
-      {
-        connectorId: WireConnectorId.CombinatorOutputGreen,
-        color: 'green',
-        portType: 'output',
-        label: 'Output Green'
-      }
-    ];
-  }
-
-  protected getDefaultInputConnectorIds(): { red?: number; green?: number } {
-    return {
-      red: WireConnectorId.CombinatorInputRed,
-      green: WireConnectorId.CombinatorInputGreen
-    };
+    this.params = { operation: 'select', select_max: true, index_constant: 0, ...params };
   }
 
   public evaluate(ctx: SimulationContext): void {
-    const outputs = createSignalMap();
-    const inputSignals = this.getInputSignals(ctx, 'both').combined;
-    const entries = signalMapEntries(inputSignals);
+    this.emit(this.compute(ctx));
+  }
 
-    switch (this.params.mode) {
-      case 'count': {
-        const outSig = this.params.output_signal ?? this.params.count_output_signal;
-        if (outSig) {
-          setSignal(outputs, outSig, entries.length);
-        }
-        break;
-      }
+  public compute(ctx: SimulationContext): SignalMap {
+    const p = this.params;
+    const out = createSignalMap();
+    const inputs = this.readMerged(ctx);
+    const keys = sortedKeys(inputs);
 
+    switch (p.operation) {
       case 'select': {
-        if (entries.length > 0) {
-          // Sort by signal count
-          const ascending = this.params.sort_ascending ?? false;
-          entries.sort((a, b) => (ascending ? a.count - b.count : b.count - a.count));
-
-          // Determine index
-          let idx = this.params.index_constant ?? 1;
-          if (this.params.index_signal) {
-            idx = getSignal(inputSignals, this.params.index_signal);
-          }
-
-          // Factorio 1-based indexing (idx=0 or 1 picks top item)
-          const targetIdx = Math.max(0, idx <= 0 ? 0 : idx - 1);
-          if (targetIdx < entries.length) {
-            const picked = entries[targetIdx];
-            const outSig = this.params.output_signal ?? picked.signal;
-            setSignal(outputs, outSig, picked.count);
-          }
+        if (keys.length === 0) break;
+        const desc = p.select_max ?? true;
+        const sorted = [...keys].sort((a, b) => {
+          const d = desc ? inputs[b] - inputs[a] : inputs[a] - inputs[b];
+          return d !== 0 ? d : compareSignalKeys(a, b);
+        });
+        const idx = p.index_signal ? inputs[signalKey(p.index_signal)] ?? 0 : p.index_constant ?? 0;
+        if (sorted.length === 1) {
+          setKey(out, sorted[0], inputs[sorted[0]]); // a single input is always passed through
+        } else if (idx >= 0 && idx < sorted.length) {
+          setKey(out, sorted[idx], inputs[sorted[idx]]);
         }
         break;
       }
-
+      case 'count': {
+        if (p.count_signal) setKey(out, signalKey(p.count_signal), keys.length);
+        break;
+      }
       case 'random': {
-        const interval = this.params.random_update_interval ?? 60;
-        if (entries.length > 0) {
-          if (
-            this.lastRandomTick === -1 ||
-            ctx.tickNumber - this.lastRandomTick >= interval ||
-            !this.currentRandomSignal
-          ) {
-            this.lastRandomTick = ctx.tickNumber;
-            const randIdx = Math.floor(Math.random() * entries.length);
-            this.currentRandomSignal = entries[randIdx];
-          }
-          if (this.currentRandomSignal) {
-            const outSig = this.params.output_signal ?? this.currentRandomSignal.signal;
-            // Get current count from input if present
-            const count = getSignal(inputSignals, this.currentRandomSignal.signal);
-            if (count !== 0) {
-              setSignal(outputs, outSig, count);
-            }
-          }
-        } else {
-          this.currentRandomSignal = null;
+        if (keys.length === 0) {
+          this.randomKey = undefined;
+          break;
+        }
+        const interval = Math.max(1, p.random_update_interval ?? 1);
+        if (this.randomKey === undefined || inputs[this.randomKey] === undefined || ctx.tick - this.lastRandomTick >= interval) {
+          this.randomKey = keys[Math.floor(ctx.random() * keys.length)];
+          this.lastRandomTick = ctx.tick;
+        }
+        setKey(out, this.randomKey, inputs[this.randomKey]);
+        break;
+      }
+      case 'stack-size': {
+        for (const k of keys) {
+          const [type, name] = k.split(':');
+          if (type !== 'item') continue;
+          const size = ITEM_STACK_SIZES[name];
+          if (size) setKey(out, k, size);
         }
         break;
       }
-
-      case 'stack_size': {
-        const inSig = this.params.stack_size_input_signal;
-        const outSig = this.params.output_signal ?? this.params.stack_size_output_signal;
-        if (inSig && outSig) {
-          const stackSize = ITEM_STACK_SIZES[inSig.name] ?? 50;
-          setSignal(outputs, outSig, stackSize);
-        }
+      case 'quality-transfer': {
+        const dst = p.quality_destination_signal;
+        if (!dst) break;
+        const v = inputs[signalKey({ ...dst, quality: undefined })];
+        if (v !== undefined) setKey(out, signalKey({ ...dst, quality: p.quality_source_static }), v);
         break;
       }
     }
+    return out;
+  }
 
-    this.nextTickOutputs.set(WireConnectorId.CombinatorOutputRed, outputs);
-    this.nextTickOutputs.set(WireConnectorId.CombinatorOutputGreen, outputs);
+  public resetSimulationState(): void {
+    super.resetSimulationState();
+    this.lastRandomTick = -Infinity;
+    this.randomKey = undefined;
+  }
+
+  public saveState(): unknown {
+    return { t: this.lastRandomTick, k: this.randomKey };
+  }
+
+  public loadState(state: any): void {
+    if (!state) return;
+    this.lastRandomTick = state.t;
+    this.randomKey = state.k;
+  }
+
+  public summary(): string {
+    const p = this.params;
+    switch (p.operation) {
+      case 'select':
+        return `${p.select_max ?? true ? 'max' : 'min'}[${p.index_signal ? sigLabel(p.index_signal) : p.index_constant ?? 0}]`;
+      case 'count':
+        return `count → ${sigLabel(p.count_signal)}`;
+      case 'random':
+        return `random/${p.random_update_interval ?? 1}t`;
+      case 'stack-size':
+        return 'stack size';
+      case 'quality-transfer':
+        return `quality → ${p.quality_source_static ?? 'normal'}`;
+    }
   }
 }

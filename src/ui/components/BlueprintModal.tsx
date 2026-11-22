@@ -1,285 +1,157 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { SimulationWorld } from '../../core/engine/simulation-world.js';
-import { ConstantCombinator } from '../../core/entities/constant-combinator.js';
-import { DeciderCombinator } from '../../core/entities/decider-combinator.js';
-import { SmallLamp } from '../../core/entities/small-lamp.js';
-import { X, Copy, Check, Upload, Download, Sparkles } from 'lucide-react';
+import { decodeBlueprintString, extractBlueprints } from '../../core/blueprint/decoder.js';
+import { EXAMPLES, loadExample } from '../../minigame/examples.js';
+import { X, Copy, Check, Upload, Download, BookOpen } from 'lucide-react';
 
-interface BlueprintModalProps {
+interface Props {
   world: SimulationWorld;
   isOpen: boolean;
+  initialTab?: Tab;
   onClose: () => void;
-  onLoaded: () => void;
+  onBeforeChange: () => void;
+  onLoaded: (warnings: string[]) => void;
 }
 
-export const BlueprintModal: React.FC<BlueprintModalProps> = ({
-  world,
-  isOpen,
-  onClose,
-  onLoaded
-}) => {
-  const [tab, setTab] = useState<'import' | 'export' | 'presets'>('import');
-  const [importString, setImportString] = useState('');
-  const [exportString, setExportString] = useState('');
+type Tab = 'import' | 'export' | 'examples';
+
+export const BlueprintModal: React.FC<Props> = ({ world, isOpen, initialTab = 'import', onClose, onBeforeChange, onLoaded }) => {
+  const [tab, setTab] = useState<Tab>(initialTab);
+  const [text, setText] = useState('');
+  const [label, setLabel] = useState('CNSim circuit');
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [bookIndex, setBookIndex] = useState(0);
+
+  React.useEffect(() => {
+    if (isOpen) {
+      setTab(initialTab);
+      setError(null);
+    }
+  }, [isOpen, initialTab]);
+
+  const choices = useMemo(() => {
+    if (!text.trim()) return [];
+    try {
+      return extractBlueprints(decodeBlueprintString(text));
+    } catch {
+      return [];
+    }
+  }, [text]);
+
+  const exportString = useMemo(() => (isOpen && tab === 'export' ? world.exportBlueprint(label) : ''), [isOpen, tab, label, world.revision]);
 
   if (!isOpen) return null;
 
-  const handleOpenExport = () => {
-    setTab('export');
+  const doImport = () => {
     try {
-      const bp = world.exportBlueprint('CNSim Circuit');
-      setExportString(bp);
+      if (!text.trim()) throw new Error('Paste a blueprint string first.');
+      decodeBlueprintString(text); // validate before touching the board
+      onBeforeChange();
+      const warnings = world.loadBlueprint(text, bookIndex);
       setError(null);
-    } catch (err: any) {
-      setError(err.message || 'Failed to export blueprint');
-    }
-  };
-
-  const handleImport = () => {
-    try {
-      if (!importString.trim()) {
-        setError('Please paste a blueprint string first.');
-        return;
-      }
-      world.loadBlueprint(importString);
-      setError(null);
-      onLoaded();
+      onLoaded(warnings);
       onClose();
-    } catch (err: any) {
-      setError(`Import failed: ${err.message || 'Invalid blueprint string'}`);
+    } catch (e: any) {
+      setError(e?.message ?? 'Invalid blueprint string');
     }
   };
 
-  const handleCopy = () => {
-    navigator.clipboard.writeText(exportString);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
-  };
-
-  const loadPreset = (presetKey: string) => {
-    if (presetKey === 'clock') {
-      world.reset();
-      const c1 = world.getNextEntityId();
-      const c2 = world.getNextEntityId();
-      const pole = world.getNextEntityId();
-
-      const pulse = new ConstantCombinator(
-        c1,
-        { x: 3, y: 5 },
-        0,
-        [{ enabled: true, filters: [{ signal: { type: 'virtual', name: 'signal-dot' }, count: 1 }] }]
-      );
-      const decider = new DeciderCombinator(
-        c2,
-        { x: 6, y: 5 },
-        0,
-        {
-          conditions: [
-            {
-              first_signal: { type: 'virtual', name: 'signal-T' },
-              comparator: '<',
-              second_constant: 60
-            }
-          ],
-          outputs: [
-            {
-              signal: { type: 'virtual', name: 'signal-T' },
-              copy_count_from_input: true
-            }
-          ]
-        }
-      );
-      const lamp = new SmallLamp(
-        pole,
-        { x: 9, y: 5 },
-        0,
-        {
-          first_signal: { type: 'virtual', name: 'signal-T' },
-          comparator: '>',
-          second_constant: 0
-        }
-      );
-
-      world.addEntity(pulse);
-      world.addEntity(decider);
-      world.addEntity(lamp);
-
-      world.addWire(c1, 1, c2, 1, 'green');
-      world.addWire(c2, 3, c2, 1, 'red');
-      world.addWire(c2, 3, pole, 1, 'red');
-    } else if (presetKey === 'latch') {
-      world.reset();
-      const d1 = world.getNextEntityId();
-      const setInput = world.getNextEntityId();
-      const rstInput = world.getNextEntityId();
-      const outLamp = world.getNextEntityId();
-
-      const setCC = new ConstantCombinator(setInput, { x: 2, y: 3 }, 0, [
-        { enabled: true, filters: [] }
-      ]);
-      setCC.customName = 'Set Input (Pulse S=1)';
-
-      const rstCC = new ConstantCombinator(rstInput, { x: 2, y: 7 }, 0, [
-        { enabled: true, filters: [] }
-      ]);
-      rstCC.customName = 'Reset Input (Pulse R=1)';
-
-      const latchDecider = new DeciderCombinator(d1, { x: 6, y: 5 }, 0, {
-        conditions: [
-          {
-            first_signal: { type: 'virtual', name: 'signal-S' },
-            comparator: '>',
-            second_signal: { type: 'virtual', name: 'signal-R' }
-          }
-        ],
-        outputs: [
-          {
-            signal: { type: 'virtual', name: 'signal-S' },
-            copy_count_from_input: false,
-            constant: 1
-          }
-        ]
-      });
-
-      const lamp = new SmallLamp(outLamp, { x: 9, y: 5 }, 0, {
-        first_signal: { type: 'virtual', name: 'signal-S' },
-        comparator: '>',
-        second_constant: 0
-      });
-
-      world.addEntity(setCC);
-      world.addEntity(rstCC);
-      world.addEntity(latchDecider);
-      world.addEntity(lamp);
-
-      world.addWire(setInput, 1, d1, 1, 'green');
-      world.addWire(rstInput, 1, d1, 1, 'green');
-      world.addWire(d1, 3, d1, 1, 'red');
-      world.addWire(d1, 3, outLamp, 1, 'red');
-    }
-
-    world.aggregateWireNetworks();
-    onLoaded();
-    onClose();
-  };
+  const tabBtn = (t: Tab, icon: React.ReactNode, l: string) => (
+    <button
+      onClick={() => setTab(t)}
+      className={`flex items-center gap-1.5 px-3 py-2 text-xs border-b-2 ${tab === t ? 'border-amber-500 text-amber-300' : 'border-transparent text-zinc-400 hover:text-zinc-200'}`}
+    >
+      {icon} {l}
+    </button>
+  );
 
   return (
-    <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4 font-sans text-zinc-100">
-      <div className="bg-zinc-900 border-2 border-zinc-700 rounded-lg shadow-2xl max-w-xl w-full flex flex-col overflow-hidden">
-        {/* Header Tabs */}
-        <div className="bg-zinc-800 border-b border-zinc-700 px-4 py-2 flex items-center justify-between">
-          <div className="flex gap-2">
-            <button
-              onClick={() => {
-                setTab('import');
-                setError(null);
-              }}
-              className={`px-3 py-1.5 rounded text-xs font-bold transition flex items-center gap-1.5 ${
-                tab === 'import' ? 'bg-amber-600 text-zinc-900' : 'text-zinc-400 hover:bg-zinc-700'
-              }`}
-            >
-              <Upload className="w-3.5 h-3.5" /> Import
-            </button>
-            <button
-              onClick={handleOpenExport}
-              className={`px-3 py-1.5 rounded text-xs font-bold transition flex items-center gap-1.5 ${
-                tab === 'export' ? 'bg-amber-600 text-zinc-900' : 'text-zinc-400 hover:bg-zinc-700'
-              }`}
-            >
-              <Download className="w-3.5 h-3.5" /> Export
-            </button>
-            <button
-              onClick={() => {
-                setTab('presets');
-                setError(null);
-              }}
-              className={`px-3 py-1.5 rounded text-xs font-bold transition flex items-center gap-1.5 ${
-                tab === 'presets' ? 'bg-amber-600 text-zinc-900' : 'text-zinc-400 hover:bg-zinc-700'
-              }`}
-            >
-              <Sparkles className="w-3.5 h-3.5" /> Presets
-            </button>
-          </div>
-          <button onClick={onClose} className="p-1 rounded text-zinc-400 hover:text-zinc-100 hover:bg-zinc-700">
+    <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="bg-zinc-900 border border-zinc-600 rounded-lg shadow-2xl w-full max-w-2xl flex flex-col text-zinc-100 max-h-[88vh]">
+        <div className="flex items-center border-b border-zinc-700 px-2">
+          {tabBtn('import', <Upload className="w-3.5 h-3.5" />, 'Import')}
+          {tabBtn('export', <Download className="w-3.5 h-3.5" />, 'Export')}
+          {tabBtn('examples', <BookOpen className="w-3.5 h-3.5" />, 'Examples')}
+          <div className="flex-1" />
+          <button onClick={onClose} className="p-1 rounded hover:bg-zinc-700 text-zinc-400">
             <X className="w-4 h-4" />
           </button>
         </div>
-
-        {/* Content */}
-        <div className="p-4 space-y-3">
-          {error && (
-            <div className="p-2.5 bg-red-950/60 border border-red-800 rounded text-red-300 text-xs">
-              {error}
-            </div>
-          )}
-
+        <div className="p-4 overflow-y-auto text-xs space-y-3">
           {tab === 'import' && (
-            <div className="space-y-3">
-              <label className="text-xs text-zinc-300 block">
-                Paste Factorio Blueprint String (starts with <code className="text-amber-400">0e...</code> or raw JSON):
-              </label>
-              <textarea
-                value={importString}
-                onChange={(e) => setImportString(e.target.value)}
-                rows={8}
-                placeholder="0eNq1WduOozgQ/Jc8hwW4eW75j0ajvQCk6m1N2mO4e7R4899HwtjTnbYQ..."
-                className="w-full bg-zinc-950 border border-zinc-700 rounded p-2 text-xs font-mono text-zinc-200 focus:outline-none focus:border-amber-500 break-all resize-none"
-              />
-              <button
-                onClick={handleImport}
-                className="w-full py-2 bg-amber-600 hover:bg-amber-500 text-zinc-900 font-bold rounded text-xs shadow transition flex items-center justify-center gap-1.5"
-              >
-                <Upload className="w-4 h-4" /> Load Circuit into Simulator
-              </button>
-            </div>
-          )}
-
-          {tab === 'export' && (
-            <div className="space-y-3">
-              <label className="text-xs text-zinc-300 block">
-                Factorio 2.0 Blueprint String (Ready to paste into real Factorio with Ctrl+V):
-              </label>
-              <textarea
-                readOnly
-                value={exportString}
-                rows={8}
-                className="w-full bg-zinc-950 border border-zinc-700 rounded p-2 text-xs font-mono text-zinc-300 focus:outline-none break-all resize-none select-all"
-              />
-              <button
-                onClick={handleCopy}
-                className="w-full py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded text-xs shadow transition flex items-center justify-center gap-1.5"
-              >
-                {copied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
-                {copied ? 'Copied to Clipboard!' : 'Copy Blueprint to Clipboard'}
-              </button>
-            </div>
-          )}
-
-          {tab === 'presets' && (
-            <div className="space-y-2">
-              <p className="text-xs text-zinc-400 mb-2">
-                Click a verified circuit archetype to immediately load and simulate it:
+            <>
+              <p className="text-zinc-400">
+                Paste a blueprint string from Factorio (2.0 or 1.1) or raw blueprint JSON. Combinators, constant combinators, lamps, display panels, chests,
+                poles and radars are simulated; other entities are kept as wire junctions.
               </p>
-              <div
-                onClick={() => loadPreset('clock')}
-                className="p-3 bg-zinc-800/80 hover:bg-zinc-750 border border-zinc-700 rounded cursor-pointer transition hover:border-amber-500"
-              >
-                <div className="font-bold text-xs text-amber-400">60-Tick Clock (1 Hz Oscillator)</div>
-                <div className="text-[11px] text-zinc-400">
-                  Loops T = T + 1 using a Decider condition T &lt; 60 to create a continuous 1-second pulse generator.
-                </div>
+              <textarea
+                value={text}
+                onChange={(e) => setText(e.target.value)}
+                placeholder="0eNq..."
+                spellCheck={false}
+                className="w-full h-40 bg-zinc-950 border border-zinc-700 rounded p-2 font-mono text-[11px] outline-none focus:border-amber-500"
+              />
+              {choices.length > 1 && (
+                <label className="flex items-center gap-2 text-zinc-300">
+                  Blueprint book entry:
+                  <select value={bookIndex} onChange={(e) => setBookIndex(Number(e.target.value))} className="bg-zinc-800 border border-zinc-700 rounded px-2 py-1">
+                    {choices.map((c, i) => (
+                      <option key={i} value={i}>
+                        {c.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              {choices.length === 1 && <p className="text-emerald-400">Found: {choices[0].label} ({choices[0].data.entities?.length ?? 0} entities)</p>}
+              {error && <p className="text-red-400">{error}</p>}
+              <div className="flex justify-end">
+                <button onClick={doImport} className="px-4 py-1.5 rounded bg-amber-600 hover:bg-amber-500 text-zinc-950 font-semibold">
+                  Import (replaces board)
+                </button>
               </div>
-              <div
-                onClick={() => loadPreset('latch')}
-                className="p-3 bg-zinc-800/80 hover:bg-zinc-750 border border-zinc-700 rounded cursor-pointer transition hover:border-amber-500"
-              >
-                <div className="font-bold text-xs text-amber-400">RS-Latch (Bistable Memory Cell)</div>
-                <div className="text-[11px] text-zinc-400">
-                  Maintains its state (S=1) when pulsed by Set until Reset (R=1) arrives. Essential for accumulator backup power.
-                </div>
+            </>
+          )}
+          {tab === 'export' && (
+            <>
+              <label className="flex items-center gap-2 text-zinc-300">
+                Label
+                <input value={label} onChange={(e) => setLabel(e.target.value)} className="flex-1 bg-zinc-800 border border-zinc-700 rounded px-2 py-1" />
+              </label>
+              <textarea readOnly value={exportString} onFocus={(e) => e.target.select()} className="w-full h-40 bg-zinc-950 border border-zinc-700 rounded p-2 font-mono text-[11px]" />
+              <p className="text-zinc-500">Factorio 2.0 blueprint string. Paste it in game with Ctrl+V or the blueprint library “Import string” button. Chest contents are not part of blueprints.</p>
+              <div className="flex justify-end gap-2">
+                <button
+                  onClick={() => {
+                    navigator.clipboard?.writeText(exportString);
+                    setCopied(true);
+                    setTimeout(() => setCopied(false), 1500);
+                  }}
+                  className="flex items-center gap-1.5 px-4 py-1.5 rounded bg-amber-600 hover:bg-amber-500 text-zinc-950 font-semibold"
+                >
+                  {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />} {copied ? 'Copied' : 'Copy'}
+                </button>
               </div>
+            </>
+          )}
+          {tab === 'examples' && (
+            <div className="space-y-2">
+              {EXAMPLES.map((ex) => (
+                <button
+                  key={ex.id}
+                  onClick={() => {
+                    onBeforeChange();
+                    loadExample(world, ex);
+                    onLoaded([]);
+                    onClose();
+                  }}
+                  className="w-full text-left p-3 rounded border border-zinc-700 bg-zinc-800/50 hover:bg-zinc-800 hover:border-amber-600/60"
+                >
+                  <div className="font-semibold text-sm">{ex.title}</div>
+                  <div className="text-zinc-400 mt-0.5">{ex.description}</div>
+                </button>
+              ))}
             </div>
           )}
         </div>

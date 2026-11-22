@@ -1,181 +1,147 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { SimulationWorld } from '../../core/engine/simulation-world.js';
-import { PUZZLE_LEVELS, PuzzleLevel } from '../../minigame/puzzle-definitions.js';
-import { Trophy, CheckCircle, AlertTriangle, Lightbulb, Play, RotateCcw, ChevronRight } from 'lucide-react';
+import { PUZZLE_LEVELS, setupLevel, runLevelTest, TestReport } from '../../minigame/puzzle-definitions.js';
+import { CheckCircle2, XCircle, Lightbulb, Play, RotateCcw, Trophy } from 'lucide-react';
 
-interface MinigamePanelProps {
+interface Props {
   world: SimulationWorld;
+  onBeforeChange: () => void;
   onLevelLoaded: () => void;
+  activeLevel: string | null;
+  setActiveLevel: (id: string | null) => void;
 }
 
-export const MinigamePanel: React.FC<MinigamePanelProps> = ({ world, onLevelLoaded }) => {
-  const [currentLevelIdx, setCurrentLevelIdx] = useState(0);
-  const [showHint, setShowHint] = useState(false);
-  const [testing, setTesting] = useState(false);
-  const [testResult, setTestResult] = useState<{ passed: boolean; message: string } | null>(null);
+const STORAGE_KEY = 'cnsim.solved';
 
-  const level = PUZZLE_LEVELS[currentLevelIdx];
+function loadSolved(): string[] {
+  try {
+    return JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '[]');
+  } catch {
+    return [];
+  }
+}
 
-  const handleLoadLevel = (idx: number) => {
-    setCurrentLevelIdx(idx);
-    setShowHint(false);
-    setTestResult(null);
-    const targetLevel = PUZZLE_LEVELS[idx];
-    targetLevel.setupWorld(world);
-    world.aggregateWireNetworks();
+export const MinigamePanel: React.FC<Props> = ({ world, onBeforeChange, onLevelLoaded, activeLevel, setActiveLevel }) => {
+  const [solved, setSolved] = useState<string[]>(loadSolved);
+  const [hintsShown, setHintsShown] = useState(0);
+  const [report, setReport] = useState<TestReport | null>(null);
+  const level = PUZZLE_LEVELS.find((l) => l.id === activeLevel) ?? null;
+
+  useEffect(() => {
+    setHintsShown(0);
+    setReport(null);
+  }, [activeLevel]);
+
+  const start = (id: string) => {
+    const lvl = PUZZLE_LEVELS.find((l) => l.id === id)!;
+    if (world.entities.size > 0 && !confirm('Load this challenge? The current board will be replaced (Ctrl+Z restores it).')) return;
+    onBeforeChange();
+    setupLevel(world, lvl);
+    setActiveLevel(id);
     onLevelLoaded();
   };
 
-  const handleVerify = async () => {
-    setTesting(true);
-    setTestResult(null);
-    try {
-      const res = await level.runValidation(world);
-      if (res.passed) {
-        setTestResult({
-          passed: true,
-          message: 'Success! Your circuit passed all validation test vectors!'
-        });
-      } else {
-        setTestResult({
-          passed: false,
-          message: res.error || 'Verification failed. Review the objective.'
-        });
+  const verify = () => {
+    if (!level) return;
+    const r = runLevelTest(world, level);
+    setReport(r);
+    if (r.passed && !solved.includes(level.id)) {
+      const next = [...solved, level.id];
+      setSolved(next);
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        /* ignore */
       }
-    } catch (err: any) {
-      setTestResult({
-        passed: false,
-        message: err.message || 'An error occurred during verification.'
-      });
-    } finally {
-      setTesting(false);
-      onLevelLoaded();
     }
   };
 
-  const handleNextLevel = () => {
-    if (currentLevelIdx < PUZZLE_LEVELS.length - 1) {
-      handleLoadLevel(currentLevelIdx + 1);
-    }
-  };
+  const idx = level ? PUZZLE_LEVELS.indexOf(level) : -1;
 
   return (
-    <div className="w-80 bg-zinc-900 border-l border-zinc-800 p-4 flex flex-col font-sans text-zinc-100 overflow-y-auto">
-      {/* Header */}
-      <div className="flex items-center gap-2 pb-3 border-b border-zinc-800">
-        <Trophy className="w-5 h-5 text-amber-500" />
-        <div>
-          <h2 className="text-sm font-bold uppercase tracking-wider text-amber-400">
-            Factorio Logic Lab
-          </h2>
-          <p className="text-[11px] text-zinc-400">Circuit Engineering Challenges</p>
-        </div>
+    <div className="p-3 space-y-3 text-zinc-100">
+      <div className="flex items-center gap-2">
+        <Trophy className="w-4 h-4 text-amber-400" />
+        <span className="text-xs font-semibold uppercase tracking-wider text-amber-300">Challenges</span>
+        <span className="text-[10px] text-zinc-500 ml-auto">
+          {solved.length}/{PUZZLE_LEVELS.length} solved
+        </span>
       </div>
-
-      {/* Level Selector */}
-      <div className="py-3">
-        <label className="text-xs text-zinc-400 block mb-1">Select Challenge:</label>
-        <div className="space-y-1">
-          {PUZZLE_LEVELS.map((lvl, idx) => (
-            <button
-              key={lvl.id}
-              onClick={() => handleLoadLevel(idx)}
-              className={`w-full text-left px-2.5 py-1.5 rounded text-xs transition flex items-center justify-between ${
-                idx === currentLevelIdx
-                  ? 'bg-amber-600 text-zinc-900 font-bold'
-                  : 'bg-zinc-800/80 hover:bg-zinc-750 text-zinc-300'
-              }`}
-            >
-              <span className="truncate">{lvl.title}</span>
-              <span className="text-[10px] uppercase font-mono opacity-80">{lvl.difficulty}</span>
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {/* Active Level Card */}
-      <div className="bg-zinc-950/70 p-3 rounded-lg border border-zinc-800 space-y-3 flex-1">
-        <div>
-          <span className="text-[10px] px-2 py-0.5 rounded bg-amber-500/20 text-amber-400 font-bold uppercase">
-            {level.difficulty}
-          </span>
-          <h3 className="font-bold text-sm text-zinc-100 mt-1">{level.title}</h3>
-        </div>
-
-        <p className="text-xs text-zinc-400 leading-relaxed">{level.description}</p>
-
-        {/* Objective Box */}
-        <div className="p-2.5 bg-zinc-900 rounded border border-zinc-700/80 space-y-1">
-          <span className="text-[10px] font-bold text-amber-400 uppercase tracking-wide block">
-            Objective:
-          </span>
-          <p className="text-xs text-zinc-200 font-medium">{level.objective}</p>
-        </div>
-
-        {/* Hint Dropdown */}
-        <div>
+      <div className="space-y-1">
+        {PUZZLE_LEVELS.map((l) => (
           <button
-            onClick={() => setShowHint(!showHint)}
-            className="flex items-center gap-1.5 text-xs text-zinc-400 hover:text-amber-400 transition"
-          >
-            <Lightbulb className="w-3.5 h-3.5 text-amber-500" />
-            <span>{showHint ? 'Hide Engineering Hint' : 'Show Engineering Hint'}</span>
-          </button>
-          {showHint && (
-            <p className="mt-1.5 text-xs text-amber-200/90 bg-amber-950/30 p-2 rounded border border-amber-900/50">
-              {level.hint}
-            </p>
-          )}
-        </div>
-
-        {/* Validation Result Banner */}
-        {testResult && (
-          <div
-            className={`p-3 rounded border text-xs ${
-              testResult.passed
-                ? 'bg-emerald-950/80 border-emerald-700 text-emerald-200'
-                : 'bg-red-950/80 border-red-800 text-red-200'
+            key={l.id}
+            onClick={() => start(l.id)}
+            className={`w-full text-left px-2 py-1.5 rounded border text-xs flex items-center gap-2 ${
+              l.id === activeLevel ? 'bg-amber-500/15 border-amber-500/60' : 'bg-zinc-800/50 border-zinc-800 hover:bg-zinc-800'
             }`}
           >
-            <div className="flex items-center gap-2 font-bold mb-1">
-              {testResult.passed ? (
-                <CheckCircle className="w-4 h-4 text-emerald-400" />
-              ) : (
-                <AlertTriangle className="w-4 h-4 text-red-400" />
-              )}
-              <span>{testResult.passed ? 'Objective Achieved!' : 'Validation Error'}</span>
-            </div>
-            <p className="text-[11px] leading-relaxed">{testResult.message}</p>
-          </div>
-        )}
-      </div>
-
-      {/* Action Buttons */}
-      <div className="pt-3 space-y-2">
-        <button
-          onClick={handleVerify}
-          disabled={testing}
-          className="w-full py-2 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-bold rounded text-xs shadow transition flex items-center justify-center gap-1.5"
-        >
-          <Play className="w-4 h-4" /> {testing ? 'Simulating Test Vectors...' : 'Verify Circuit'}
-        </button>
-
-        {testResult?.passed && currentLevelIdx < PUZZLE_LEVELS.length - 1 && (
-          <button
-            onClick={handleNextLevel}
-            className="w-full py-2 bg-amber-500 hover:bg-amber-400 text-zinc-950 font-bold rounded text-xs shadow transition flex items-center justify-center gap-1.5"
-          >
-            Next Level <ChevronRight className="w-4 h-4" />
+            {solved.includes(l.id) ? <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" /> : <span className="w-3.5 h-3.5 rounded-full border border-zinc-600 shrink-0" />}
+            <span className="flex-1 truncate">{l.title}</span>
+            <span className="text-[9px] text-zinc-500">{l.difficulty}</span>
           </button>
-        )}
-
-        <button
-          onClick={() => handleLoadLevel(currentLevelIdx)}
-          className="w-full py-1.5 bg-zinc-800 hover:bg-zinc-700 text-zinc-300 rounded text-xs transition flex items-center justify-center gap-1.5"
-        >
-          <RotateCcw className="w-3.5 h-3.5" /> Reset Challenge Level
-        </button>
+        ))}
       </div>
+
+      {level && (
+        <div className="border-t border-zinc-800 pt-3 space-y-3">
+          <div>
+            <h3 className="text-sm font-semibold">{level.title}</h3>
+            <p className="text-xs text-zinc-400 mt-1 leading-relaxed">{level.description}</p>
+          </div>
+          <div className="bg-amber-500/10 border border-amber-500/30 rounded p-2 text-xs text-amber-100 leading-relaxed">
+            <b>Goal:</b> {level.objective}
+          </div>
+          <p className="text-[11px] text-zinc-500">Yellow-outlined entities are fixtures: you can wire them but not move or delete them. Build the rest yourself.</p>
+          <div className="space-y-1">
+            {level.hints.slice(0, hintsShown).map((h, i) => (
+              <div key={i} className="text-[11px] text-sky-200 bg-sky-900/20 border border-sky-800/40 rounded px-2 py-1">
+                💡 {h}
+              </div>
+            ))}
+            {hintsShown < level.hints.length && (
+              <button onClick={() => setHintsShown(hintsShown + 1)} className="text-[11px] text-sky-300 hover:text-sky-200 flex items-center gap-1">
+                <Lightbulb className="w-3 h-3" /> Show hint ({hintsShown + 1}/{level.hints.length})
+              </button>
+            )}
+          </div>
+          <div className="flex gap-2">
+            <button onClick={verify} className="flex-1 flex items-center justify-center gap-1.5 py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold">
+              <Play className="w-3.5 h-3.5" /> Run tests
+            </button>
+            <button
+              onClick={() => {
+                if (!confirm('Reset this challenge? Your circuit will be removed (Ctrl+Z restores it).')) return;
+                onBeforeChange();
+                setupLevel(world, level);
+                setReport(null);
+                onLevelLoaded();
+              }}
+              title="Reset level"
+              className="px-2 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-300"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+            </button>
+          </div>
+          {report && (
+            <div className={`rounded border p-2 text-[11px] space-y-0.5 ${report.passed ? 'bg-emerald-900/20 border-emerald-700/50' : 'bg-red-900/20 border-red-800/50'}`}>
+              <div className="font-semibold mb-1">{report.passed ? '✅ All tests passed!' : '❌ Not yet'}</div>
+              {report.log.map((l, i) => (
+                <div key={i} className="flex gap-1.5">
+                  {l.ok ? <CheckCircle2 className="w-3 h-3 text-emerald-400 shrink-0 mt-0.5" /> : <XCircle className="w-3 h-3 text-red-400 shrink-0 mt-0.5" />}
+                  <span className={l.ok ? 'text-zinc-300' : 'text-red-200'}>{l.text}</span>
+                </div>
+              ))}
+              {report.passed && idx < PUZZLE_LEVELS.length - 1 && (
+                <button onClick={() => start(PUZZLE_LEVELS[idx + 1].id)} className="mt-2 w-full py-1 rounded bg-amber-600 hover:bg-amber-500 text-zinc-950 font-semibold">
+                  Next challenge →
+                </button>
+              )}
+            </div>
+          )}
+          <p className="text-[10px] text-zinc-600">Tests run on a copy of your board, so your simulation state is untouched.</p>
+        </div>
+      )}
     </div>
   );
 };

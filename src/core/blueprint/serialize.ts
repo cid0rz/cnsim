@@ -1,0 +1,442 @@
+/**
+ * Conversion between blueprint JSON (Factorio 1.1 and 2.0) and simulator entities.
+ *
+ * 2.0 format: root `wires: [[from_entity_number, from_connector_id, to_entity_number, to_connector_id]]`,
+ *             16-way directions, `constant` for decider/lamp right-hand constants, logistic sections.
+ * 1.1 format: per-entity `connections: { "1": {red:[{entity_id, circuit_id}], green:[..]}, "2": {...} }`,
+ *             8-way directions, constant combinator `filters`.
+ */
+import { BaseEntity, normalizeNetworks, exportNetworks } from '../entities/base-entity.js';
+import { ConstantCombinator, ConstantSection } from '../entities/constant-combinator.js';
+import { ArithmeticCombinator } from '../entities/arithmetic-combinator.js';
+import { DeciderCombinator, DeciderCondition, DeciderOutput } from '../entities/decider-combinator.js';
+import { SelectorCombinator, SelectorMode } from '../entities/selector-combinator.js';
+import { SmallLamp, LampColorMode } from '../entities/small-lamp.js';
+import { StorageChest } from '../entities/storage-chest.js';
+import { DisplayPanel, DisplayMessage } from '../entities/display-panel.js';
+import { GenericEntity } from '../entities/passive.js';
+import { createEntity } from '../entities/factory.js';
+import { CircuitCondition, normalizeComparator } from '../math/conditions.js';
+import { normalizeArithmeticOp } from '../math/int32.js';
+import { SignalID, normalizeSignal } from '../types/signal.js';
+import { WireColor, connectorColor } from '../graph/connector.js';
+import { isCombinatorName } from '../geometry.js';
+
+/** 2.0.28 encoded as major<<48 | minor<<32 | patch<<16 | build. */
+export const BLUEPRINT_VERSION_2_0 = 562949955256320;
+
+export interface BlueprintEntity {
+  entity_number: number;
+  name: string;
+  position: { x: number; y: number };
+  direction?: number;
+  control_behavior?: any;
+  connections?: any;
+  [key: string]: any;
+}
+
+export interface BlueprintData {
+  item?: string;
+  label?: string;
+  description?: string;
+  version?: number;
+  entities?: BlueprintEntity[];
+  wires?: number[][];
+  icons?: any[];
+  [key: string]: any;
+}
+
+export interface ImportedWire {
+  from: number;
+  fromConnector: number;
+  to: number;
+  toConnector: number;
+  color: WireColor;
+}
+
+export interface ImportResult {
+  entities: BaseEntity[];
+  wires: ImportedWire[];
+  warnings: string[];
+}
+
+export function blueprintMajorVersion(bp: BlueprintData): number {
+  if (typeof bp.version !== 'number') return bp.wires ? 2 : 1;
+  return Math.floor(bp.version / 2 ** 48);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Import
+// ---------------------------------------------------------------------------------------------
+
+function cond(raw: any): CircuitCondition {
+  return {
+    first_signal: normalizeSignal(raw?.first_signal),
+    second_signal: normalizeSignal(raw?.second_signal),
+    constant: raw?.constant ?? 0,
+    comparator: normalizeComparator(raw?.comparator)
+  };
+}
+
+/** Builds simulator entities from a blueprint. Entity ids are taken from `entity_number`. */
+export function importBlueprint(bp: BlueprintData): ImportResult {
+  const warnings: string[] = [];
+  const legacy = blueprintMajorVersion(bp) < 2;
+  const entities: BaseEntity[] = [];
+  const unsupported = new Set<string>();
+
+  for (const bpe of bp.entities ?? []) {
+    const dir = ((bpe.direction ?? 0) * (legacy ? 2 : 1)) % 16;
+    const pos = { x: bpe.position.x, y: bpe.position.y };
+    const entity = createEntity(bpe.name, bpe.entity_number, pos, dir);
+    const cb = bpe.control_behavior ?? {};
+    if (bpe.player_description) entity.customName = String(bpe.player_description).split('\n')[0];
+
+    if (entity instanceof ConstantCombinator) {
+      const sections: ConstantSection[] = [];
+      if (cb.sections?.sections) {
+        for (const s of cb.sections.sections) {
+          sections.push({
+            enabled: s.active !== false,
+            group: s.group,
+            multiplier: s.multiplier,
+            filters: (s.filters ?? [])
+              .map((f: any) => ({ signal: normalizeSignal(f), count: f.count ?? 0 }))
+              .filter((f: any) => f.signal)
+          });
+        }
+      } else if (cb.filters) {
+        sections.push({
+          enabled: true,
+          filters: cb.filters
+            .map((f: any) => ({ signal: normalizeSignal(f.signal), count: f.count ?? 0 }))
+            .filter((f: any) => f.signal)
+        });
+      }
+      if (sections.length) entity.sections = sections;
+      entity.enabled = cb.is_on !== false;
+      entity.commitOutputs();
+    } else if (entity instanceof ArithmeticCombinator) {
+      const a = cb.arithmetic_conditions ?? {};
+      entity.params = {
+        first_signal: normalizeSignal(a.first_signal),
+        first_constant: a.first_signal ? undefined : a.first_constant ?? 0,
+        first_signal_networks: normalizeNetworks(a.first_signal_networks),
+        operation: normalizeArithmeticOp(a.operation),
+        second_signal: normalizeSignal(a.second_signal),
+        // 1.1 used `constant` for the right-hand constant
+        second_constant: a.second_signal ? undefined : a.second_constant ?? a.constant ?? 0,
+        second_signal_networks: normalizeNetworks(a.second_signal_networks),
+        output_signal: normalizeSignal(a.output_signal)
+      };
+    } else if (entity instanceof DeciderCombinator) {
+      const d = cb.decider_conditions ?? {};
+      const conditions: DeciderCondition[] = [];
+      const outputs: DeciderOutput[] = [];
+      if (Array.isArray(d.conditions)) {
+        d.conditions.forEach((c: any, i: number) => {
+          conditions.push({
+            first_signal: normalizeSignal(c.first_signal),
+            first_signal_networks: normalizeNetworks(c.first_signal_networks),
+            comparator: normalizeComparator(c.comparator),
+            second_signal: normalizeSignal(c.second_signal),
+            second_signal_networks: normalizeNetworks(c.second_signal_networks),
+            constant: c.constant ?? 0,
+            compare_type: i === 0 ? undefined : c.compare_type === 'and' ? 'and' : 'or'
+          });
+        });
+        for (const o of d.outputs ?? []) {
+          outputs.push({
+            signal: normalizeSignal(o.signal),
+            copy_count_from_input: o.copy_count_from_input !== false,
+            constant: o.constant ?? 1,
+            networks: normalizeNetworks(o.networks)
+          });
+        }
+      } else if (d.first_signal || d.output_signal) {
+        // 1.1 single condition
+        conditions.push({
+          first_signal: normalizeSignal(d.first_signal),
+          comparator: normalizeComparator(d.comparator),
+          second_signal: normalizeSignal(d.second_signal),
+          constant: d.constant ?? 0
+        });
+        if (d.output_signal) {
+          outputs.push({ signal: normalizeSignal(d.output_signal), copy_count_from_input: d.copy_count_from_input !== false, constant: 1 });
+        }
+      }
+      entity.params = { conditions, outputs };
+    } else if (entity instanceof SelectorCombinator) {
+      const s = cb.selector_conditions ?? cb.parameters ?? cb;
+      entity.params = {
+        operation: (s.operation ?? 'select') as SelectorMode,
+        select_max: s.select_max !== false,
+        index_constant: s.index_constant ?? 0,
+        index_signal: normalizeSignal(s.index_signal),
+        count_signal: normalizeSignal(s.count_signal),
+        random_update_interval: s.random_update_interval ?? 0,
+        quality_destination_signal: normalizeSignal(s.quality_destination_signal),
+        quality_source_static: typeof s.quality_source_static === 'string' ? s.quality_source_static : s.quality_source_static?.name
+      };
+      if (!['select', 'count', 'random', 'stack-size', 'quality-transfer'].includes(entity.params.operation)) {
+        warnings.push(`Selector #${bpe.entity_number}: mode "${entity.params.operation}" is not simulated.`);
+      }
+    } else if (entity instanceof SmallLamp) {
+      entity.condition = cond(cb.circuit_condition);
+      entity.circuitEnableDisable = cb.circuit_enable_disable ?? (legacy || !!cb.circuit_condition);
+      entity.useColors = !!cb.use_colors;
+      const modes: LampColorMode[] = ['color_mapping', 'components', 'packed_rgb'];
+      if (typeof cb.color_mode === 'number') entity.colorMode = modes[cb.color_mode] ?? 'color_mapping';
+      else if (modes.includes(cb.color_mode)) entity.colorMode = cb.color_mode;
+      for (const k of ['red_signal', 'green_signal', 'blue_signal', 'rgb_signal'] as const) {
+        const s = normalizeSignal(cb[k]);
+        if (s) {
+          const prop = ({ red_signal: 'redSignal', green_signal: 'greenSignal', blue_signal: 'blueSignal', rgb_signal: 'rgbSignal' } as const)[k];
+          entity[prop] = s;
+        }
+      }
+    } else if (entity instanceof DisplayPanel) {
+      entity.staticText = bpe.text ?? '';
+      entity.staticIcon = normalizeSignal(bpe.icon);
+      entity.messages = (cb.parameters ?? []).map(
+        (p: any): DisplayMessage => ({ text: p.text ?? '', icon: normalizeSignal(p.icon), condition: p.condition ? cond(p.condition) : undefined })
+      );
+    } else if (entity instanceof StorageChest) {
+      // Blueprints do not store contents; chests start empty.
+    } else if (entity instanceof GenericEntity) {
+      const { entity_number, name, position, direction, connections, ...rest } = bpe;
+      entity.raw = rest;
+      unsupported.add(bpe.name);
+    }
+    entities.push(entity);
+  }
+
+  if (unsupported.size) {
+    warnings.push(`Not simulated (kept as wire junctions): ${Array.from(unsupported).join(', ')}`);
+  }
+
+  const byNumber = new Map(entities.map((e) => [e.id, e]));
+  const wires: ImportedWire[] = [];
+
+  if (Array.isArray(bp.wires)) {
+    for (const w of bp.wires) {
+      const [a, ca, b, cb2] = w;
+      const color = connectorColor(ca);
+      if (!color || connectorColor(cb2) !== color) continue; // copper / invalid
+      if (!byNumber.has(a) || !byNumber.has(b)) continue;
+      wires.push({ from: a, fromConnector: ca, to: b, toConnector: cb2, color });
+    }
+  }
+
+  // 1.1 connections
+  for (const bpe of bp.entities ?? []) {
+    if (!bpe.connections) continue;
+    const isComb = (n: number) => isCombinatorName(byNumber.get(n)?.name ?? '');
+    const connId = (entityNum: number, circuitId: number, color: WireColor) => {
+      const base = isComb(entityNum) && circuitId === 2 ? 3 : 1;
+      return color === 'red' ? base : base + 1;
+    };
+    for (const [circuitIdStr, data] of Object.entries<any>(bpe.connections)) {
+      const circuitId = parseInt(circuitIdStr, 10);
+      if (!(circuitId === 1 || circuitId === 2)) continue;
+      for (const color of ['red', 'green'] as WireColor[]) {
+        for (const t of data?.[color] ?? []) {
+          if (!byNumber.has(t.entity_id)) continue;
+          wires.push({
+            from: bpe.entity_number,
+            fromConnector: connId(bpe.entity_number, circuitId, color),
+            to: t.entity_id,
+            toConnector: connId(t.entity_id, t.circuit_id ?? 1, color),
+            color
+          });
+        }
+      }
+    }
+  }
+
+  return { entities, wires, warnings };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Export (always Factorio 2.0)
+// ---------------------------------------------------------------------------------------------
+
+function sig(s?: SignalID): any {
+  if (!s) return undefined;
+  const o: any = { name: s.name };
+  if (s.type !== 'item') o.type = s.type;
+  if (s.quality) o.quality = s.quality;
+  return o;
+}
+
+function condOut(c?: CircuitCondition): any {
+  if (!c) return undefined;
+  const o: any = { comparator: c.comparator };
+  if (c.first_signal) o.first_signal = sig(c.first_signal);
+  if (c.second_signal) o.second_signal = sig(c.second_signal);
+  else o.constant = c.constant ?? 0;
+  return o;
+}
+
+function clean<T extends Record<string, any>>(o: T): T {
+  for (const k of Object.keys(o)) if (o[k] === undefined) delete o[k];
+  return o;
+}
+
+export function exportEntityControl(entity: BaseEntity, bpe: BlueprintEntity): void {
+  if (entity instanceof ConstantCombinator) {
+    bpe.control_behavior = clean({
+      sections: {
+        sections: entity.sections.map((s, si) =>
+          clean({
+            index: si + 1,
+            filters: s.filters
+              .filter((f) => f.signal)
+              .map((f, i) =>
+                clean({
+                  index: i + 1,
+                  type: f.signal.type !== 'item' ? f.signal.type : undefined,
+                  name: f.signal.name,
+                  quality: f.signal.quality ?? 'normal',
+                  comparator: '=',
+                  count: f.count
+                })
+              ),
+            group: s.group,
+            multiplier: s.multiplier,
+            active: s.enabled ? undefined : false
+          })
+        )
+      },
+      is_on: entity.enabled ? undefined : false
+    });
+  } else if (entity instanceof ArithmeticCombinator) {
+    const p = entity.params;
+    bpe.control_behavior = {
+      arithmetic_conditions: clean({
+        first_signal: sig(p.first_signal),
+        first_constant: p.first_signal ? undefined : p.first_constant ?? 0,
+        first_signal_networks: p.first_signal ? exportNetworks(p.first_signal_networks) : undefined,
+        operation: p.operation,
+        second_signal: sig(p.second_signal),
+        second_constant: p.second_signal ? undefined : p.second_constant ?? 0,
+        second_signal_networks: p.second_signal ? exportNetworks(p.second_signal_networks) : undefined,
+        output_signal: sig(p.output_signal)
+      })
+    };
+  } else if (entity instanceof DeciderCombinator) {
+    bpe.control_behavior = {
+      decider_conditions: {
+        conditions: entity.params.conditions.map((c, i) =>
+          clean({
+            first_signal: sig(c.first_signal),
+            first_signal_networks: exportNetworks(c.first_signal_networks),
+            second_signal: sig(c.second_signal),
+            second_signal_networks: c.second_signal ? exportNetworks(c.second_signal_networks) : undefined,
+            constant: c.second_signal ? undefined : c.constant ?? 0,
+            comparator: c.comparator,
+            compare_type: i === 0 ? undefined : c.compare_type ?? 'or'
+          })
+        ),
+        outputs: entity.params.outputs
+          .filter((o) => o.signal)
+          .map((o) =>
+            clean({
+              signal: sig(o.signal),
+              copy_count_from_input: o.copy_count_from_input ? undefined : false,
+              constant: o.copy_count_from_input || (o.constant ?? 1) === 1 ? undefined : o.constant,
+              networks: o.copy_count_from_input ? exportNetworks(o.networks) : undefined
+            })
+          )
+      }
+    };
+  } else if (entity instanceof SelectorCombinator) {
+    const p = entity.params;
+    const o: any = { operation: p.operation };
+    if (p.operation === 'select') {
+      o.select_max = p.select_max ?? true;
+      if (p.index_signal) o.index_signal = sig(p.index_signal);
+      else o.index_constant = p.index_constant ?? 0;
+    } else if (p.operation === 'count') {
+      o.count_signal = sig(p.count_signal);
+    } else if (p.operation === 'random') {
+      o.random_update_interval = p.random_update_interval ?? 0;
+    } else if (p.operation === 'quality-transfer') {
+      o.quality_destination_signal = sig(p.quality_destination_signal);
+      o.quality_source_static = p.quality_source_static ?? 'normal';
+    }
+    bpe.control_behavior = clean(o);
+  } else if (entity instanceof SmallLamp) {
+    bpe.control_behavior = clean({
+      circuit_enable_disable: entity.circuitEnableDisable || undefined,
+      circuit_condition: condOut(entity.condition),
+      use_colors: entity.useColors || undefined,
+      color_mode: entity.useColors && entity.colorMode !== 'color_mapping' ? entity.colorMode : undefined
+    });
+  } else if (entity instanceof DisplayPanel) {
+    if (entity.staticText) bpe.text = entity.staticText;
+    if (entity.staticIcon) bpe.icon = sig(entity.staticIcon);
+    if (entity.messages.length) {
+      bpe.control_behavior = {
+        parameters: entity.messages.map((m) => clean({ text: m.text || undefined, icon: sig(m.icon), condition: condOut(m.condition) }))
+      };
+    }
+  } else if (entity instanceof GenericEntity) {
+    Object.assign(bpe, entity.raw);
+  }
+}
+
+export interface ExportOptions {
+  label?: string;
+  /** Keep simulator ids as entity_number (used for internal save/undo, not for the game). */
+  preserveIds?: boolean;
+  /** Include simulator-only data (chest contents, names, locks). */
+  includeSimState?: boolean;
+}
+
+export function exportBlueprint(
+  entities: BaseEntity[],
+  wires: { fromEntityId: number; fromConnectorId: number; toEntityId: number; toConnectorId: number }[],
+  opts: ExportOptions = {}
+): BlueprintData {
+  const numberOf = new Map<number, number>();
+  const sorted = [...entities].sort((a, b) => a.id - b.id);
+  sorted.forEach((e, i) => numberOf.set(e.id, opts.preserveIds ? e.id : i + 1));
+
+  const bpEntities: BlueprintEntity[] = sorted.map((e) => {
+    const bpe: BlueprintEntity = {
+      entity_number: numberOf.get(e.id)!,
+      name: e.name,
+      position: { x: e.position.x, y: e.position.y }
+    };
+    if (e.direction) bpe.direction = e.direction;
+    exportEntityControl(e, bpe);
+    if (e.customName) bpe.player_description = e.customName;
+    if (opts.includeSimState) {
+      const sim: any = {};
+      if (e.locked) sim.locked = true;
+      if (e instanceof StorageChest && e.inventory.length) {
+        sim.inventory = e.inventory.map((i) => ({ signal: i.signal, count: i.count }));
+      }
+      if (Object.keys(sim).length) bpe.cnsim = sim;
+    }
+    return bpe;
+  });
+
+  const bpWires: number[][] = [];
+  for (const w of wires) {
+    const a = numberOf.get(w.fromEntityId);
+    const b = numberOf.get(w.toEntityId);
+    if (a && b) bpWires.push([a, w.fromConnectorId, b, w.toConnectorId]);
+  }
+
+  const data: BlueprintData = {
+    item: 'blueprint',
+    label: opts.label ?? 'CNSim circuit',
+    icons: [{ index: 1, signal: { name: 'decider-combinator' } }],
+    entities: bpEntities,
+    version: BLUEPRINT_VERSION_2_0
+  };
+  if (bpWires.length) data.wires = bpWires;
+  return data;
+}

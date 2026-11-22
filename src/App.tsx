@@ -1,332 +1,547 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { SimulationWorld } from './core/engine/simulation-world.js';
-import { BaseEntity } from './core/entities/base-entity.js';
-import { CircuitCanvas, ToolMode } from './renderer/circuit-canvas.js';
-import { WaveformOscilloscope } from './debugger/waveform-oscilloscope.js';
+import { CircuitCanvas, Tool, Probe } from './renderer/circuit-canvas.js';
+import { WaveformOscilloscope, TRACE_COLORS } from './debugger/waveform-oscilloscope.js';
 import { EntityConfigModal } from './ui/components/EntityConfigModal.js';
+import { EntityInspector } from './ui/components/EntityInspector.js';
 import { BlueprintModal } from './ui/components/BlueprintModal.js';
 import { MinigamePanel } from './ui/components/MinigamePanel.js';
+import { PALETTE } from './core/entities/factory.js';
+import { EXAMPLES, loadExample } from './minigame/examples.js';
+import { SignalID, signalKey } from './core/types/signal.js';
+import { Direction } from './core/entities/base-entity.js';
 import {
-  Play,
-  Pause,
-  SkipForward,
-  SkipBack,
-  RotateCcw,
-  Sliders,
-  FileCode,
-  Trophy,
-  MousePointer,
-  Scissors,
-  Layers,
-  Sparkles
+  Play, Pause, StepForward, StepBack, RotateCcw, FileCode, MousePointer2, Scissors, Undo2, Redo2, Eye, EyeOff, HelpCircle, Trash2, FastForward
 } from 'lucide-react';
 
+const SPEEDS = [1, 5, 15, 30, 60, 120, 300, 600, 3000];
+const BOARD_KEY = 'cnsim.board.v2';
+
 export const App: React.FC = () => {
-  // Master Simulation World instance
-  const worldRef = useRef<SimulationWorld>(new SimulationWorld());
+  const worldRef = useRef<SimulationWorld | null>(null);
+  if (!worldRef.current) {
+    const w = new SimulationWorld();
+    let loaded = false;
+    try {
+      const saved = localStorage.getItem(BOARD_KEY);
+      if (saved) {
+        w.deserialize(saved);
+        loaded = true;
+      }
+    } catch {
+      /* corrupted save: ignore */
+    }
+    if (!loaded) loadExample(w, EXAMPLES[0]);
+    worldRef.current = w;
+  }
   const world = worldRef.current;
 
-  // React state for triggers and UI updates
-  const [, setTickCounter] = useState(0);
-  const [isPlaying, setIsPlaying] = useState(false);
-  const [tps, setTps] = useState<number>(60);
-  const [toolMode, setToolMode] = useState<ToolMode>('select');
-  const [selectedEntity, setSelectedEntity] = useState<BaseEntity | null>(null);
-  const [editingEntity, setEditingEntity] = useState<BaseEntity | null>(null);
-  const [blueprintModalOpen, setBlueprintModalOpen] = useState(false);
-  const [isMinigameOpen, setIsMinigameOpen] = useState(false);
-  const [isScopeExpanded, setIsScopeExpanded] = useState(true);
+  const [, setFrame] = useState(0);
+  const rerender = useCallback(() => setFrame((f) => f + 1), []);
+  const [playing, setPlaying] = useState(false);
+  const [tps, setTps] = useState(60);
+  const [tool, setTool] = useState<Tool>({ mode: 'select' });
+  const [placeDir, setPlaceDir] = useState<Direction>(4);
+  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [editingId, setEditingId] = useState<number | null>(null);
+  const [altMode, setAltMode] = useState(true);
+  const [probes, setProbes] = useState<Probe[]>([]);
+  const [scopeOpen, setScopeOpen] = useState(true);
+  const [sideTab, setSideTab] = useState<'inspect' | 'challenges'>('inspect');
+  const [bpOpen, setBpOpen] = useState<null | 'import' | 'export' | 'examples'>(null);
+  const [activeLevel, setActiveLevel] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ text: string; kind: 'info' | 'warn' | 'bp' } | null>(null);
+  const [focusReq, setFocusReq] = useState(0);
+  const [helpOpen, setHelpOpen] = useState(false);
 
-  // Simulation tick loop
+  const undoStack = useRef<string[]>([]);
+  const redoStack = useRef<string[]>([]);
+  const editSnapshot = useRef<string | null>(null);
+
+  const showToast = (text: string, kind: 'info' | 'warn' | 'bp' = 'info') => {
+    setToast({ text, kind });
+    window.clearTimeout((showToast as any).t);
+    (showToast as any).t = window.setTimeout(() => setToast(null), kind === 'info' ? 2500 : 6000);
+  };
+
+  // ---------------------------------------------------------------- undo / redo
+  const pushUndo = useCallback(() => {
+    undoStack.current.push(world.serialize());
+    if (undoStack.current.length > 100) undoStack.current.shift();
+    redoStack.current = [];
+  }, [world]);
+
+  const restore = (json: string) => {
+    world.deserialize(json);
+    if (selectedId !== null && !world.getEntity(selectedId)) setSelectedId(null);
+    setProbes((ps) => ps.filter((p) => world.getEntity(p.entityId)));
+    rerender();
+  };
+  const undo = () => {
+    const s = undoStack.current.pop();
+    if (!s) return showToast('Nothing to undo');
+    redoStack.current.push(world.serialize());
+    restore(s);
+    showToast('Undone (simulation reset to tick 0)');
+  };
+  const redo = () => {
+    const s = redoStack.current.pop();
+    if (!s) return;
+    undoStack.current.push(world.serialize());
+    restore(s);
+  };
+
+  // ---------------------------------------------------------------- autosave
+  const lastSaved = useRef(-1);
   useEffect(() => {
-    if (!isPlaying) return;
-
-    const intervalMs = 1000 / tps;
-    const interval = setInterval(() => {
-      const running = world.step();
-      setTickCounter((t) => t + 1);
-      if (!running) {
-        setIsPlaying(false);
+    const id = window.setInterval(() => {
+      if (world.revision === lastSaved.current) return;
+      lastSaved.current = world.revision;
+      try {
+        localStorage.setItem(BOARD_KEY, world.serialize());
+      } catch {
+        /* storage full / unavailable */
       }
-    }, intervalMs);
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [world]);
 
-    return () => clearInterval(interval);
-  }, [isPlaying, tps, world]);
+  // ---------------------------------------------------------------- breakpoints follow probes
+  useEffect(() => {
+    world.breakpoints = probes
+      .filter((p) => p.breakpoint?.enabled)
+      .map((p) => ({
+        id: p.id,
+        entityId: p.entityId,
+        connectorId: p.connectorId,
+        signal: p.signal,
+        mode: p.mode,
+        comparator: p.breakpoint!.comparator,
+        value: p.breakpoint!.value,
+        enabled: true
+      }));
+  }, [probes, world]);
 
-  // Force re-render helper
-  const refreshUI = () => {
-    setTickCounter((t) => t + 1);
+  // ---------------------------------------------------------------- simulation loop
+  useEffect(() => {
+    if (!playing) return;
+    let raf = 0;
+    let last = performance.now();
+    let acc = 0;
+    const loop = (now: number) => {
+      acc += ((now - last) / 1000) * tps;
+      last = now;
+      const n = Math.min(Math.floor(acc), 5000);
+      acc -= n;
+      if (acc > 50) acc = 0; // fell behind: drop
+      if (n > 0) {
+        const r = world.run(n);
+        if (r.breakpoint) {
+          setPlaying(false);
+          const bp = r.breakpoint;
+          showToast(`Breakpoint hit at tick ${world.currentTick}: ${bp.signal.name} ${bp.comparator} ${bp.value}`, 'bp');
+          rerender();
+          return;
+        }
+        rerender();
+      }
+      raf = requestAnimationFrame(loop);
+    };
+    raf = requestAnimationFrame(loop);
+    return () => cancelAnimationFrame(raf);
+  }, [playing, tps, world, rerender]);
+
+  const step = (n = 1) => {
+    setPlaying(false);
+    const r = world.run(n);
+    if (r.breakpoint) showToast(`Breakpoint hit at tick ${world.currentTick}`, 'bp');
+    rerender();
+  };
+  const stepBack = () => {
+    setPlaying(false);
+    if (!world.stepBackward()) showToast('No earlier history (history keeps the last 3600 ticks)');
+    rerender();
+  };
+  const rewindTo = (tick: number) => {
+    setPlaying(false);
+    while (world.currentTick > tick && world.stepBackward()) {
+      /* rewind */
+    }
+    rerender();
+  };
+  const resetSim = () => {
+    setPlaying(false);
+    world.resetSimulation();
+    rerender();
   };
 
-  const handleStepForward = () => {
-    setIsPlaying(false);
-    world.step();
-    refreshUI();
+  // ---------------------------------------------------------------- entity actions
+  const changed = () => {
+    world.touch();
+    rerender();
+  };
+  const rotate = (id: number, ccw = false) => {
+    const e = world.getEntity(id);
+    if (!e || e.locked || !e.rotatable) return;
+    pushUndo();
+    e.direction = (e.direction + (ccw ? 12 : 4)) % 16;
+    changed();
+  };
+  const remove = (id: number) => {
+    const e = world.getEntity(id);
+    if (!e || e.locked) return;
+    pushUndo();
+    world.removeEntity(id);
+    setProbes((ps) => ps.filter((p) => p.entityId !== id));
+    if (selectedId === id) setSelectedId(null);
+    changed();
+  };
+  const openEditor = (id: number) => {
+    editSnapshot.current = world.serialize();
+    setEditingId(id);
+  };
+  const closeEditor = () => {
+    if (editSnapshot.current && editSnapshot.current !== world.serialize()) {
+      undoStack.current.push(editSnapshot.current);
+      redoStack.current = [];
+    }
+    editSnapshot.current = null;
+    setEditingId(null);
+  };
+  const addProbe = (entityId: number, connectorId: number, signal: SignalID, mode: 'network' | 'output') => {
+    setProbes((ps) => {
+      if (ps.some((p) => p.entityId === entityId && p.connectorId === connectorId && p.mode === mode && signalKey(p.signal) === signalKey(signal))) return ps;
+      const color = TRACE_COLORS[ps.length % TRACE_COLORS.length];
+      return [...ps, { id: `p${Date.now()}${Math.random()}`, entityId, connectorId, signal, mode, color }];
+    });
+    setScopeOpen(true);
+  };
+  const clearBoard = () => {
+    if (!confirm('Remove every entity from the board? (Ctrl+Z restores it)')) return;
+    pushUndo();
+    world.clear();
+    setSelectedId(null);
+    setProbes([]);
+    setActiveLevel(null);
+    rerender();
   };
 
-  const handleStepBackward = () => {
-    setIsPlaying(false);
-    world.stepBackward();
-    refreshUI();
-  };
+  // ---------------------------------------------------------------- keyboard
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
+      if (editingId !== null || bpOpen) return;
+      const k = e.key;
+      if ((e.ctrlKey || e.metaKey) && k.toLowerCase() === 'z') {
+        e.preventDefault();
+        e.shiftKey ? redo() : undo();
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && k.toLowerCase() === 'y') {
+        e.preventDefault();
+        redo();
+        return;
+      }
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (k === ' ') {
+        e.preventDefault();
+        setPlaying((p) => !p);
+      } else if (k === '.' || k === 'ArrowRight') step(e.shiftKey ? 10 : 1);
+      else if (k === ',' || k === 'ArrowLeft') stepBack();
+      else if (k === 'Escape' || k === 'q' || k === 'Q') setTool({ mode: 'select' });
+      else if (k === 'v' || k === 'V') setTool({ mode: 'select' });
+      else if (k === '1') setTool({ mode: 'wire', color: 'red' });
+      else if (k === '2') setTool({ mode: 'wire', color: 'green' });
+      else if (k === 'x' || k === 'X') setTool({ mode: 'cutter' });
+      else if (k === 'r' || k === 'R') {
+        if (tool.mode === 'place') setPlaceDir((d) => (d + (e.shiftKey ? 12 : 4)) % 16);
+        else if (selectedId !== null) rotate(selectedId, e.shiftKey);
+      } else if (k === 'Delete' || k === 'Backspace') {
+        if (selectedId !== null) remove(selectedId);
+      } else if (k === 'e' || k === 'E' || k === 'Enter') {
+        if (selectedId !== null) openEditor(selectedId);
+      } else if (k === 'Tab') {
+        e.preventDefault();
+        setAltMode((a) => !a);
+      } else if (k === '?') setHelpOpen((h) => !h);
+      else if (k === 'f' || k === 'F') setFocusReq((f) => f + 1);
+      else {
+        const entry = PALETTE.find((p) => p.hotkey === k);
+        if (entry) setTool({ mode: 'place', name: entry.name });
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
 
-  const handleReset = () => {
-    setIsPlaying(false);
-    world.reset();
-    setSelectedEntity(null);
-    setEditingEntity(null);
-    refreshUI();
-  };
+  const editing = editingId !== null ? world.getEntity(editingId) ?? null : null;
+  const tick = world.currentTick;
 
   return (
-    <div className="flex flex-col h-screen w-screen bg-zinc-950 text-zinc-100 overflow-hidden font-sans select-none">
-      {/* Top Navigation & Controls Bar */}
-      <header className="h-14 bg-zinc-900 border-b border-zinc-800 px-4 flex items-center justify-between z-20 shadow-md">
-        {/* Brand / Logo */}
-        <div className="flex items-center gap-3">
-          <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-amber-500 to-orange-700 flex items-center justify-center shadow-lg border border-amber-400/40">
-            <span className="font-mono font-black text-xs text-zinc-950">CN</span>
+    <div className="flex flex-col h-screen w-screen bg-zinc-950 text-zinc-100 overflow-hidden select-none">
+      {/* ---------------------------------------------------------------- header */}
+      <header className="h-12 bg-zinc-900 border-b border-zinc-800 px-3 flex items-center gap-3 z-20 shrink-0">
+        <div className="flex items-center gap-2 mr-2">
+          <div className="w-7 h-7 rounded bg-gradient-to-br from-amber-500 to-orange-700 flex items-center justify-center border border-amber-400/40">
+            <span className="font-mono font-black text-[10px] text-zinc-950">CN</span>
           </div>
-          <div>
-            <h1 className="font-bold text-sm text-zinc-100 flex items-center gap-2">
-              Factorio Circuit Simulator
-              <span className="text-[10px] px-1.5 py-0.2 bg-amber-500/20 text-amber-400 border border-amber-500/30 rounded font-mono">
-                2.0 Space Age
-              </span>
-            </h1>
-            <p className="text-[10px] text-zinc-400">Deterministic Logic & Debugger Lab</p>
+          <div className="leading-tight">
+            <div className="font-bold text-sm">CNSim</div>
+            <div className="text-[9px] text-zinc-500">Factorio 2.0 circuit simulator</div>
           </div>
         </div>
 
-        {/* Simulation Playback Toolbar */}
-        <div className="flex items-center gap-1.5 bg-zinc-950/80 px-2.5 py-1 rounded-lg border border-zinc-800 shadow-inner">
+        <div className="flex items-center gap-1 bg-zinc-950 px-1.5 py-1 rounded-lg border border-zinc-800">
+          <HBtn onClick={stepBack} title="Step back 1 tick (, or ←)">
+            <StepBack className="w-4 h-4" />
+          </HBtn>
           <button
-            onClick={() => setIsPlaying(!isPlaying)}
-            title={isPlaying ? 'Pause (Space)' : 'Simulate Continuously'}
-            className={`px-3 py-1.5 rounded font-bold text-xs flex items-center gap-1.5 transition ${
-              isPlaying
-                ? 'bg-amber-600 hover:bg-amber-500 text-zinc-950 shadow-amber-500/20'
-                : 'bg-emerald-600 hover:bg-emerald-500 text-white shadow-emerald-500/20'
-            }`}
+            onClick={() => setPlaying(!playing)}
+            title="Play / pause (Space)"
+            className={`px-3 py-1 rounded font-semibold text-xs flex items-center gap-1.5 ${playing ? 'bg-amber-500 text-zinc-950' : 'bg-emerald-600 hover:bg-emerald-500 text-white'}`}
           >
-            {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-            {isPlaying ? 'Pause' : 'Play'}
+            {playing ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+            {playing ? 'Pause' : 'Run'}
           </button>
-
-          <button
-            onClick={handleStepForward}
-            title="Step Forward 1 Tick"
-            className="p-1.5 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 rounded text-xs transition"
-          >
-            <SkipForward className="w-4 h-4" />
-          </button>
-
-          <button
-            onClick={handleStepBackward}
-            title="Step Backward 1 Tick (Time Travel)"
-            className="p-1.5 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 rounded text-xs transition"
-          >
-            <SkipBack className="w-4 h-4" />
-          </button>
-
-          <button
-            onClick={handleReset}
-            title="Reset Simulation"
-            className="p-1.5 bg-zinc-800 hover:bg-zinc-700 text-zinc-400 hover:text-red-400 rounded text-xs transition"
-          >
+          <HBtn onClick={() => step(1)} title="Step 1 tick (. or →)">
+            <StepForward className="w-4 h-4" />
+          </HBtn>
+          <HBtn onClick={() => step(60)} title="Step 60 ticks (1 s)">
+            <FastForward className="w-4 h-4" />
+          </HBtn>
+          <HBtn onClick={resetSim} title="Reset simulation to tick 0 (keeps the circuit)">
             <RotateCcw className="w-4 h-4" />
-          </button>
+          </HBtn>
+          <div className="w-px h-5 bg-zinc-800 mx-1" />
+          <select value={tps} onChange={(e) => setTps(Number(e.target.value))} title="Simulation speed (ticks per second)" className="bg-zinc-900 border border-zinc-700 rounded text-[11px] px-1 py-0.5 font-mono">
+            {SPEEDS.map((s) => (
+              <option key={s} value={s}>
+                {s === 60 ? '60 UPS (1×)' : `${s} UPS (${s / 60 >= 1 ? `${s / 60}×` : `1/${60 / s}×`})`}
+              </option>
+            ))}
+          </select>
+          <div className="px-2 font-mono text-[11px] text-zinc-400 min-w-[110px]">
+            tick <span className="text-amber-400 font-bold">{tick}</span>
+            <span className="text-zinc-600"> · {(tick / 60).toFixed(2)}s</span>
+          </div>
+        </div>
 
-          <div className="h-4 w-px bg-zinc-800 mx-1"></div>
+        <div className="flex items-center gap-1">
+          <HBtn onClick={undo} title="Undo (Ctrl+Z)">
+            <Undo2 className="w-4 h-4" />
+          </HBtn>
+          <HBtn onClick={redo} title="Redo (Ctrl+Shift+Z)">
+            <Redo2 className="w-4 h-4" />
+          </HBtn>
+          <HBtn onClick={() => setAltMode(!altMode)} title="Alt mode: show settings and outputs on the board (Tab)" active={altMode}>
+            {altMode ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
+          </HBtn>
+        </div>
 
-          {/* Speed Selector */}
-          <div className="flex items-center gap-1 text-xs">
-            <span className="text-[11px] text-zinc-500">Speed:</span>
-            {[1, 10, 60, 240].map((speed) => (
-              <button
-                key={speed}
-                onClick={() => setTps(speed)}
-                className={`px-1.5 py-0.5 rounded text-[11px] font-mono ${
-                  tps === speed
-                    ? 'bg-amber-500/20 text-amber-400 border border-amber-500/40 font-bold'
-                    : 'text-zinc-400 hover:bg-zinc-800'
+        <div className="flex-1" />
+        <button onClick={() => setBpOpen('examples')} className="px-3 py-1.5 rounded text-xs bg-zinc-800 hover:bg-zinc-700 border border-zinc-700">
+          Examples
+        </button>
+        <button onClick={() => setBpOpen('import')} className="flex items-center gap-1.5 px-3 py-1.5 rounded text-xs bg-zinc-800 hover:bg-zinc-700 border border-zinc-700">
+          <FileCode className="w-3.5 h-3.5 text-amber-400" /> Blueprint
+        </button>
+        <HBtn onClick={clearBoard} title="Clear board">
+          <Trash2 className="w-4 h-4" />
+        </HBtn>
+        <HBtn onClick={() => setHelpOpen(true)} title="Help & shortcuts (?)">
+          <HelpCircle className="w-4 h-4" />
+        </HBtn>
+      </header>
+
+      <div className="flex-1 flex min-h-0">
+        {/* ---------------------------------------------------------------- toolbar */}
+        <aside className="w-14 bg-zinc-900 border-r border-zinc-800 flex flex-col items-center py-2 gap-1.5 shrink-0 overflow-y-auto">
+          <ToolBtn active={tool.mode === 'select'} onClick={() => setTool({ mode: 'select' })} title="Select / move (V, Esc)">
+            <MousePointer2 className="w-4 h-4" />
+          </ToolBtn>
+          <ToolBtn active={tool.mode === 'wire' && tool.color === 'red'} onClick={() => setTool({ mode: 'wire', color: 'red' })} title="Red wire (1) — click two terminals">
+            <span className="w-4 h-1.5 rounded-full bg-red-500 rotate-[-30deg]" />
+          </ToolBtn>
+          <ToolBtn active={tool.mode === 'wire' && tool.color === 'green'} onClick={() => setTool({ mode: 'wire', color: 'green' })} title="Green wire (2) — click two terminals">
+            <span className="w-4 h-1.5 rounded-full bg-emerald-500 rotate-[-30deg]" />
+          </ToolBtn>
+          <ToolBtn active={tool.mode === 'cutter'} onClick={() => setTool({ mode: 'cutter' })} title="Wire cutter (X) — click a wire or terminal">
+            <Scissors className="w-4 h-4" />
+          </ToolBtn>
+          <div className="w-8 h-px bg-zinc-800 my-1" />
+          {PALETTE.map((p) => (
+            <ToolBtn
+              key={p.name}
+              active={tool.mode === 'place' && tool.name === p.name}
+              onClick={() => setTool({ mode: 'place', name: p.name })}
+              title={`${p.label}${p.hotkey ? ` (${p.hotkey})` : ''} — R to rotate`}
+            >
+              <span className="font-mono text-[11px] font-bold">{p.short}</span>
+              {p.hotkey && <span className="absolute bottom-0 right-0.5 text-[8px] text-zinc-500">{p.hotkey}</span>}
+            </ToolBtn>
+          ))}
+        </aside>
+
+        {/* ---------------------------------------------------------------- board */}
+        <main className="flex-1 flex flex-col min-w-0">
+          <div className="flex-1 relative min-h-0">
+            <CircuitCanvas
+              world={world}
+              tool={tool}
+              placeDirection={placeDir}
+              selectedId={selectedId}
+              altMode={altMode}
+              probes={probes}
+              focusRequest={focusReq}
+              onSelect={(id) => {
+                setSelectedId(id);
+                if (id !== null) setSideTab('inspect');
+              }}
+              onEdit={openEditor}
+              onBeforeChange={pushUndo}
+              onChange={changed}
+              onToolDone={() => setTool({ mode: 'select' })}
+            />
+            <div className="absolute top-2 left-2 text-[11px] text-zinc-400 bg-zinc-900/85 border border-zinc-800 rounded px-2 py-1 pointer-events-none">
+              {tool.mode === 'select' && 'Drag to move · double-click to configure · right-click removes · drag empty space to pan'}
+              {tool.mode === 'wire' && `${tool.color} wire: click a terminal, then another (again on an existing pair removes it) · right-click to cancel`}
+              {tool.mode === 'cutter' && 'Click a wire to cut it, or a terminal to cut all its wires'}
+              {tool.mode === 'place' && `Click to place ${PALETTE.find((p) => p.name === tool.name)?.label ?? tool.name} · R rotates · right-click / Esc to stop`}
+            </div>
+            {toast && (
+              <div
+                className={`absolute top-10 left-1/2 -translate-x-1/2 px-3 py-1.5 rounded shadow-lg text-xs border z-30 max-w-[70%] ${
+                  toast.kind === 'bp' ? 'bg-red-900/90 border-red-600 text-red-50' : toast.kind === 'warn' ? 'bg-amber-900/90 border-amber-600 text-amber-50' : 'bg-zinc-800/95 border-zinc-600'
                 }`}
               >
-                {speed === 60 ? '1x' : speed === 1 ? 'Slow' : `${speed / 60}x`}
+                {toast.text}
+              </div>
+            )}
+          </div>
+          <WaveformOscilloscope world={world} tick={tick} probes={probes} setProbes={setProbes} expanded={scopeOpen} onToggle={() => setScopeOpen(!scopeOpen)} onRewind={rewindTo} />
+        </main>
+
+        {/* ---------------------------------------------------------------- sidebar */}
+        <aside className="w-80 bg-zinc-900 border-l border-zinc-800 flex flex-col shrink-0">
+          <div className="flex border-b border-zinc-800 text-xs">
+            {(['inspect', 'challenges'] as const).map((t) => (
+              <button
+                key={t}
+                onClick={() => setSideTab(t)}
+                className={`flex-1 py-2 border-b-2 ${sideTab === t ? 'border-amber-500 text-amber-300' : 'border-transparent text-zinc-400 hover:text-zinc-200'}`}
+              >
+                {t === 'inspect' ? 'Inspector' : 'Challenges'}
               </button>
             ))}
           </div>
-
-          <div className="h-4 w-px bg-zinc-800 mx-1"></div>
-
-          {/* Tick Badge */}
-          <div className="px-2 py-0.5 bg-zinc-900 rounded font-mono text-[11px] text-zinc-300 border border-zinc-800">
-            Tick: <span className="text-amber-400 font-bold">{world.currentTick}</span>
+          <div className="flex-1 overflow-y-auto">
+            {sideTab === 'inspect' ? (
+              <EntityInspector world={world} entityId={selectedId} tick={tick} onProbe={addProbe} onEdit={openEditor} onRotate={(id) => rotate(id)} onDelete={remove} />
+            ) : (
+              <MinigamePanel
+                world={world}
+                activeLevel={activeLevel}
+                setActiveLevel={setActiveLevel}
+                onBeforeChange={pushUndo}
+                onLevelLoaded={() => {
+                  setPlaying(false);
+                  setSelectedId(null);
+                  setProbes([]);
+                  setFocusReq((f) => f + 1);
+                  rerender();
+                }}
+              />
+            )}
           </div>
-        </div>
-
-        {/* Right Tools (Blueprint modal & Minigame toggle) */}
-        <div className="flex items-center gap-2">
-          <button
-            onClick={() => setBlueprintModalOpen(true)}
-            className="flex items-center gap-1.5 px-3 py-1.5 bg-zinc-800 hover:bg-zinc-750 text-zinc-200 rounded text-xs border border-zinc-700 font-medium transition"
-          >
-            <FileCode className="w-3.5 h-3.5 text-amber-400" /> Blueprints
-          </button>
-
-          <button
-            onClick={() => setIsMinigameOpen(!isMinigameOpen)}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-bold border transition ${
-              isMinigameOpen
-                ? 'bg-amber-500 text-zinc-950 border-amber-400'
-                : 'bg-zinc-800 hover:bg-zinc-750 text-zinc-300 border-zinc-700'
-            }`}
-          >
-            <Trophy className="w-3.5 h-3.5" /> Challenges
-          </button>
-        </div>
-      </header>
-
-      {/* Main Work Area */}
-      <div className="flex-1 flex overflow-hidden relative">
-        {/* Left Vertical Tool Palette */}
-        <aside className="w-14 bg-zinc-900 border-r border-zinc-800 flex flex-col items-center py-3 gap-2 z-10 shadow-lg">
-          <ToolButton
-            active={toolMode === 'select'}
-            onClick={() => setToolMode('select')}
-            title="Select & Move (V)"
-            icon={<MousePointer className="w-4 h-4" />}
-          />
-
-          <div className="w-8 h-px bg-zinc-800 my-1"></div>
-
-          {/* Wiring Tools */}
-          <ToolButton
-            active={toolMode === 'wire-red'}
-            onClick={() => setToolMode('wire-red')}
-            title="Red Wire Cable (1)"
-            icon={<span className="w-3.5 h-3.5 rounded-full bg-red-600 border border-red-400"></span>}
-          />
-          <ToolButton
-            active={toolMode === 'wire-green'}
-            onClick={() => setToolMode('wire-green')}
-            title="Green Wire Cable (2)"
-            icon={<span className="w-3.5 h-3.5 rounded-full bg-emerald-600 border border-emerald-400"></span>}
-          />
-          <ToolButton
-            active={toolMode === 'wire-cutter'}
-            onClick={() => setToolMode('wire-cutter')}
-            title="Wire Cutter (X)"
-            icon={<Scissors className="w-4 h-4 text-zinc-400" />}
-          />
-
-          <div className="w-8 h-px bg-zinc-800 my-1"></div>
-
-          {/* Entities Placement Palette */}
-          <ToolButton
-            active={toolMode === 'place-constant'}
-            onClick={() => setToolMode('place-constant')}
-            title="Constant Combinator"
-            badge="CC"
-          />
-          <ToolButton
-            active={toolMode === 'place-arithmetic'}
-            onClick={() => setToolMode('place-arithmetic')}
-            title="Arithmetic Combinator"
-            badge="AC"
-          />
-          <ToolButton
-            active={toolMode === 'place-decider'}
-            onClick={() => setToolMode('place-decider')}
-            title="Decider Combinator"
-            badge="DC"
-          />
-          <ToolButton
-            active={toolMode === 'place-selector'}
-            onClick={() => setToolMode('place-selector')}
-            title="Selector Combinator (2.0)"
-            badge="SC"
-          />
-          <ToolButton
-            active={toolMode === 'place-lamp'}
-            onClick={() => setToolMode('place-lamp')}
-            title="Small Lamp"
-            badge="💡"
-          />
-          <ToolButton
-            active={toolMode === 'place-chest'}
-            onClick={() => setToolMode('place-chest')}
-            title="Storage Chest"
-            badge="📦"
-          />
-          <ToolButton
-            active={toolMode === 'place-pole'}
-            onClick={() => setToolMode('place-pole')}
-            title="Electric Pole (Wire Relay)"
-            badge="⚡"
-          />
         </aside>
-
-        {/* Center Canvas */}
-        <main className="flex-1 flex flex-col h-full relative">
-          <CircuitCanvas
-            world={world}
-            toolMode={toolMode}
-            onSelectEntity={setSelectedEntity}
-            onEditEntity={(ent) => setEditingEntity(ent)}
-            onWorldChange={refreshUI}
-          />
-
-          {/* Bottom Waveform Oscilloscope */}
-          <WaveformOscilloscope
-            world={world}
-            isExpanded={isScopeExpanded}
-            onToggleExpand={() => setIsScopeExpanded(!isScopeExpanded)}
-          />
-        </main>
-
-        {/* Right Minigame Challenges Drawer */}
-        {isMinigameOpen && (
-          <MinigamePanel world={world} onLevelLoaded={refreshUI} />
-        )}
       </div>
 
-      {/* Entity Configuration Modal */}
-      <EntityConfigModal
-        entity={editingEntity}
-        onClose={() => setEditingEntity(null)}
-        onUpdate={refreshUI}
-      />
-
-      {/* Blueprint Import / Export Modal */}
+      <EntityConfigModal entity={editing} onClose={closeEditor} onUpdate={changed} />
       <BlueprintModal
         world={world}
-        isOpen={blueprintModalOpen}
-        onClose={() => setBlueprintModalOpen(false)}
-        onLoaded={refreshUI}
+        isOpen={bpOpen !== null}
+        initialTab={bpOpen ?? 'import'}
+        onClose={() => setBpOpen(null)}
+        onBeforeChange={pushUndo}
+        onLoaded={(warnings) => {
+          setPlaying(false);
+          setSelectedId(null);
+          setProbes([]);
+          setActiveLevel(null);
+          setFocusReq((f) => f + 1);
+          if (warnings.length) showToast(warnings.join(' · '), 'warn');
+          rerender();
+        }}
       />
+      {helpOpen && <HelpOverlay onClose={() => setHelpOpen(false)} />}
     </div>
   );
 };
 
-// Tool Button Helper
-const ToolButton: React.FC<{
-  active: boolean;
-  onClick: () => void;
-  title: string;
-  icon?: React.ReactNode;
-  badge?: string;
-}> = ({ active, onClick, title, icon, badge }) => (
+const HBtn: React.FC<{ onClick: () => void; title: string; children: React.ReactNode; active?: boolean }> = ({ onClick, title, children, active }) => (
+  <button onClick={onClick} title={title} className={`p-1.5 rounded text-zinc-300 hover:bg-zinc-700 ${active ? 'bg-zinc-700 text-amber-300' : 'bg-zinc-800'}`}>
+    {children}
+  </button>
+);
+
+const ToolBtn: React.FC<{ active: boolean; onClick: () => void; title: string; children: React.ReactNode }> = ({ active, onClick, title, children }) => (
   <button
     onClick={onClick}
     title={title}
-    className={`w-10 h-10 rounded-lg flex items-center justify-center transition border ${
-      active
-        ? 'bg-amber-600/30 text-amber-400 border-amber-500 shadow-md font-bold'
-        : 'bg-zinc-800/80 hover:bg-zinc-750 text-zinc-300 border-zinc-700/60'
+    className={`relative w-10 h-10 rounded-lg flex items-center justify-center border ${
+      active ? 'bg-amber-600/25 text-amber-300 border-amber-500' : 'bg-zinc-800/80 hover:bg-zinc-700 text-zinc-300 border-zinc-700/60'
     }`}
   >
-    {icon}
-    {badge && <span className="font-mono text-xs">{badge}</span>}
+    {children}
   </button>
 );
+
+const HelpOverlay: React.FC<{ onClose: () => void }> = ({ onClose }) => {
+  const rows: [string, string][] = [
+    ['Space', 'Run / pause'],
+    ['. or →  (Shift: ×10)', 'Step forward'],
+    [', or ←', 'Step backward (time travel)'],
+    ['1 / 2', 'Red / green wire tool'],
+    ['X', 'Wire cutter'],
+    ['3 – 0', 'Place combinators, lamp, display, chest, pole'],
+    ['R / Shift+R', 'Rotate selection or placement'],
+    ['E / Enter / double-click', 'Configure selected entity'],
+    ['Del / right-click', 'Remove entity (right-click a wire removes it)'],
+    ['Tab', 'Toggle alt mode (settings & outputs on the board)'],
+    ['F', 'Fit view to circuit'],
+    ['Ctrl+Z / Ctrl+Shift+Z', 'Undo / redo'],
+    ['Esc / Q', 'Back to select tool'],
+    ['Wheel / drag empty / middle drag', 'Zoom / pan']
+  ];
+  return (
+    <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4" onMouseDown={onClose}>
+      <div className="bg-zinc-900 border border-zinc-600 rounded-lg p-5 max-w-xl w-full text-xs text-zinc-200 space-y-4" onMouseDown={(e) => e.stopPropagation()}>
+        <h2 className="text-sm font-bold text-amber-300">How the simulator works</h2>
+        <ul className="list-disc pl-4 space-y-1 text-zinc-300 leading-relaxed">
+          <li>Signals are 32-bit signed integers; a signal with value 0 does not exist on a wire.</li>
+          <li>All outputs connected by wires of the same colour form one network and are summed. Red and green networks never mix.</li>
+          <li>Arithmetic, decider and selector combinators take exactly one tick: they read their input networks and their result appears on the output the next tick.</li>
+          <li>Constant combinators and chests put their signals on the wire immediately; lamps and displays react in the same tick.</li>
+          <li>Combinators have an input terminal (back) and an output terminal (arrow side). Each terminal has a red and a green connection.</li>
+          <li>Radars share one red and one green channel across the whole board (Factorio 2.0).</li>
+        </ul>
+        <table className="w-full">
+          <tbody>
+            {rows.map(([k, v]) => (
+              <tr key={k} className="border-b border-zinc-800">
+                <td className="py-1 pr-3 font-mono text-amber-200 whitespace-nowrap">{k}</td>
+                <td className="py-1 text-zinc-300">{v}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <div className="text-right">
+          <button onClick={onClose} className="px-3 py-1 rounded bg-amber-600 text-zinc-950 font-semibold">
+            Got it
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};

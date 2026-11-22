@@ -1,94 +1,93 @@
-import { BaseEntity, Direction, SimulationContext } from './base-entity.js';
-import { ConnectorDef, WireConnectorId } from '../graph/connector.js';
-import { SignalID, getSignal, signalMapEntries } from '../types/signal.js';
-import { Comparator, evaluateComparator } from '../math/conditions.js';
+import { BaseEntity, Direction, SimulationContext, sigLabel } from './base-entity.js';
+import { SignalID, SignalMap, getSignal } from '../types/signal.js';
+import { CircuitCondition, evaluateCircuitCondition } from '../math/conditions.js';
 
-export type LampColor = 'white' | 'red' | 'green' | 'blue' | 'yellow' | 'pink' | 'cyan';
+export type LampColorMode = 'color_mapping' | 'components' | 'packed_rgb';
 
-export interface LampCircuitCondition {
-  first_signal?: SignalID;
-  comparator: Comparator;
-  second_signal?: SignalID;
-  second_constant?: number;
-}
+/** Colour-mapping priority: the first colour signal with a value > 0 wins. */
+export const LAMP_COLOR_SIGNALS: { name: string; css: string }[] = [
+  { name: 'signal-red', css: '#ff3b30' },
+  { name: 'signal-green', css: '#34d399' },
+  { name: 'signal-blue', css: '#3b82f6' },
+  { name: 'signal-yellow', css: '#facc15' },
+  { name: 'signal-pink', css: '#f472b6' },
+  { name: 'signal-cyan', css: '#22d3ee' },
+  { name: 'signal-white', css: '#fff7d6' },
+  { name: 'signal-grey', css: '#9ca3af' },
+  { name: 'signal-black', css: '#27272a' }
+];
 
+const DEFAULT_LAMP_COLOR = '#fff1a8';
+
+/**
+ * Small lamp. When wired and "enable/disable" is set, the lamp is on while its circuit
+ * condition holds. It reacts to the network value of the current tick (no combinator delay).
+ */
 export class SmallLamp extends BaseEntity {
-  public condition: LampCircuitCondition;
-  public useColors: boolean = false;
-  public isActive: boolean = false;
-  public activeColor: LampColor = 'white';
+  readonly kind = 'lamp' as const;
+  public condition: CircuitCondition;
+  public circuitEnableDisable = true;
+  public useColors = false;
+  public colorMode: LampColorMode = 'color_mapping';
+  public redSignal: SignalID = { type: 'virtual', name: 'signal-red' };
+  public greenSignal: SignalID = { type: 'virtual', name: 'signal-green' };
+  public blueSignal: SignalID = { type: 'virtual', name: 'signal-blue' };
+  public rgbSignal: SignalID = { type: 'virtual', name: 'signal-white' };
 
-  constructor(
-    id: number,
-    position: { x: number; y: number },
-    direction: Direction = 0,
-    condition?: LampCircuitCondition
-  ) {
+  public isActive = true;
+  public activeColor = DEFAULT_LAMP_COLOR;
+  /** Whether any wire is attached (set by the world each tick). */
+  public connected = false;
+
+  constructor(id: number, position: { x: number; y: number }, direction: Direction = 0, condition?: CircuitCondition) {
     super(id, 'small-lamp', position, direction);
-    this.condition = condition ?? {
-      first_signal: undefined,
-      comparator: '>',
-      second_constant: 0
-    };
+    this.condition = condition ?? { first_signal: undefined, comparator: '>', constant: 0 };
   }
 
-  public getConnectors(): ConnectorDef[] {
-    return [
-      {
-        connectorId: WireConnectorId.CircuitRed,
-        color: 'red',
-        portType: 'input',
-        label: 'Red Port'
-      },
-      {
-        connectorId: WireConnectorId.CircuitGreen,
-        color: 'green',
-        portType: 'input',
-        label: 'Green Port'
-      }
-    ];
+  public updateSink(ctx: SimulationContext): void {
+    const inputs = this.readMerged(ctx);
+    const ids = this.inputConnectorIds();
+    this.connected = ctx.isWired(this.id, ids.red) || ctx.isWired(this.id, ids.green);
+    this.isActive = !this.circuitEnableDisable || !this.connected ? true : evaluateCircuitCondition(this.condition, inputs);
+    this.activeColor = this.isActive && this.useColors ? this.resolveColor(inputs) : DEFAULT_LAMP_COLOR;
   }
 
-  public evaluate(ctx: SimulationContext): void {
-    const inputs = this.getInputSignals(ctx, 'both').combined;
-
-    if (!this.condition.first_signal) {
-      // If no condition set, lamp is on if connected or always on
-      this.isActive = true;
-    } else {
-      const leftVal = getSignal(inputs, this.condition.first_signal);
-      let rightVal = this.condition.second_constant;
-      if (rightVal === undefined && this.condition.second_signal) {
-        rightVal = getSignal(inputs, this.condition.second_signal);
-      }
-      this.isActive = evaluateComparator(leftVal, this.condition.comparator, rightVal ?? 0);
+  private resolveColor(inputs: SignalMap): string {
+    const clamp = (v: number) => Math.max(0, Math.min(255, v));
+    if (this.colorMode === 'components') {
+      const r = clamp(getSignal(inputs, this.redSignal));
+      const g = clamp(getSignal(inputs, this.greenSignal));
+      const b = clamp(getSignal(inputs, this.blueSignal));
+      return `rgb(${r},${g},${b})`;
     }
-
-    if (this.isActive && this.useColors) {
-      this.activeColor = this.resolveColor(inputs);
-    } else {
-      this.activeColor = 'white';
+    if (this.colorMode === 'packed_rgb') {
+      const v = getSignal(inputs, this.rgbSignal);
+      return `rgb(${(v >> 16) & 255},${(v >> 8) & 255},${v & 255})`;
     }
+    for (const c of LAMP_COLOR_SIGNALS) {
+      if ((inputs[`virtual:${c.name}`] ?? 0) > 0) return c.css;
+    }
+    return DEFAULT_LAMP_COLOR;
   }
 
-  private resolveColor(inputs: Record<string, number>): LampColor {
-    // Check color virtual signals in order of priority (matching Factorio)
-    const colorSignals: { name: string; color: LampColor }[] = [
-      { name: 'signal-red', color: 'red' },
-      { name: 'signal-green', color: 'green' },
-      { name: 'signal-blue', color: 'blue' },
-      { name: 'signal-yellow', color: 'yellow' },
-      { name: 'signal-pink', color: 'pink' },
-      { name: 'signal-cyan', color: 'cyan' },
-      { name: 'signal-white', color: 'white' }
-    ];
+  public resetSimulationState(): void {
+    super.resetSimulationState();
+    this.isActive = true;
+    this.activeColor = DEFAULT_LAMP_COLOR;
+  }
 
-    for (const cs of colorSignals) {
-      const val = inputs[`virtual:${cs.name}`] ?? 0;
-      if (val > 0) {
-        return cs.color;
-      }
-    }
-    return 'white';
+  public saveState(): unknown {
+    return { a: this.isActive, c: this.activeColor };
+  }
+  public loadState(s: any): void {
+    if (!s) return;
+    this.isActive = s.a;
+    this.activeColor = s.c;
+  }
+
+  public summary(): string {
+    if (!this.circuitEnableDisable) return 'always on';
+    const c = this.condition;
+    return `${sigLabel(c.first_signal)} ${c.comparator} ${c.second_signal ? sigLabel(c.second_signal) : c.constant ?? 0}`;
   }
 }

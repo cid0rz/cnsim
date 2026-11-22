@@ -1,56 +1,35 @@
-import { BaseEntity, Direction, SimulationContext } from './base-entity.js';
-import { ConnectorDef, WireConnectorId } from '../graph/connector.js';
-import { SignalID, SignalMap, createSignalMap, setSignal } from '../types/signal.js';
+import { BaseEntity, Direction } from './base-entity.js';
+import { WireConnectorId } from '../graph/connector.js';
+import { SignalID, SignalMap, createSignalMap, addKey, signalKey } from '../types/signal.js';
 
 export interface InventoryItem {
   signal: SignalID;
   count: number;
 }
 
-export class StorageChest extends BaseEntity {
-  public inventory: InventoryItem[] = [];
+export const CHEST_NAMES = ['wooden-chest', 'iron-chest', 'steel-chest'];
 
-  constructor(
-    id: number,
-    position: { x: number; y: number },
-    direction: Direction = 0,
-    inventory: InventoryItem[] = []
-  ) {
-    super(id, 'steel-chest', position, direction);
+/**
+ * A container whose contents are always read onto connected wires (Factorio 2.0 behaviour).
+ * Contents are edited by hand in the simulator to act as a test stimulus.
+ */
+export class StorageChest extends BaseEntity {
+  readonly kind = 'chest' as const;
+  public inventory: InventoryItem[];
+
+  constructor(id: number, position: { x: number; y: number }, direction: Direction = 0, inventory: InventoryItem[] = [], name = 'steel-chest') {
+    super(id, name, position, direction);
     this.inventory = inventory;
     this.commitOutputs();
-  }
-
-  public getConnectors(): ConnectorDef[] {
-    return [
-      {
-        connectorId: WireConnectorId.CircuitRed,
-        color: 'red',
-        portType: 'io',
-        label: 'Red Port'
-      },
-      {
-        connectorId: WireConnectorId.CircuitGreen,
-        color: 'green',
-        portType: 'io',
-        label: 'Green Port'
-      }
-    ];
   }
 
   public getEmittedSignals(): SignalMap {
     const map = createSignalMap();
     for (const item of this.inventory) {
-      if (!item || !item.signal) continue;
-      setSignal(map, item.signal, item.count);
+      if (!item?.signal || item.count <= 0) continue;
+      addKey(map, signalKey(item.signal), item.count);
     }
     return map;
-  }
-
-  public evaluate(_ctx: SimulationContext): void {
-    const emitted = this.getEmittedSignals();
-    this.nextTickOutputs.set(WireConnectorId.CircuitRed, emitted);
-    this.nextTickOutputs.set(WireConnectorId.CircuitGreen, emitted);
   }
 
   public commitOutputs(): void {
@@ -58,35 +37,14 @@ export class StorageChest extends BaseEntity {
     this.activeOutputs.set(WireConnectorId.CircuitRed, emitted);
     this.activeOutputs.set(WireConnectorId.CircuitGreen, emitted);
   }
-}
 
-export class PowerPole extends BaseEntity {
-  constructor(
-    id: number,
-    position: { x: number; y: number },
-    direction: Direction = 0
-  ) {
-    super(id, 'small-electric-pole', position, direction);
+  public resetSimulationState(): void {
+    super.resetSimulationState();
+    this.commitOutputs();
   }
 
-  public getConnectors(): ConnectorDef[] {
-    return [
-      {
-        connectorId: WireConnectorId.CircuitRed,
-        color: 'red',
-        portType: 'io',
-        label: 'Red Port'
-      },
-      {
-        connectorId: WireConnectorId.CircuitGreen,
-        color: 'green',
-        portType: 'io',
-        label: 'Green Port'
-      }
-    ];
-  }
-
-  public evaluate(_ctx: SimulationContext): void {
-    // Power pole does not generate signals; it acts as a passive junction relay
+  public summary(): string {
+    const total = this.inventory.reduce((a, i) => a + Math.max(0, i.count), 0);
+    return total > 0 ? `${total} items` : 'empty';
   }
 }

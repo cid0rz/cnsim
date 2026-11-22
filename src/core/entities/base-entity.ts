@@ -1,103 +1,190 @@
-import { SignalMap, createSignalMap, cloneSignalMap, addSignals, SignalID, getSignal } from '../types/signal.js';
-import { ConnectorDef, WireColor } from '../graph/connector.js';
-import { WireNetworkGraph } from '../graph/wire-network.js';
+import { SignalMap, createSignalMap, cloneSignalMap, mergeSignals } from '../types/signal.js';
+import { ConnectorDef, WireConnectorId } from '../graph/connector.js';
 
-export type Direction = 0 | 2 | 4 | 6; // North, East, South, West
+/** Factorio 2.0 16-way direction: north=0, east=4, south=8, west=12. */
+export type Direction = number;
+export const DIR_NORTH = 0;
+export const DIR_EAST = 4;
+export const DIR_SOUTH = 8;
+export const DIR_WEST = 12;
 
-export interface SimulationContext {
-  tickNumber: number;
-  wireGraph: WireNetworkGraph;
+export interface NetworkSelection {
+  red: boolean;
+  green: boolean;
+}
+export const BOTH_NETWORKS: NetworkSelection = { red: true, green: true };
+
+export function normalizeNetworks(raw: any): NetworkSelection {
+  if (!raw) return { red: true, green: true };
+  return { red: raw.red !== false, green: raw.green !== false };
 }
 
-export abstract class BaseEntity {
-  public id: number;
-  public name: string;
-  public position: { x: number; y: number };
-  public direction: Direction;
-  public customName?: string;
+/** Exports a network selection, omitting it when it is the default (both). */
+export function exportNetworks(sel?: NetworkSelection): NetworkSelection | undefined {
+  if (!sel || (sel.red && sel.green)) return undefined;
+  return { red: sel.red, green: sel.green };
+}
 
-  // Active outputs emitted on this tick (already committed)
+export interface SimulationContext {
+  tick: number;
+  /** Signals on the network attached to the given connector of an entity (empty if unwired). */
+  readNetwork(entityId: number, connectorId: number): SignalMap;
+  /** Whether a wire is attached to the connector. */
+  isWired(entityId: number, connectorId: number): boolean;
+  /** Deterministic PRNG in [0,1). */
+  random(): number;
+}
+
+export type EntityKind =
+  | 'constant'
+  | 'arithmetic'
+  | 'decider'
+  | 'selector'
+  | 'lamp'
+  | 'chest'
+  | 'pole'
+  | 'display'
+  | 'radar'
+  | 'generic';
+
+export abstract class BaseEntity {
+  public customName?: string;
+  /** Locked entities (challenge fixtures) cannot be moved, rotated, deleted or reconfigured. */
+  public locked = false;
+
+  /** Outputs currently on the wire, per connector. */
   protected activeOutputs: Map<number, SignalMap> = new Map();
-  // Outputs calculated during this tick, to be committed for next tick (1-tick delay)
+  /** Outputs computed this tick, to be committed for the next tick. */
   protected nextTickOutputs: Map<number, SignalMap> = new Map();
 
-  constructor(id: number, name: string, position: { x: number; y: number }, direction: Direction = 0) {
-    this.id = id;
-    this.name = name;
-    this.position = position;
-    this.direction = direction;
+  abstract readonly kind: EntityKind;
+
+  constructor(
+    public id: number,
+    public name: string,
+    /** Entity centre in tile coordinates (Factorio blueprint convention). */
+    public position: { x: number; y: number },
+    public direction: Direction = 0
+  ) {}
+
+  get isCombinator(): boolean {
+    return false;
   }
 
-  public abstract getConnectors(): ConnectorDef[];
-
-  /**
-   * Reads signals arriving at an input connector from the wire network.
-   * If both red and green are requested, their counts are summed.
-   */
-  public getInputSignals(
-    ctx: SimulationContext,
-    target: 'red' | 'green' | 'both' = 'both',
-    connectorIds?: { red: number; green: number }
-  ): { red: SignalMap; green: SignalMap; combined: SignalMap } {
-    const defaultIds = this.getDefaultInputConnectorIds();
-    const redConnId = connectorIds?.red ?? defaultIds.red;
-    const greenConnId = connectorIds?.green ?? defaultIds.green;
-
-    const redNet = redConnId !== undefined ? ctx.wireGraph.getNetworkForNode(this.id, redConnId) : undefined;
-    const greenNet = greenConnId !== undefined ? ctx.wireGraph.getNetworkForNode(this.id, greenConnId) : undefined;
-
-    const redSignals = redNet ? cloneSignalMap(redNet.signals) : createSignalMap();
-    const greenSignals = greenNet ? cloneSignalMap(greenNet.signals) : createSignalMap();
-    const combined = createSignalMap();
-
-    if (target === 'red') {
-      addSignals(combined, redSignals);
-    } else if (target === 'green') {
-      addSignals(combined, greenSignals);
-    } else {
-      addSignals(combined, redSignals);
-      addSignals(combined, greenSignals);
-    }
-
-    return { red: redSignals, green: greenSignals, combined };
+  /** Whether the entity can be rotated (affects footprint / terminals). */
+  get rotatable(): boolean {
+    return false;
   }
 
-  protected getDefaultInputConnectorIds(): { red?: number; green?: number } {
-    return { red: 1, green: 2 };
+  public getConnectors(): ConnectorDef[] {
+    return [
+      { connectorId: WireConnectorId.CircuitRed, color: 'red', terminal: 'io', label: 'Red' },
+      { connectorId: WireConnectorId.CircuitGreen, color: 'green', terminal: 'io', label: 'Green' }
+    ];
   }
 
-  /**
-   * Called during Phase 3 of tick. Evaluates logic and queues outputs in nextTickOutputs.
-   */
-  public abstract evaluate(ctx: SimulationContext): void;
+  /** Connector ids whose networks feed this entity's input. */
+  public inputConnectorIds(): { red: number; green: number } {
+    return { red: WireConnectorId.CircuitRed, green: WireConnectorId.CircuitGreen };
+  }
 
-  /**
-   * Called at the end of tick to commit nextTickOutputs to activeOutputs (1-tick delay).
-   */
+  public readInputs(ctx: SimulationContext): { red: SignalMap; green: SignalMap } {
+    const ids = this.inputConnectorIds();
+    return { red: ctx.readNetwork(this.id, ids.red), green: ctx.readNetwork(this.id, ids.green) };
+  }
+
+  public readMerged(ctx: SimulationContext, sel: NetworkSelection = BOTH_NETWORKS): SignalMap {
+    const { red, green } = this.readInputs(ctx);
+    return mergeSignals(sel.red ? red : undefined, sel.green ? green : undefined);
+  }
+
+  /** Phase 2: compute next-tick outputs from current network values. */
+  public evaluate(_ctx: SimulationContext): void {}
+
+  /** Phase 4: react to the freshly committed network values (lamps, displays). */
+  public updateSink(_ctx: SimulationContext): void {}
+
+  /** Phase 3: commit computed outputs (1-tick combinator delay). */
   public commitOutputs(): void {
     this.activeOutputs = new Map();
-    for (const [connId, map] of this.nextTickOutputs.entries()) {
-      this.activeOutputs.set(connId, cloneSignalMap(map));
-    }
+    for (const [connId, map] of this.nextTickOutputs) this.activeOutputs.set(connId, cloneSignalMap(map));
   }
 
-  /**
-   * Returns current active outputs for a specific connector.
-   */
   public getActiveOutputSignals(connectorId: number): SignalMap {
     return this.activeOutputs.get(connectorId) ?? createSignalMap();
   }
 
   public getAllActiveOutputs(): { connectorId: number; signals: SignalMap }[] {
-    const list: { connectorId: number; signals: SignalMap }[] = [];
-    for (const [connectorId, signals] of this.activeOutputs.entries()) {
-      list.push({ connectorId, signals });
-    }
-    return list;
+    return Array.from(this.activeOutputs, ([connectorId, signals]) => ({ connectorId, signals }));
   }
 
-  public resetOutputs(): void {
-    this.activeOutputs.clear();
-    this.nextTickOutputs.clear();
+  public setActiveOutputs(outputs: Map<number, SignalMap>): void {
+    this.activeOutputs = new Map();
+    for (const [k, v] of outputs) this.activeOutputs.set(k, cloneSignalMap(v));
   }
+
+  /** Clears all transient simulation state (outputs, latches...). Configuration is kept. */
+  public resetSimulationState(): void {
+    this.activeOutputs = new Map();
+    this.nextTickOutputs = new Map();
+  }
+
+  /** Extra per-entity simulation state for time travel (e.g. selector random state). */
+  public saveState(): unknown {
+    return undefined;
+  }
+  public loadState(_state: unknown): void {}
+
+  /** Human readable one-line summary of the configuration (alt-mode). */
+  public summary(): string {
+    return '';
+  }
+
+  /** Emit outputs on both output connectors (combinators) */
+  protected setOutputsBoth(map: SignalMap, redId: number, greenId: number): void {
+    this.nextTickOutputs.set(redId, map);
+    this.nextTickOutputs.set(greenId, map);
+  }
+}
+
+/** Common base for 1x2 combinators with separate input/output terminals. */
+export abstract class CombinatorBase extends BaseEntity {
+  get isCombinator(): boolean {
+    return true;
+  }
+  get rotatable(): boolean {
+    return true;
+  }
+
+  public getConnectors(): ConnectorDef[] {
+    return [
+      { connectorId: WireConnectorId.CombinatorInputRed, color: 'red', terminal: 'input', label: 'Input red' },
+      { connectorId: WireConnectorId.CombinatorInputGreen, color: 'green', terminal: 'input', label: 'Input green' },
+      { connectorId: WireConnectorId.CombinatorOutputRed, color: 'red', terminal: 'output', label: 'Output red' },
+      { connectorId: WireConnectorId.CombinatorOutputGreen, color: 'green', terminal: 'output', label: 'Output green' }
+    ];
+  }
+
+  public inputConnectorIds(): { red: number; green: number } {
+    return { red: WireConnectorId.CombinatorInputRed, green: WireConnectorId.CombinatorInputGreen };
+  }
+
+  protected emit(map: SignalMap): void {
+    this.setOutputsBoth(map, WireConnectorId.CombinatorOutputRed, WireConnectorId.CombinatorOutputGreen);
+  }
+
+  /** What the combinator is currently outputting (same on both output wires). */
+  public currentOutput(): SignalMap {
+    return this.getActiveOutputSignals(WireConnectorId.CombinatorOutputRed);
+  }
+}
+
+/** Short label for a signal used in summaries. */
+export function sigLabel(s?: { name: string; quality?: string }): string {
+  if (!s) return '∅';
+  let n = s.name.replace(/^signal-/, '');
+  if (n === 'each') n = 'EACH';
+  else if (n === 'anything') n = 'ANY';
+  else if (n === 'everything') n = 'ALL';
+  return s.quality ? `${n}(${s.quality})` : n;
 }

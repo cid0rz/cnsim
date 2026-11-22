@@ -1,845 +1,898 @@
-import React, { useRef, useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { SimulationWorld } from '../core/engine/simulation-world.js';
-import { BaseEntity, Direction } from '../core/entities/base-entity.js';
+import { BaseEntity, CombinatorBase, Direction } from '../core/entities/base-entity.js';
 import { ConstantCombinator } from '../core/entities/constant-combinator.js';
-import { ArithmeticCombinator } from '../core/entities/arithmetic-combinator.js';
-import { DeciderCombinator } from '../core/entities/decider-combinator.js';
-import { SelectorCombinator } from '../core/entities/selector-combinator.js';
 import { SmallLamp } from '../core/entities/small-lamp.js';
+import { DisplayPanel } from '../core/entities/display-panel.js';
 import { StorageChest } from '../core/entities/storage-chest.js';
-import { PowerPole } from '../core/entities/power-pole.js';
-import { WireColor, WireConnectorId } from '../core/graph/connector.js';
+import { createEntity } from '../core/entities/factory.js';
+import { WireColor, TerminalKind, connectorFor } from '../core/graph/connector.js';
+import { WireConnection } from '../core/graph/wire-network.js';
+import { bounds, footprintFor, snapCenter, terminals, terminalPosition, dirVector, Terminal } from '../core/geometry.js';
+import { SignalID, SignalMap, sortedKeys, parseSignalKey, signalMapEntries } from '../core/types/signal.js';
+import { Comparator } from '../core/math/conditions.js';
+import { signalDisplay } from '../core/types/signal-catalog.js';
 
-export type ToolMode =
-  | 'select'
-  | 'wire-red'
-  | 'wire-green'
-  | 'wire-cutter'
-  | 'place-constant'
-  | 'place-arithmetic'
-  | 'place-decider'
-  | 'place-selector'
-  | 'place-lamp'
-  | 'place-chest'
-  | 'place-pole';
+export type Tool =
+  | { mode: 'select' }
+  | { mode: 'wire'; color: WireColor }
+  | { mode: 'cutter' }
+  | { mode: 'place'; name: string };
+
+export interface Probe {
+  id: string;
+  entityId: number;
+  connectorId: number;
+  signal: SignalID;
+  /** 'network': value on the wire network at that connector; 'output': the entity's own output. */
+  mode: 'network' | 'output';
+  color: string;
+  breakpoint?: { enabled: boolean; comparator: Comparator; value: number };
+}
 
 interface CircuitCanvasProps {
   world: SimulationWorld;
-  toolMode: ToolMode;
-  onSelectEntity: (entity: BaseEntity | null) => void;
-  onEditEntity: (entity: BaseEntity) => void;
-  onWorldChange: () => void;
+  tool: Tool;
+  placeDirection: Direction;
+  selectedId: number | null;
+  altMode: boolean;
+  probes: Probe[];
+  onSelect: (id: number | null) => void;
+  onEdit: (id: number) => void;
+  /** Called before a user mutation (for undo). */
+  onBeforeChange: () => void;
+  onChange: () => void;
+  onToolDone?: () => void;
+  focusRequest?: number;
 }
 
-const TILE_SIZE = 36; // px per tile
+interface TerminalHit {
+  entity: BaseEntity;
+  kind: TerminalKind;
+  t: Terminal;
+}
 
-export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
-  world,
-  toolMode,
-  onSelectEntity,
-  onEditEntity,
-  onWorldChange
-}) => {
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+type Hover =
+  | { type: 'terminal'; hit: TerminalHit }
+  | { type: 'wire'; wire: WireConnection }
+  | { type: 'entity'; entity: BaseEntity }
+  | null;
 
-  // Camera Pan and Zoom
-  const [camera, setCamera] = useState({ x: 100, y: 100, zoom: 1.0 });
-  const [isPanning, setIsPanning] = useState(false);
-  const [panStart, setPanStart] = useState({ x: 0, y: 0 });
+const WIRE_COLORS = { red: '#e5484d', green: '#30a46c' };
+const WIRE_DIM = { red: '#7a2a2d', green: '#1f5a3f' };
 
-  // Selected Entity
-  const [selectedEntityId, setSelectedEntityId] = useState<number | null>(null);
-  const [draggingEntityId, setDraggingEntityId] = useState<number | null>(null);
-  const [dragOffset, setDragOffset] = useState({ x: 0, y: 0 });
+export function fitCamera(world: SimulationWorld, w: number, h: number) {
+  const ents = Array.from(world.entities.values());
+  if (!ents.length) return { x: w / 2, y: h / 2, zoom: 48 };
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const e of ents) {
+    const b = bounds(e);
+    x0 = Math.min(x0, b.x0); y0 = Math.min(y0, b.y0); x1 = Math.max(x1, b.x1); y1 = Math.max(y1, b.y1);
+  }
+  const pad = 2;
+  const zoom = Math.max(14, Math.min(72, Math.min(w / (x1 - x0 + pad * 2), h / (y1 - y0 + pad * 2))));
+  return { zoom, x: w / 2 - ((x0 + x1) / 2) * zoom, y: h / 2 - ((y0 + y1) / 2) * zoom };
+}
 
-  // Wire creation state
-  const [wireStart, setWireStart] = useState<{
-    entityId: number;
-    connectorId: number;
-    color: WireColor;
-  } | null>(null);
+export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const propsRef = useRef(props);
+  propsRef.current = props;
 
-  // Ghost entity placement rotation
-  const [placementRotation, setPlacementRotation] = useState<Direction>(0);
-  const [mousePos, setMousePos] = useState({ x: 0, y: 0 });
-  const [hoveredPin, setHoveredPin] = useState<{
-    entityId: number;
-    connectorId: number;
-    color: WireColor;
-  } | null>(null);
+  const cam = useRef({ x: 200, y: 200, zoom: 48 });
+  const size = useRef({ w: 800, h: 600 });
+  const mouse = useRef({ x: -1000, y: -1000, inside: false });
+  const hoverRef = useRef<Hover>(null);
+  const wireStart = useRef<TerminalHit | null>(null);
+  const drag = useRef<
+    | { type: 'pan'; sx: number; sy: number; cx: number; cy: number; button: number; moved: boolean }
+    | { type: 'move'; entity: BaseEntity; ox: number; oy: number; moved: boolean; started: boolean }
+    | null
+  >(null);
+  const [hover, setHover] = useState<Hover>(null);
+  const [tipPos, setTipPos] = useState({ x: 0, y: 0 });
+  const [zoomPct, setZoomPct] = useState(100);
 
-  // Convert screen coordinates to world tile coordinates
-  const screenToWorld = useCallback(
-    (screenX: number, screenY: number) => {
-      return {
-        x: (screenX - camera.x) / (TILE_SIZE * camera.zoom),
-        y: (screenY - camera.y) / (TILE_SIZE * camera.zoom)
-      };
-    },
-    [camera]
-  );
+  // ---------------------------------------------------------------- coordinate helpers
+  const toWorld = (sx: number, sy: number) => ({ x: (sx - cam.current.x) / cam.current.zoom, y: (sy - cam.current.y) / cam.current.zoom });
+  const toScreen = (wx: number, wy: number) => ({ x: wx * cam.current.zoom + cam.current.x, y: wy * cam.current.zoom + cam.current.y });
 
-  // Convert world tile coordinates to screen pixels
-  const worldToScreen = useCallback(
-    (tileX: number, tileY: number) => {
-      return {
-        x: tileX * TILE_SIZE * camera.zoom + camera.x,
-        y: tileY * TILE_SIZE * camera.zoom + camera.y
-      };
-    },
-    [camera]
-  );
-
-  // Rotate hotkey (R)
+  // Fit to content when requested (initial load, blueprint import...)
   useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'r' || e.key === 'R') {
-        setPlacementRotation((prev) => (((prev + 2) % 8) as Direction));
-        if (selectedEntityId) {
-          const entity = world.getEntity(selectedEntityId);
-          if (entity) {
-            entity.direction = (((entity.direction + 2) % 8) as Direction);
-            onWorldChange();
-          }
-        }
-      } else if (e.key === 'Delete' || e.key === 'Backspace') {
-        if (selectedEntityId) {
-          world.removeEntity(selectedEntityId);
-          setSelectedEntityId(null);
-          onSelectEntity(null);
-          onWorldChange();
+    cam.current = fitCamera(props.world, size.current.w, size.current.h);
+    setZoomPct(Math.round((cam.current.zoom / 48) * 100));
+  }, [props.focusRequest]);
+
+  // ---------------------------------------------------------------- resize
+  useEffect(() => {
+    const el = containerRef.current!;
+    const ro = new ResizeObserver(() => {
+      const r = el.getBoundingClientRect();
+      const first = size.current.w === 800 && size.current.h === 600;
+      size.current = { w: r.width, h: r.height };
+      const c = canvasRef.current!;
+      const dpr = window.devicePixelRatio || 1;
+      c.width = Math.round(r.width * dpr);
+      c.height = Math.round(r.height * dpr);
+      c.style.width = `${r.width}px`;
+      c.style.height = `${r.height}px`;
+      if (first) cam.current = fitCamera(propsRef.current.world, r.width, r.height);
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  // ---------------------------------------------------------------- geometry helpers
+  const wireEndpoints = (w: WireConnection) => {
+    const world = propsRef.current.world;
+    const a = world.getEntity(w.fromEntityId);
+    const b = world.getEntity(w.toEntityId);
+    if (!a || !b) return null;
+    const ta = terminalPosition(a, w.fromConnectorId);
+    const tb = terminalPosition(b, w.toConnectorId);
+    if (!ta || !tb) return null;
+    const off = w.color === 'red' ? -0.08 : 0.08;
+    return { x1: ta.x + off, y1: ta.y, x2: tb.x + off, y2: tb.y };
+  };
+
+  const curve = (x1: number, y1: number, x2: number, y2: number) => {
+    const dist = Math.hypot(x2 - x1, y2 - y1);
+    const sag = Math.min(1.2, dist * 0.12) + 0.08;
+    return { cx: (x1 + x2) / 2, cy: (y1 + y2) / 2 + sag };
+  };
+
+  const hitTest = (sx: number, sy: number): Hover => {
+    const world = propsRef.current.world;
+    const p = toWorld(sx, sy);
+    const z = cam.current.zoom;
+    // terminals
+    const tr = Math.max(0.2, 9 / z);
+    let best: TerminalHit | null = null;
+    let bestD = Infinity;
+    for (const e of world.entities.values()) {
+      for (const t of terminals(e)) {
+        const d = Math.hypot(p.x - t.x, p.y - t.y);
+        if (d < tr && d < bestD) {
+          best = { entity: e, kind: t.kind, t };
+          bestD = d;
         }
       }
+    }
+    if (best) return { type: 'terminal', hit: best };
+    // wires
+    const wr = Math.max(0.1, 6 / z);
+    for (const w of world.getAllWires()) {
+      const ep = wireEndpoints(w);
+      if (!ep) continue;
+      const c = curve(ep.x1, ep.y1, ep.x2, ep.y2);
+      for (let i = 0; i <= 24; i++) {
+        const t = i / 24;
+        const x = (1 - t) * (1 - t) * ep.x1 + 2 * (1 - t) * t * c.cx + t * t * ep.x2;
+        const y = (1 - t) * (1 - t) * ep.y1 + 2 * (1 - t) * t * c.cy + t * t * ep.y2;
+        if (Math.hypot(p.x - x, p.y - y) < wr) return { type: 'wire', wire: w };
+      }
+    }
+    // entities (topmost = last)
+    const ents = Array.from(world.entities.values());
+    for (let i = ents.length - 1; i >= 0; i--) {
+      const b = bounds(ents[i]);
+      if (p.x >= b.x0 && p.x <= b.x1 && p.y >= b.y0 && p.y <= b.y1) return { type: 'entity', entity: ents[i] };
+    }
+    return null;
+  };
+
+  const overlaps = (name: string, dir: Direction, cx: number, cy: number, ignoreId?: number) => {
+    const f = footprintFor(name, dir);
+    const a = { x0: cx - f.w / 2, y0: cy - f.h / 2, x1: cx + f.w / 2, y1: cy + f.h / 2 };
+    for (const e of propsRef.current.world.entities.values()) {
+      if (e.id === ignoreId) continue;
+      const b = bounds(e);
+      if (a.x0 < b.x1 - 0.01 && a.x1 > b.x0 + 0.01 && a.y0 < b.y1 - 0.01 && a.y1 > b.y0 + 0.01) return true;
+    }
+    return false;
+  };
+
+  // ---------------------------------------------------------------- drawing
+  useEffect(() => {
+    let raf = 0;
+    const draw = () => {
+      raf = requestAnimationFrame(draw);
+      const c = canvasRef.current;
+      if (!c) return;
+      const ctx = c.getContext('2d')!;
+      const dpr = window.devicePixelRatio || 1;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      render(ctx);
     };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [selectedEntityId, world, onWorldChange, onSelectEntity]);
+    raf = requestAnimationFrame(draw);
+    return () => cancelAnimationFrame(raf);
+  }, []);
 
-  // Compute pin screen positions for an entity
-  const getEntityPins = useCallback(
-    (entity: BaseEntity) => {
-      const isCombinator = [
-        'arithmetic-combinator',
-        'decider-combinator',
-        'selector-combinator'
-      ].includes(entity.name);
+  const render = (ctx: CanvasRenderingContext2D) => {
+    const { world, tool, selectedId, altMode, probes, placeDirection } = propsRef.current;
+    const { w, h } = size.current;
+    const z = cam.current.zoom;
+    ctx.fillStyle = '#16171a';
+    ctx.fillRect(0, 0, w, h);
 
-      const pins: {
-        connectorId: number;
-        color: WireColor;
-        portType: 'input' | 'output' | 'io';
-        worldX: number;
-        worldY: number;
-      }[] = [];
-
-      if (isCombinator) {
-        // Combinator: 2 tiles wide, 1 tile tall in East/West or 1x2 in North/South
-        const isHorizontal = entity.direction === 0 || entity.direction === 4;
-        const width = isHorizontal ? 2 : 1;
-        const height = isHorizontal ? 1 : 2;
-
-        // Input side & Output side based on direction
-        // In Factorio:
-        // Dir 0 (North): Inputs at bottom (Y+1), Outputs at top (Y)
-        // Dir 2 (East): Inputs at left (X), Outputs at right (X+1)
-        // Dir 4 (South): Inputs at top (Y), Outputs at bottom (Y+1)
-        // Dir 6 (West): Inputs at right (X+1), Outputs at left (X)
-
-        let inX = entity.position.x + width / 4;
-        let inY = entity.position.y + height - 0.2;
-        let outX = entity.position.x + width / 4;
-        let outY = entity.position.y + 0.2;
-
-        if (entity.direction === 2) {
-          inX = entity.position.x + 0.2;
-          inY = entity.position.y + height / 4;
-          outX = entity.position.x + width - 0.2;
-          outY = entity.position.y + height / 4;
-        } else if (entity.direction === 4) {
-          inX = entity.position.x + width / 4;
-          inY = entity.position.y + 0.2;
-          outX = entity.position.x + width / 4;
-          outY = entity.position.y + height - 0.2;
-        } else if (entity.direction === 6) {
-          inX = entity.position.x + width - 0.2;
-          inY = entity.position.y + height / 4;
-          outX = entity.position.x + 0.2;
-          outY = entity.position.y + height / 4;
-        }
-
-        const offset = isHorizontal ? 0.5 : 0.5;
-
-        // Input Red & Input Green
-        pins.push({
-          connectorId: WireConnectorId.CombinatorInputRed,
-          color: 'red',
-          portType: 'input',
-          worldX: inX,
-          worldY: inY
-        });
-        pins.push({
-          connectorId: WireConnectorId.CombinatorInputGreen,
-          color: 'green',
-          portType: 'input',
-          worldX: isHorizontal ? inX + offset : inX,
-          worldY: isHorizontal ? inY : inY + offset
-        });
-
-        // Output Red & Output Green
-        pins.push({
-          connectorId: WireConnectorId.CombinatorOutputRed,
-          color: 'red',
-          portType: 'output',
-          worldX: outX,
-          worldY: outY
-        });
-        pins.push({
-          connectorId: WireConnectorId.CombinatorOutputGreen,
-          color: 'green',
-          portType: 'output',
-          worldX: isHorizontal ? outX + offset : outX,
-          worldY: isHorizontal ? outY : outY + offset
-        });
-      } else {
-        // 1x1 Entity (Lamp, Chest, Pole, Constant)
-        pins.push({
-          connectorId: WireConnectorId.CircuitRed,
-          color: 'red',
-          portType: 'io',
-          worldX: entity.position.x + 0.25,
-          worldY: entity.position.y + 0.5
-        });
-        pins.push({
-          connectorId: WireConnectorId.CircuitGreen,
-          color: 'green',
-          portType: 'io',
-          worldX: entity.position.x + 0.75,
-          worldY: entity.position.y + 0.5
-        });
-      }
-
-      return pins;
-    },
-    []
-  );
-
-  // Main canvas render loop
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
-    const width = canvas.width;
-    const height = canvas.height;
-
-    // Background
-    ctx.fillStyle = '#121214';
-    ctx.fillRect(0, 0, width, height);
-
-    // 1. Draw Factorio Coordinate Grid
-    ctx.save();
-    const startTileX = Math.floor(-camera.x / (TILE_SIZE * camera.zoom));
-    const endTileX = Math.ceil((width - camera.x) / (TILE_SIZE * camera.zoom));
-    const startTileY = Math.floor(-camera.y / (TILE_SIZE * camera.zoom));
-    const endTileY = Math.ceil((height - camera.y) / (TILE_SIZE * camera.zoom));
-
-    ctx.strokeStyle = '#1e1e24';
-    ctx.lineWidth = 1;
-
-    for (let x = startTileX; x <= endTileX; x++) {
-      const screenX = x * TILE_SIZE * camera.zoom + camera.x;
-      ctx.beginPath();
-      ctx.moveTo(screenX, 0);
-      ctx.lineTo(screenX, height);
-      ctx.stroke();
-    }
-
-    for (let y = startTileY; y <= endTileY; y++) {
-      const screenY = y * TILE_SIZE * camera.zoom + camera.y;
-      ctx.beginPath();
-      ctx.moveTo(0, screenY);
-      ctx.lineTo(width, screenY);
-      ctx.stroke();
-    }
-
-    // Origin crosshair
-    const origin = worldToScreen(0, 0);
-    ctx.strokeStyle = '#3f3f46';
-    ctx.beginPath();
-    ctx.moveTo(origin.x - 10, origin.y);
-    ctx.lineTo(origin.x + 10, origin.y);
-    ctx.moveTo(origin.x, origin.y - 10);
-    ctx.lineTo(origin.x, origin.y + 10);
-    ctx.stroke();
-    ctx.restore();
-
-    // 2. Draw Entities
-    for (const entity of world.entities.values()) {
-      drawEntity(ctx, entity, entity.id === selectedEntityId);
-    }
-
-    // 3. Draw Wires (Catenary Droop Physics)
-    for (const wire of world.getAllWires()) {
-      const fromEntity = world.getEntity(wire.fromEntityId);
-      const toEntity = world.getEntity(wire.toEntityId);
-      if (!fromEntity || !toEntity) continue;
-
-      const fromPins = getEntityPins(fromEntity);
-      const toPins = getEntityPins(toEntity);
-
-      const p1 = fromPins.find((p) => p.connectorId === wire.fromConnectorId);
-      const p2 = toPins.find((p) => p.connectorId === wire.toConnectorId);
-
-      if (p1 && p2) {
-        const s1 = worldToScreen(p1.worldX, p1.worldY);
-        const s2 = worldToScreen(p2.worldX, p2.worldY);
-        drawWire(ctx, s1.x, s1.y, s2.x, s2.y, wire.color);
-      }
-    }
-
-    // 4. Draw Wire currently being dragged
-    if (wireStart) {
-      const fromEntity = world.getEntity(wireStart.entityId);
-      if (fromEntity) {
-        const pins = getEntityPins(fromEntity);
-        const p1 = pins.find((p) => p.connectorId === wireStart.connectorId);
-        if (p1) {
-          const s1 = worldToScreen(p1.worldX, p1.worldY);
-          drawWire(ctx, s1.x, s1.y, mousePos.x, mousePos.y, wireStart.color, true);
-        }
-      }
-    }
-
-    // 5. Draw Entity Ghost Preview (when in placement mode)
-    if (toolMode.startsWith('place-')) {
-      const tile = screenToWorld(mousePos.x, mousePos.y);
-      const snapX = Math.floor(tile.x);
-      const snapY = Math.floor(tile.y);
-      drawGhostPreview(ctx, snapX, snapY, toolMode, placementRotation);
-    }
-  }, [
-    world,
-    camera,
-    selectedEntityId,
-    wireStart,
-    mousePos,
-    toolMode,
-    placementRotation,
-    worldToScreen,
-    screenToWorld,
-    getEntityPins
-  ]);
-
-  // Helper: Draw Entity
-  const drawEntity = (
-    ctx: CanvasRenderingContext2D,
-    entity: BaseEntity,
-    isSelected: boolean
-  ) => {
-    const isCombinator = [
-      'arithmetic-combinator',
-      'decider-combinator',
-      'selector-combinator'
-    ].includes(entity.name);
-
-    const isHorizontal = entity.direction === 0 || entity.direction === 4;
-    const tileW = isCombinator ? (isHorizontal ? 2 : 1) : 1;
-    const tileH = isCombinator ? (isHorizontal ? 1 : 2) : 1;
-
-    const screenPos = worldToScreen(entity.position.x, entity.position.y);
-    const pixelW = tileW * TILE_SIZE * camera.zoom;
-    const pixelH = tileH * TILE_SIZE * camera.zoom;
-
-    ctx.save();
-
-    // Selection outline
-    if (isSelected) {
-      ctx.strokeStyle = '#f59e0b';
-      ctx.lineWidth = 2 * camera.zoom;
-      ctx.strokeRect(screenPos.x - 3, screenPos.y - 3, pixelW + 6, pixelH + 6);
-    }
-
-    // Body shadow
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.4)';
-    ctx.fillRect(screenPos.x + 4, screenPos.y + 4, pixelW, pixelH);
-
-    // Entity Body base
-    let bodyColor = '#27272a';
-    let borderColor = '#52525b';
-    let label = entity.name.split('-')[0].toUpperCase();
-    let sublabel = '';
-
-    if (entity instanceof ConstantCombinator) {
-      bodyColor = '#1e293b'; // slate dark
-      borderColor = '#38bdf8';
-      label = 'CONST';
-      sublabel = entity.enabled ? 'ON' : 'OFF';
-    } else if (entity instanceof ArithmeticCombinator) {
-      bodyColor = '#3f2212'; // rust brown
-      borderColor = '#f97316';
-      label = 'ARITH';
-      sublabel = entity.params.operation;
-    } else if (entity instanceof DeciderCombinator) {
-      bodyColor = '#143825'; // dark green
-      borderColor = '#22c55e';
-      label = 'DECIDE';
-      sublabel = entity.params.conditions[0]?.comparator ?? '>';
-    } else if (entity instanceof SelectorCombinator) {
-      bodyColor = '#3b1842'; // purple
-      borderColor = '#c084fc';
-      label = 'SELECT';
-      sublabel = entity.params.mode.toUpperCase();
-    } else if (entity instanceof SmallLamp) {
-      bodyColor = '#1c1917';
-      borderColor = entity.isActive ? '#fbbf24' : '#44403c';
-      label = 'LAMP';
-      sublabel = entity.isActive ? '●' : '○';
-    } else if (entity instanceof StorageChest) {
-      bodyColor = '#334155';
-      borderColor = '#94a3b8';
-      label = 'CHEST';
-    } else if (entity instanceof PowerPole) {
-      bodyColor = '#27272a';
-      borderColor = '#71717a';
-      label = 'POLE';
-    }
-
-    ctx.fillStyle = bodyColor;
-    ctx.fillRect(screenPos.x, screenPos.y, pixelW, pixelH);
-
-    ctx.strokeStyle = borderColor;
-    ctx.lineWidth = 1.5 * camera.zoom;
-    ctx.strokeRect(screenPos.x, screenPos.y, pixelW, pixelH);
-
-    // Direction arrow indicator (for combinators)
-    if (isCombinator) {
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.2)';
-      const cx = screenPos.x + pixelW / 2;
-      const cy = screenPos.y + pixelH / 2;
-      ctx.beginPath();
-      // Arrow pointing towards output side
-      if (entity.direction === 0) {
-        ctx.moveTo(cx, cy - pixelH * 0.3);
-        ctx.lineTo(cx - 6 * camera.zoom, cy + 4 * camera.zoom);
-        ctx.lineTo(cx + 6 * camera.zoom, cy + 4 * camera.zoom);
-      } else if (entity.direction === 2) {
-        ctx.moveTo(cx + pixelW * 0.3, cy);
-        ctx.lineTo(cx - 4 * camera.zoom, cy - 6 * camera.zoom);
-        ctx.lineTo(cx - 4 * camera.zoom, cy + 6 * camera.zoom);
-      } else if (entity.direction === 4) {
-        ctx.moveTo(cx, cy + pixelH * 0.3);
-        ctx.lineTo(cx - 6 * camera.zoom, cy - 4 * camera.zoom);
-        ctx.lineTo(cx + 6 * camera.zoom, cy - 4 * camera.zoom);
-      } else if (entity.direction === 6) {
-        ctx.moveTo(cx - pixelW * 0.3, cy);
-        ctx.lineTo(cx + 4 * camera.zoom, cy - 6 * camera.zoom);
-        ctx.lineTo(cx + 4 * camera.zoom, cy + 6 * camera.zoom);
-      }
-      ctx.fill();
-    }
-
-    // Text Label inside entity
-    if (camera.zoom > 0.5) {
-      ctx.fillStyle = '#f4f4f5';
-      ctx.font = `bold ${Math.max(9, 11 * camera.zoom)}px sans-serif`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(label, screenPos.x + pixelW / 2, screenPos.y + pixelH / 2 - (sublabel ? 5 * camera.zoom : 0));
-
-      if (sublabel) {
-        ctx.fillStyle = '#a1a1aa';
-        ctx.font = `bold ${Math.max(8, 10 * camera.zoom)}px monospace`;
-        ctx.fillText(sublabel, screenPos.x + pixelW / 2, screenPos.y + pixelH / 2 + 7 * camera.zoom);
-      }
-    }
-
-    // Lamp Glow effect
-    if (entity instanceof SmallLamp && entity.isActive) {
-      ctx.save();
-      ctx.fillStyle = entity.activeColor === 'white' ? '#fef08a' : entity.activeColor;
-      ctx.shadowColor = entity.activeColor === 'white' ? '#fef08a' : entity.activeColor;
-      ctx.shadowBlur = 15 * camera.zoom;
-      ctx.beginPath();
-      ctx.arc(screenPos.x + pixelW / 2, screenPos.y + pixelH / 2, 8 * camera.zoom, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-    }
-
-    // Custom Name Badge
-    if (entity.customName && camera.zoom > 0.6) {
-      ctx.fillStyle = '#f59e0b';
-      ctx.font = `italic ${Math.max(8, 9 * camera.zoom)}px sans-serif`;
-      ctx.textAlign = 'center';
-      ctx.fillText(entity.customName, screenPos.x + pixelW / 2, screenPos.y - 6);
-    }
-
-    // Draw connection pins
-    const pins = getEntityPins(entity);
-    for (const pin of pins) {
-      const pinScreen = worldToScreen(pin.worldX, pin.worldY);
-      const isHovered =
-        hoveredPin?.entityId === entity.id && hoveredPin?.connectorId === pin.connectorId;
-
-      ctx.beginPath();
-      ctx.arc(pinScreen.x, pinScreen.y, (isHovered ? 5 : 3.5) * camera.zoom, 0, Math.PI * 2);
-      ctx.fillStyle = pin.color === 'red' ? '#ef4444' : '#22c55e';
-      ctx.fill();
-      ctx.strokeStyle = '#09090b';
+    // grid
+    const tl = toWorld(0, 0);
+    const br = toWorld(w, h);
+    if (z > 10) {
       ctx.lineWidth = 1;
-      ctx.stroke();
-
-      if (isHovered) {
-        ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = 1.5;
+      for (let x = Math.floor(tl.x); x <= br.x; x++) {
+        ctx.strokeStyle = x % 8 === 0 ? '#26282d' : '#1d1f23';
+        const sx = Math.round(toScreen(x, 0).x) + 0.5;
+        ctx.beginPath();
+        ctx.moveTo(sx, 0);
+        ctx.lineTo(sx, h);
+        ctx.stroke();
+      }
+      for (let y = Math.floor(tl.y); y <= br.y; y++) {
+        ctx.strokeStyle = y % 8 === 0 ? '#26282d' : '#1d1f23';
+        const sy = Math.round(toScreen(0, y).y) + 0.5;
+        ctx.beginPath();
+        ctx.moveTo(0, sy);
+        ctx.lineTo(w, sy);
         ctx.stroke();
       }
     }
 
+    // entities
+    for (const e of world.entities.values()) drawEntity(ctx, e, e.id === selectedId, altMode);
+
+    // wires (drawn above entities like in Factorio)
+    const hv = hoverRef.current;
+    const hoveredNet =
+      hv?.type === 'terminal'
+        ? null
+        : hv?.type === 'wire'
+          ? world.wireGraph.getNetworkForNode(hv.wire.fromEntityId, hv.wire.fromConnectorId)
+          : null;
+    for (const wire of world.getAllWires()) {
+      const ep = wireEndpoints(wire);
+      if (!ep) continue;
+      const net = world.wireGraph.getNetworkForNode(wire.fromEntityId, wire.fromConnectorId);
+      const active = !!net && Object.keys(net.signals).length > 0;
+      const highlight = (hv?.type === 'wire' && hv.wire.id === wire.id) || (hoveredNet && net === hoveredNet);
+      const cut = tool.mode === 'cutter' && hv?.type === 'wire' && hv.wire.id === wire.id;
+      drawWire(ctx, ep.x1, ep.y1, ep.x2, ep.y2, wire.color, active, !!highlight, cut);
+    }
+
+    // wire being dragged
+    if (wireStart.current && tool.mode === 'wire') {
+      const t = wireStart.current.t;
+      const m = toWorld(mouse.current.x, mouse.current.y);
+      drawWire(ctx, t.x, t.y, m.x, m.y, tool.color, true, true, false, true);
+    }
+
+    // terminals on top
+    for (const e of world.entities.values()) {
+      for (const t of terminals(e)) drawTerminal(ctx, e, t, tool, hv);
+    }
+
+    // probe markers
+    probes.forEach((p) => {
+      const e = world.getEntity(p.entityId);
+      if (!e) return;
+      const t = terminalPosition(e, p.connectorId);
+      if (!t) return;
+      const s = toScreen(t.x, t.y);
+      ctx.strokeStyle = p.color;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, Math.max(7, 0.28 * z), 0, Math.PI * 2);
+      ctx.stroke();
+    });
+
+    // placement ghost
+    if (tool.mode === 'place' && mouse.current.inside) {
+      const m = toWorld(mouse.current.x, mouse.current.y);
+      const f = footprintFor(tool.name, placeDirection);
+      const p = snapCenter(m.x, m.y, f);
+      const bad = overlaps(tool.name, placeDirection, p.x, p.y);
+      const ghost = createEntity(tool.name, -1, p, placeDirection);
+      ctx.globalAlpha = 0.55;
+      drawEntity(ctx, ghost, false, false);
+      ctx.globalAlpha = 1;
+      const s = toScreen(p.x - f.w / 2, p.y - f.h / 2);
+      ctx.strokeStyle = bad ? '#ef4444' : '#38bdf8';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([5, 4]);
+      ctx.strokeRect(s.x, s.y, f.w * z, f.h * z);
+      ctx.setLineDash([]);
+    }
+  };
+
+  const roundRect = (ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) => {
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, h, r);
+  };
+
+  const drawSignalBadge = (ctx: CanvasRenderingContext2D, key: string, value: number, x: number, y: number, s: number) => {
+    const d = signalDisplay(parseSignalKey(key));
+    ctx.fillStyle = '#0b0c0e';
+    roundRect(ctx, x, y, s, s, 3);
+    ctx.fill();
+    ctx.fillStyle = `${d.color}55`;
+    roundRect(ctx, x, y, s, s, 3);
+    ctx.fill();
+    ctx.fillStyle = d.color;
+    ctx.font = `bold ${Math.max(7, s * (d.icon.length > 2 ? 0.34 : 0.48))}px ui-monospace, monospace`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(d.icon, x + s / 2, y + s / 2 - s * 0.08);
+    ctx.fillStyle = '#fff';
+    ctx.font = `bold ${Math.max(7, s * 0.34)}px ui-monospace, monospace`;
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'alphabetic';
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = '#000';
+    const txt = compact(value);
+    ctx.strokeText(txt, x + s - 1, y + s - 1);
+    ctx.fillText(txt, x + s - 1, y + s - 1);
+  };
+
+  const drawSignalRow = (ctx: CanvasRenderingContext2D, signals: SignalMap, cx: number, y: number, max = 4) => {
+    const keys = sortedKeys(signals);
+    if (!keys.length) return;
+    const z = cam.current.zoom;
+    const s = Math.max(14, z * 0.42);
+    const shown = keys.slice(0, max);
+    const total = shown.length * (s + 2) - 2;
+    let x = cx - total / 2;
+    shown.forEach((k) => {
+      drawSignalBadge(ctx, k, signals[k], x, y, s);
+      x += s + 2;
+    });
+    if (keys.length > max) {
+      ctx.fillStyle = '#a1a1aa';
+      ctx.font = `${Math.max(8, s * 0.4)}px sans-serif`;
+      ctx.textAlign = 'left';
+      ctx.fillText(`+${keys.length - max}`, x + 2, y + s * 0.7);
+    }
+  };
+
+  const drawEntity = (ctx: CanvasRenderingContext2D, e: BaseEntity, selected: boolean, alt: boolean) => {
+    const z = cam.current.zoom;
+    const b = bounds(e);
+    const p = toScreen(b.x0, b.y0);
+    const W = (b.x1 - b.x0) * z;
+    const H = (b.y1 - b.y0) * z;
+    const inset = Math.max(1, z * 0.06);
+    const x = p.x + inset, y = p.y + inset, w = W - inset * 2, h = H - inset * 2;
+
+    // shadow
+    ctx.fillStyle = 'rgba(0,0,0,0.35)';
+    roundRect(ctx, x + z * 0.08, y + z * 0.1, w, h, z * 0.1);
+    ctx.fill();
+
+    let body = '#3a3d44', edge = '#5b606b', label = '', accent = '#a1a1aa';
+    switch (e.kind) {
+      case 'constant': body = '#2c3a4a'; edge = '#5b7a99'; accent = '#7dd3fc'; label = 'CONST'; break;
+      case 'arithmetic': body = '#4a3424'; edge = '#9a6a42'; accent = '#fdba74'; label = (e as any).params.operation; break;
+      case 'decider': body = '#27402f'; edge = '#4f8a5f'; accent = '#86efac'; label = (e as any).params.conditions[0]?.comparator ?? '?'; break;
+      case 'selector': body = '#3d2a48'; edge = '#82609a'; accent = '#d8b4fe'; label = 'SEL'; break;
+      case 'lamp': body = '#2a2a2a'; edge = '#555'; break;
+      case 'chest': body = '#4b3b2a'; edge = '#8a6d4c'; accent = '#e7c79c'; label = 'CHEST'; break;
+      case 'pole': body = '#3b3127'; edge = '#6b5640'; label = ''; break;
+      case 'display': body = '#1b1d22'; edge = '#4a4f5a'; break;
+      case 'radar': body = '#34383f'; edge = '#6b7280'; accent = '#cbd5e1'; label = 'RADAR'; break;
+      default: body = '#2a2b2f'; edge = '#4a4b50'; accent = '#71717a'; label = e.name.split('-').map((s) => s[0]).join('').toUpperCase(); break;
+    }
+    if (e.locked) edge = '#d4a017';
+
+    if (e.kind === 'pole') {
+      const s = Math.min(w, h) * 0.5;
+      ctx.fillStyle = body;
+      roundRect(ctx, x + w / 2 - s / 2, y + h / 2 - s / 2, s, s, 3);
+      ctx.fill();
+      ctx.strokeStyle = edge;
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    } else if (e.kind === 'lamp') {
+      const lamp = e as SmallLamp;
+      const r = Math.min(w, h) * 0.38;
+      const cx = x + w / 2, cy = y + h / 2;
+      ctx.fillStyle = body;
+      roundRect(ctx, x, y, w, h, z * 0.12);
+      ctx.fill();
+      ctx.strokeStyle = edge;
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      if (lamp.isActive) {
+        ctx.save();
+        ctx.shadowColor = lamp.activeColor;
+        ctx.shadowBlur = z * 0.8;
+        ctx.fillStyle = lamp.activeColor;
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      } else {
+        ctx.fillStyle = '#3f3f46';
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else if (e.kind === 'radar') {
+      ctx.fillStyle = body;
+      roundRect(ctx, x, y, w, h, z * 0.2);
+      ctx.fill();
+      ctx.strokeStyle = edge;
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = Math.max(1, z * 0.06);
+      for (let i = 1; i <= 3; i++) {
+        ctx.beginPath();
+        ctx.arc(x + w / 2, y + h * 0.62, i * z * 0.3, Math.PI * 1.15, Math.PI * 1.85);
+        ctx.stroke();
+      }
+    } else {
+      ctx.fillStyle = body;
+      roundRect(ctx, x, y, w, h, z * 0.1);
+      ctx.fill();
+      ctx.strokeStyle = edge;
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    }
+
+    // combinator direction indicator: lighter output end
+    if (e.isCombinator) {
+      const d = dirVector(e.direction);
+      const cx = x + w / 2, cy = y + h / 2;
+      ctx.fillStyle = 'rgba(255,255,255,0.12)';
+      ctx.beginPath();
+      const L = z * 0.22;
+      ctx.moveTo(cx + d.x * L * 1.6, cy + d.y * L * 1.6);
+      ctx.lineTo(cx - d.y * L + d.x * L * 0.2, cy + d.x * L + d.y * L * 0.2);
+      ctx.lineTo(cx + d.y * L + d.x * L * 0.2, cy - d.x * L + d.y * L * 0.2);
+      ctx.fill();
+    }
+
+    // label (hidden in alt mode when output badges cover the body)
+    const badgesShown =
+      alt && z > 16 && e.id >= 0 &&
+      Object.keys(
+        e instanceof CombinatorBase ? e.currentOutput() : e instanceof ConstantCombinator || e instanceof StorageChest ? e.getEmittedSignals() : {}
+      ).length > 0;
+    if (label && z > 18 && !badgesShown) {
+      ctx.fillStyle = accent;
+      const big = e.isCombinator && label.length <= 3;
+      ctx.font = `bold ${Math.max(9, z * (big ? 0.42 : 0.2))}px ui-monospace, monospace`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, x + w / 2, y + h / 2);
+    }
+
+    if (e instanceof DisplayPanel && z > 14) {
+      const icon = e.shownIcon;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      if (icon) {
+        const d = signalDisplay(icon);
+        ctx.fillStyle = d.color;
+        ctx.font = `bold ${z * 0.32}px ui-monospace, monospace`;
+        ctx.fillText(d.icon, x + w / 2, y + h * 0.42);
+      }
+      if (e.shownText || e.shownValue !== undefined) {
+        ctx.fillStyle = '#e4e4e7';
+        ctx.font = `${Math.max(8, z * 0.2)}px ui-monospace, monospace`;
+        ctx.fillText(e.shownText ? e.shownText.slice(0, 8) : compact(e.shownValue ?? 0), x + w / 2, y + h * (icon ? 0.76 : 0.5));
+      }
+    }
+
+    if (selected) {
+      ctx.strokeStyle = '#f59e0b';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([6, 3]);
+      roundRect(ctx, p.x - 2, p.y - 2, W + 4, H + 4, z * 0.12);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    // custom name
+    if (e.customName && z > 16) {
+      ctx.fillStyle = e.locked ? '#fbbf24' : '#e4e4e7';
+      ctx.font = `${Math.max(9, z * 0.22)}px sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'bottom';
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = '#000';
+      ctx.strokeText(e.customName, p.x + W / 2, p.y - 2);
+      ctx.fillText(e.customName, p.x + W / 2, p.y - 2);
+    }
+
+    // alt-mode overlays
+    if (alt && z > 16 && e.id >= 0) {
+      const summary = e.summary();
+      if (summary && e.kind !== 'display') {
+        ctx.font = `${Math.max(9, z * 0.2)}px ui-monospace, monospace`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'top';
+        const tw = ctx.measureText(summary).width;
+        const ty = p.y + H + 2;
+        ctx.fillStyle = 'rgba(10,10,12,0.8)';
+        ctx.fillRect(p.x + W / 2 - tw / 2 - 3, ty - 1, tw + 6, Math.max(9, z * 0.2) + 4);
+        ctx.fillStyle = '#d4d4d8';
+        ctx.fillText(summary, p.x + W / 2, ty + 1);
+      }
+      let sig: SignalMap | null = null;
+      if (e instanceof CombinatorBase) sig = e.currentOutput();
+      else if (e instanceof ConstantCombinator || e instanceof StorageChest) sig = e.getEmittedSignals();
+      if (sig && Object.keys(sig).length) {
+        const s = Math.max(14, z * 0.42);
+        drawSignalRow(ctx, sig, p.x + W / 2, p.y + H / 2 - s / 2 + (e.isCombinator ? 0 : 0), e.isCombinator ? 3 : 2);
+      }
+    }
+  };
+
+  const drawTerminal = (ctx: CanvasRenderingContext2D, e: BaseEntity, t: Terminal, tool: Tool, hv: Hover) => {
+    const z = cam.current.zoom;
+    const s = toScreen(t.x, t.y);
+    const r = Math.max(3.5, z * 0.11);
+    const hovered = hv?.type === 'terminal' && hv.hit.entity.id === e.id && hv.hit.kind === t.kind;
+    const start = wireStart.current && wireStart.current.entity.id === e.id && wireStart.current.kind === t.kind;
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(s.x, s.y, r * (hovered || start ? 1.5 : 1), 0, Math.PI * 2);
+    ctx.fillStyle = '#0d0e10';
+    ctx.fill();
+    // half red / half green
+    const rr = r * (hovered || start ? 1.5 : 1) - 1.2;
+    const world = propsRef.current.world;
+    const redWired = !!world.wireGraph.getNetworkForNode(e.id, connectorFor(t.kind, 'red'));
+    const greenWired = !!world.wireGraph.getNetworkForNode(e.id, connectorFor(t.kind, 'green'));
+    ctx.beginPath();
+    ctx.moveTo(s.x, s.y);
+    ctx.arc(s.x, s.y, rr, Math.PI / 2, (Math.PI * 3) / 2);
+    ctx.fillStyle = redWired ? WIRE_COLORS.red : WIRE_DIM.red;
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(s.x, s.y);
+    ctx.arc(s.x, s.y, rr, -Math.PI / 2, Math.PI / 2);
+    ctx.fillStyle = greenWired ? WIRE_COLORS.green : WIRE_DIM.green;
+    ctx.fill();
+    if (hovered || start) {
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, r * 1.5 + 1.5, 0, Math.PI * 2);
+      ctx.strokeStyle = tool.mode === 'wire' ? WIRE_COLORS[tool.color] : '#fff';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+    // input/output marker letter on combinators
+    if (e.isCombinator && z > 30) {
+      ctx.fillStyle = '#a1a1aa';
+      ctx.font = `bold ${z * 0.14}px sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const d = dirVector(e.direction);
+      // place the label beside the terminal, perpendicular to the combinator axis
+      const px = -d.y, py = d.x;
+      ctx.fillText(t.kind === 'input' ? 'in' : 'out', s.x + px * r * 3, s.y + py * r * 3);
+    }
     ctx.restore();
   };
 
-  // Helper: Draw Wire with realistic drooping catenary curve
   const drawWire = (
     ctx: CanvasRenderingContext2D,
-    x1: number,
-    y1: number,
-    x2: number,
-    y2: number,
-    color: WireColor,
-    isDangling: boolean = false
+    x1: number, y1: number, x2: number, y2: number,
+    color: WireColor, active: boolean, highlight: boolean, cut: boolean, dashed = false
   ) => {
+    const z = cam.current.zoom;
+    const c = curve(x1, y1, x2, y2);
+    const a = toScreen(x1, y1), b = toScreen(x2, y2), m = toScreen(c.cx, c.cy);
     ctx.save();
-
-    const dx = x2 - x1;
-    const dy = y2 - y1;
-    const dist = Math.hypot(dx, dy);
-
-    // Catenary droop sag: depends on horizontal span
-    const sag = Math.min(60, dist * 0.15 + 10) * camera.zoom;
-    const midX = (x1 + x2) / 2;
-    const midY = (y1 + y2) / 2 + sag;
-
-    // Drop shadow
-    ctx.strokeStyle = 'rgba(0, 0, 0, 0.4)';
-    ctx.lineWidth = 3 * camera.zoom;
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = 'rgba(0,0,0,0.45)';
+    ctx.lineWidth = Math.max(2, z * 0.07) + 2;
     ctx.beginPath();
-    ctx.moveTo(x1, y1 + 3);
-    ctx.quadraticCurveTo(midX, midY + 3, x2, y2 + 3);
+    ctx.moveTo(a.x, a.y + 2);
+    ctx.quadraticCurveTo(m.x, m.y + 2, b.x, b.y + 2);
     ctx.stroke();
+    ctx.strokeStyle = cut ? '#fbbf24' : active || highlight ? WIRE_COLORS[color] : WIRE_DIM[color];
+    ctx.lineWidth = Math.max(1.5, z * 0.06) * (highlight ? 1.6 : 1);
+    if (dashed) ctx.setLineDash([6, 4]);
+    ctx.beginPath();
+    ctx.moveTo(a.x, a.y);
+    ctx.quadraticCurveTo(m.x, m.y, b.x, b.y);
+    ctx.stroke();
+    ctx.restore();
+  };
 
-    // Wire line
-    ctx.strokeStyle = color === 'red' ? '#ef4444' : color === 'green' ? '#22c55e' : '#d97706';
-    ctx.lineWidth = 2 * camera.zoom;
-    if (isDangling) {
-      ctx.setLineDash([4 * camera.zoom, 2 * camera.zoom]);
+  // ---------------------------------------------------------------- interaction
+  const pointer = (e: React.MouseEvent) => {
+    const r = canvasRef.current!.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+  };
+
+  const updateHover = (h: Hover) => {
+    const prev = hoverRef.current;
+    hoverRef.current = h;
+    const same =
+      prev === h ||
+      (prev?.type === 'terminal' && h?.type === 'terminal' && prev.hit.entity === h.hit.entity && prev.hit.kind === h.hit.kind) ||
+      (prev?.type === 'wire' && h?.type === 'wire' && prev.wire.id === h.wire.id) ||
+      (prev?.type === 'entity' && h?.type === 'entity' && prev.entity === h.entity);
+    if (!same) setHover(h);
+  };
+
+  const finishWire = (target: TerminalHit) => {
+    const { world, tool, onBeforeChange, onChange } = propsRef.current;
+    const start = wireStart.current;
+    if (!start || tool.mode !== 'wire') return false;
+    if (start.entity.id === target.entity.id && start.kind === target.kind) return false;
+    const a = connectorFor(start.kind, tool.color);
+    const b = connectorFor(target.kind, tool.color);
+    const existing = world.wireGraph.findWire(start.entity.id, a, target.entity.id, b, tool.color);
+    onBeforeChange();
+    if (existing) world.removeWire(existing.id); // Factorio: wiring an existing pair again removes it
+    else world.addWire(start.entity.id, a, target.entity.id, b, tool.color);
+    onChange();
+    wireStart.current = null;
+    return true;
+  };
+
+  const onMouseDown = (ev: React.MouseEvent) => {
+    const { world, tool, placeDirection, onSelect, onBeforeChange, onChange } = propsRef.current;
+    const p = pointer(ev);
+    const hit = hitTest(p.x, p.y);
+
+    if (ev.button === 1 || ev.button === 2 || (ev.button === 0 && ev.shiftKey && tool.mode === 'select' && !hit)) {
+      drag.current = { type: 'pan', sx: p.x, sy: p.y, cx: cam.current.x, cy: cam.current.y, button: ev.button, moved: false };
+      return;
     }
-    ctx.beginPath();
-    ctx.moveTo(x1, y1);
-    ctx.quadraticCurveTo(midX, midY, x2, y2);
-    ctx.stroke();
+    if (ev.button !== 0) return;
 
-    ctx.restore();
-  };
-
-  // Helper: Draw Ghost Preview when placing new entities
-  const drawGhostPreview = (
-    ctx: CanvasRenderingContext2D,
-    tileX: number,
-    tileY: number,
-    mode: ToolMode,
-    dir: Direction
-  ) => {
-    const isCombinator = [
-      'place-arithmetic',
-      'place-decider',
-      'place-selector'
-    ].includes(mode);
-
-    const isHorizontal = dir === 0 || dir === 4;
-    const tileW = isCombinator ? (isHorizontal ? 2 : 1) : 1;
-    const tileH = isCombinator ? (isHorizontal ? 1 : 2) : 1;
-
-    const screenPos = worldToScreen(tileX, tileY);
-    const pixelW = tileW * TILE_SIZE * camera.zoom;
-    const pixelH = tileH * TILE_SIZE * camera.zoom;
-
-    ctx.save();
-    ctx.fillStyle = 'rgba(56, 189, 248, 0.25)';
-    ctx.strokeStyle = '#38bdf8';
-    ctx.lineWidth = 2;
-    ctx.fillRect(screenPos.x, screenPos.y, pixelW, pixelH);
-    ctx.strokeRect(screenPos.x, screenPos.y, pixelW, pixelH);
-
-    ctx.fillStyle = '#38bdf8';
-    ctx.font = 'bold 11px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText('Press R to Rotate', screenPos.x + pixelW / 2, screenPos.y + pixelH / 2);
-    ctx.restore();
-  };
-
-  // Mouse Handlers
-  const handleMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    const rect = canvasRef.current?.getBoundingClientRect();
-    if (!rect) return;
-    const clientX = e.clientX - rect.left;
-    const clientY = e.clientY - rect.top;
-
-    // Middle click or Space+Click: Pan
-    if (e.button === 1 || e.shiftKey) {
-      setIsPanning(true);
-      setPanStart({ x: clientX - camera.x, y: clientY - camera.y });
+    if (tool.mode === 'place') {
+      const m = toWorld(p.x, p.y);
+      const pos = snapCenter(m.x, m.y, footprintFor(tool.name, placeDirection));
+      if (overlaps(tool.name, placeDirection, pos.x, pos.y)) return;
+      onBeforeChange();
+      const ent = createEntity(tool.name, world.getNextEntityId(), pos, placeDirection);
+      world.addEntity(ent);
+      onSelect(ent.id);
+      onChange();
       return;
     }
 
-    if (e.button === 0) {
-      // 1. Check if clicked a connection pin
-      if (hoveredPin) {
-        if (toolMode === 'wire-red' || toolMode === 'wire-green') {
-          const wireColor: WireColor = toolMode === 'wire-red' ? 'red' : 'green';
-          if (!wireStart) {
-            // Start wire
-            setWireStart({
-              entityId: hoveredPin.entityId,
-              connectorId: hoveredPin.connectorId,
-              color: wireColor
-            });
-          } else {
-            // Finish wire
-            if (
-              wireStart.entityId !== hoveredPin.entityId ||
-              wireStart.connectorId !== hoveredPin.connectorId
-            ) {
-              world.addWire(
-                wireStart.entityId,
-                wireStart.connectorId,
-                hoveredPin.entityId,
-                hoveredPin.connectorId,
-                wireColor
-              );
-              onWorldChange();
-            }
-            setWireStart(null);
-          }
-          return;
+    if (tool.mode === 'wire') {
+      if (hit?.type === 'terminal') {
+        if (wireStart.current) {
+          if (!finishWire(hit.hit)) wireStart.current = null;
+        } else {
+          wireStart.current = hit.hit;
         }
-      }
-
-      // If wire in progress and clicked elsewhere, cancel
-      if (wireStart) {
-        setWireStart(null);
-        return;
-      }
-
-      // 2. Check if in placement mode
-      if (toolMode.startsWith('place-')) {
-        const tile = screenToWorld(clientX, clientY);
-        const snapX = Math.floor(tile.x);
-        const snapY = Math.floor(tile.y);
-        const nextId = world.getNextEntityId();
-
-        let newEntity: BaseEntity | null = null;
-        if (toolMode === 'place-constant') {
-          newEntity = new ConstantCombinator(nextId, { x: snapX, y: snapY }, placementRotation);
-        } else if (toolMode === 'place-arithmetic') {
-          newEntity = new ArithmeticCombinator(nextId, { x: snapX, y: snapY }, placementRotation);
-        } else if (toolMode === 'place-decider') {
-          newEntity = new DeciderCombinator(nextId, { x: snapX, y: snapY }, placementRotation);
-        } else if (toolMode === 'place-selector') {
-          newEntity = new SelectorCombinator(nextId, { x: snapX, y: snapY }, placementRotation);
-        } else if (toolMode === 'place-lamp') {
-          newEntity = new SmallLamp(nextId, { x: snapX, y: snapY }, placementRotation);
-        } else if (toolMode === 'place-chest') {
-          newEntity = new StorageChest(nextId, { x: snapX, y: snapY }, placementRotation);
-        } else if (toolMode === 'place-pole') {
-          newEntity = new PowerPole(nextId, { x: snapX, y: snapY }, placementRotation);
-        }
-
-        if (newEntity) {
-          world.addEntity(newEntity);
-          onWorldChange();
-        }
-        return;
-      }
-
-      // 3. Selection / Moving
-      const tile = screenToWorld(clientX, clientY);
-      let clickedEntity: BaseEntity | null = null;
-
-      for (const ent of world.entities.values()) {
-        const isCombinator = [
-          'arithmetic-combinator',
-          'decider-combinator',
-          'selector-combinator'
-        ].includes(ent.name);
-        const isHorizontal = ent.direction === 0 || ent.direction === 4;
-        const w = isCombinator ? (isHorizontal ? 2 : 1) : 1;
-        const h = isCombinator ? (isHorizontal ? 1 : 2) : 1;
-
-        if (
-          tile.x >= ent.position.x &&
-          tile.x <= ent.position.x + w &&
-          tile.y >= ent.position.y &&
-          tile.y <= ent.position.y + h
-        ) {
-          clickedEntity = ent;
-          break;
-        }
-      }
-
-      if (clickedEntity) {
-        setSelectedEntityId(clickedEntity.id);
-        onSelectEntity(clickedEntity);
-        setDraggingEntityId(clickedEntity.id);
-        setDragOffset({
-          x: tile.x - clickedEntity.position.x,
-          y: tile.y - clickedEntity.position.y
-        });
       } else {
-        setSelectedEntityId(null);
-        onSelectEntity(null);
-        setIsPanning(true);
-        setPanStart({ x: clientX - camera.x, y: clientY - camera.y });
-      }
-    }
-  };
-
-  const handleMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    const rect = canvasRef.current?.getBoundingClientRect();
-    if (!rect) return;
-    const clientX = e.clientX - rect.left;
-    const clientY = e.clientY - rect.top;
-
-    setMousePos({ x: clientX, y: clientY });
-
-    if (isPanning) {
-      setCamera((prev) => ({
-        ...prev,
-        x: clientX - panStart.x,
-        y: clientY - panStart.y
-      }));
-      return;
-    }
-
-    if (draggingEntityId) {
-      const tile = screenToWorld(clientX, clientY);
-      const entity = world.getEntity(draggingEntityId);
-      if (entity) {
-        entity.position = {
-          x: Math.round(tile.x - dragOffset.x),
-          y: Math.round(tile.y - dragOffset.y)
-        };
+        wireStart.current = null;
+        drag.current = { type: 'pan', sx: p.x, sy: p.y, cx: cam.current.x, cy: cam.current.y, button: 0, moved: false };
       }
       return;
     }
 
-    // Pin hover detection
-    let foundPin: { entityId: number; connectorId: number; color: WireColor } | null = null;
-    const snapRadius = 12 * camera.zoom;
-
-    for (const ent of world.entities.values()) {
-      const pins = getEntityPins(ent);
-      for (const pin of pins) {
-        const pinScreen = worldToScreen(pin.worldX, pin.worldY);
-        const dist = Math.hypot(clientX - pinScreen.x, clientY - pinScreen.y);
-        if (dist <= snapRadius) {
-          foundPin = {
-            entityId: ent.id,
-            connectorId: pin.connectorId,
-            color: pin.color
-          };
-          break;
+    if (tool.mode === 'cutter') {
+      if (hit?.type === 'wire') {
+        onBeforeChange();
+        world.removeWire(hit.wire.id);
+        onChange();
+      } else if (hit?.type === 'terminal') {
+        const ids = [connectorFor(hit.hit.kind, 'red'), connectorFor(hit.hit.kind, 'green')];
+        const wires = world.getAllWires().filter(
+          (w) => (w.fromEntityId === hit.hit.entity.id && ids.includes(w.fromConnectorId)) || (w.toEntityId === hit.hit.entity.id && ids.includes(w.toConnectorId))
+        );
+        if (wires.length) {
+          onBeforeChange();
+          wires.forEach((w) => world.removeWire(w.id));
+          onChange();
         }
+      } else {
+        drag.current = { type: 'pan', sx: p.x, sy: p.y, cx: cam.current.x, cy: cam.current.y, button: 0, moved: false };
       }
-      if (foundPin) break;
+      return;
     }
-    setHoveredPin(foundPin);
-  };
 
-  const handleMouseUp = () => {
-    setIsPanning(false);
-    if (draggingEntityId) {
-      setDraggingEntityId(null);
-      onWorldChange();
+    // select tool
+    const ent = hit?.type === 'entity' ? hit.entity : hit?.type === 'terminal' ? hit.hit.entity : null;
+    if (ent) {
+      onSelect(ent.id);
+      const m = toWorld(p.x, p.y);
+      if (!ent.locked) drag.current = { type: 'move', entity: ent, ox: m.x - ent.position.x, oy: m.y - ent.position.y, moved: false, started: false };
+    } else {
+      onSelect(null);
+      drag.current = { type: 'pan', sx: p.x, sy: p.y, cx: cam.current.x, cy: cam.current.y, button: 0, moved: false };
     }
   };
 
-  const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
-    e.preventDefault();
-    const zoomFactor = e.deltaY < 0 ? 1.15 : 0.85;
-    const newZoom = Math.min(3.0, Math.max(0.3, camera.zoom * zoomFactor));
-
-    const rect = canvasRef.current?.getBoundingClientRect();
-    if (!rect) return;
-    const clientX = e.clientX - rect.left;
-    const clientY = e.clientY - rect.top;
-
-    // Zoom towards cursor
-    setCamera((prev) => ({
-      zoom: newZoom,
-      x: clientX - (clientX - prev.x) * (newZoom / prev.zoom),
-      y: clientY - (clientY - prev.y) * (newZoom / prev.zoom)
-    }));
-  };
-
-  const handleDoubleClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    const rect = canvasRef.current?.getBoundingClientRect();
-    if (!rect) return;
-    const clientX = e.clientX - rect.left;
-    const clientY = e.clientY - rect.top;
-    const tile = screenToWorld(clientX, clientY);
-
-    for (const ent of world.entities.values()) {
-      const isCombinator = [
-        'arithmetic-combinator',
-        'decider-combinator',
-        'selector-combinator'
-      ].includes(ent.name);
-      const isHorizontal = ent.direction === 0 || ent.direction === 4;
-      const w = isCombinator ? (isHorizontal ? 2 : 1) : 1;
-      const h = isCombinator ? (isHorizontal ? 1 : 2) : 1;
-
-      if (
-        tile.x >= ent.position.x &&
-        tile.x <= ent.position.x + w &&
-        tile.y >= ent.position.y &&
-        tile.y <= ent.position.y + h
-      ) {
-        onEditEntity(ent);
-        break;
+  const onMouseMove = (ev: React.MouseEvent) => {
+    const p = pointer(ev);
+    mouse.current = { x: p.x, y: p.y, inside: true };
+    const d = drag.current;
+    if (d?.type === 'pan') {
+      if (Math.hypot(p.x - d.sx, p.y - d.sy) > 3) d.moved = true;
+      cam.current.x = d.cx + (p.x - d.sx);
+      cam.current.y = d.cy + (p.y - d.sy);
+      return;
+    }
+    if (d?.type === 'move') {
+      const m = toWorld(p.x, p.y);
+      const e = d.entity;
+      const pos = snapCenter(m.x - d.ox, m.y - d.oy, footprintFor(e.name, e.direction));
+      if ((pos.x !== e.position.x || pos.y !== e.position.y) && !overlaps(e.name, e.direction, pos.x, pos.y, e.id)) {
+        if (!d.started) {
+          propsRef.current.onBeforeChange();
+          d.started = true;
+        }
+        e.position = pos;
+        d.moved = true;
       }
+      return;
+    }
+    const h = hitTest(p.x, p.y);
+    updateHover(h);
+    setTipPos(p);
+  };
+
+  const onMouseUp = (ev: React.MouseEvent) => {
+    const p = pointer(ev);
+    const d = drag.current;
+    drag.current = null;
+    const { world, onBeforeChange, onChange, tool } = propsRef.current;
+    if (d?.type === 'move' && d.moved) {
+      world.revision++;
+      onChange();
+      return;
+    }
+    if (d?.type === 'pan' && d.button === 2 && !d.moved) {
+      // right click: remove wire / entity (like mining in Factorio), or cancel the current action
+      if (wireStart.current) {
+        wireStart.current = null;
+        return;
+      }
+      if (tool.mode !== 'select' && tool.mode !== 'cutter') {
+        propsRef.current.onToolDone?.();
+        return;
+      }
+      const hit = hitTest(p.x, p.y);
+      if (hit?.type === 'wire') {
+        onBeforeChange();
+        world.removeWire(hit.wire.id);
+        onChange();
+      } else if (hit?.type === 'entity' && !hit.entity.locked) {
+        onBeforeChange();
+        world.removeEntity(hit.entity.id);
+        if (propsRef.current.selectedId === hit.entity.id) propsRef.current.onSelect(null);
+        onChange();
+      }
+      return;
+    }
+    // drag-to-connect: release over another terminal
+    if (tool.mode === 'wire' && wireStart.current) {
+      const hit = hitTest(p.x, p.y);
+      if (hit?.type === 'terminal') finishWire(hit.hit);
     }
   };
+
+  const onWheel = (ev: React.WheelEvent) => {
+    const p = pointer(ev);
+    const factor = Math.exp(-ev.deltaY * 0.0015);
+    const old = cam.current.zoom;
+    const zoom = Math.min(160, Math.max(8, old * factor));
+    cam.current = { zoom, x: p.x - (p.x - cam.current.x) * (zoom / old), y: p.y - (p.y - cam.current.y) * (zoom / old) };
+    setZoomPct(Math.round((zoom / 48) * 100));
+  };
+
+  const onDoubleClick = (ev: React.MouseEvent) => {
+    const p = pointer(ev);
+    const hit = hitTest(p.x, p.y);
+    const ent = hit?.type === 'entity' ? hit.entity : hit?.type === 'terminal' ? hit.hit.entity : null;
+    if (ent) propsRef.current.onEdit(ent.id);
+  };
+
+  // cancel pending wire when the tool changes
+  useEffect(() => {
+    wireStart.current = null;
+  }, [props.tool]);
+
+  const cursor =
+    props.tool.mode === 'place' ? 'copy' : props.tool.mode === 'wire' ? 'crosshair' : props.tool.mode === 'cutter' ? 'not-allowed' : hover?.type === 'entity' ? 'move' : 'default';
 
   return (
-    <div className="relative w-full h-full flex-1 overflow-hidden select-none bg-zinc-950">
+    <div ref={containerRef} className="relative w-full h-full overflow-hidden" onContextMenu={(e) => e.preventDefault()}>
       <canvas
         ref={canvasRef}
-        width={window.innerWidth}
-        height={window.innerHeight - 200}
-        onMouseDown={handleMouseDown}
-        onMouseMove={handleMouseMove}
-        onMouseUp={handleMouseUp}
-        onWheel={handleWheel}
-        onDoubleClick={handleDoubleClick}
-        className="w-full h-full block cursor-crosshair"
+        className="block absolute inset-0"
+        style={{ cursor }}
+        onMouseDown={onMouseDown}
+        onMouseMove={onMouseMove}
+        onMouseUp={onMouseUp}
+        onMouseLeave={() => {
+          mouse.current.inside = false;
+          drag.current = null;
+          updateHover(null);
+        }}
+        onWheel={onWheel}
+        onDoubleClick={onDoubleClick}
       />
-
-      {/* Canvas Tooltips & Mini HUD */}
-      <div className="absolute top-3 left-3 bg-zinc-900/90 backdrop-blur-md px-3 py-1.5 rounded border border-zinc-800 text-[11px] text-zinc-300 font-sans shadow-lg pointer-events-none flex items-center gap-3">
-        <span>
-          <strong className="text-amber-400">R:</strong> Rotate Entity
-        </span>
-        <span>
-          <strong className="text-amber-400">Del:</strong> Delete Entity
-        </span>
-        <span>
-          <strong className="text-amber-400">Double Click:</strong> Configure Combinator
-        </span>
-        <span>
-          <strong className="text-amber-400">Scroll:</strong> Zoom ({(camera.zoom * 100).toFixed(0)}%)
-        </span>
-      </div>
+      {hover && !drag.current && <HoverTip hover={hover} world={props.world} x={tipPos.x} y={tipPos.y} w={size.current.w} />}
+      <div className="absolute bottom-2 right-2 text-[10px] text-zinc-500 font-mono pointer-events-none">{zoomPct}%</div>
     </div>
   );
 };
+
+function compact(v: number): string {
+  const a = Math.abs(v);
+  if (a >= 1e9) return `${(v / 1e9).toFixed(a >= 1e10 ? 0 : 1)}G`;
+  if (a >= 1e6) return `${(v / 1e6).toFixed(a >= 1e7 ? 0 : 1)}M`;
+  if (a >= 1e4) return `${(v / 1e3).toFixed(a >= 1e5 ? 0 : 1)}k`;
+  return String(v);
+}
+
+const SignalList: React.FC<{ signals: SignalMap; max?: number }> = ({ signals, max = 10 }) => {
+  const entries = signalMapEntries(signals);
+  if (!entries.length) return <div className="text-zinc-500 italic">no signals</div>;
+  return (
+    <div className="space-y-0.5">
+      {entries.slice(0, max).map((e) => {
+        const d = signalDisplay(e.signal);
+        return (
+          <div key={e.key} className="flex justify-between gap-3">
+            <span className="truncate" style={{ color: d.color }}>
+              {d.label}
+            </span>
+            <span className={`font-mono ${e.count < 0 ? 'text-red-300' : 'text-zinc-100'}`}>{e.count.toLocaleString()}</span>
+          </div>
+        );
+      })}
+      {entries.length > max && <div className="text-zinc-500">…{entries.length - max} more</div>}
+    </div>
+  );
+};
+
+const HoverTip: React.FC<{ hover: NonNullable<Hover>; world: SimulationWorld; x: number; y: number; w: number }> = ({ hover, world, x, y, w }) => {
+  let title = '';
+  const nets: { label: string; color: WireColor; signals: SignalMap | null; id?: number }[] = [];
+  if (hover.type === 'terminal') {
+    const { entity, kind } = hover.hit;
+    title = `${prettyName(entity)} — ${kind === 'io' ? 'connection' : kind}`;
+    for (const color of ['red', 'green'] as WireColor[]) {
+      const net = world.wireGraph.getNetworkForNode(entity.id, connectorFor(kind, color));
+      nets.push({ label: color, color, signals: net ? net.signals : null, id: net?.id });
+    }
+  } else if (hover.type === 'wire') {
+    const net = world.wireGraph.getNetworkForNode(hover.wire.fromEntityId, hover.wire.fromConnectorId);
+    title = `${hover.wire.color} wire`;
+    nets.push({ label: `network #${net?.id ?? '?'}`, color: hover.wire.color, signals: net?.signals ?? {}, id: net?.id });
+  } else {
+    const e = hover.entity;
+    title = prettyName(e);
+    const summary = e.summary();
+    return (
+      <div className="absolute pointer-events-none z-20 bg-zinc-900/95 border border-zinc-700 rounded px-2 py-1 text-[11px] text-zinc-200 shadow-xl max-w-xs" style={{ left: Math.min(x + 14, w - 260), top: y + 14 }}>
+        <div className="font-semibold">{title}</div>
+        {summary && <div className="font-mono text-zinc-400">{summary}</div>}
+        <div className="text-zinc-500 text-[10px] mt-0.5">double-click to configure{e.locked ? ' · locked fixture' : ' · right-click to remove'}</div>
+      </div>
+    );
+  }
+  return (
+    <div className="absolute pointer-events-none z-20 bg-zinc-900/95 border border-zinc-700 rounded px-2 py-1.5 text-[11px] text-zinc-200 shadow-xl w-60" style={{ left: Math.min(x + 14, w - 250), top: y + 14 }}>
+      <div className="font-semibold mb-1">{title}</div>
+      {nets.map((n) => (
+        <div key={n.label} className="mb-1">
+          <div className="flex items-center gap-1 text-[10px] uppercase tracking-wide" style={{ color: WIRE_COLORS[n.color] }}>
+            <span className="w-2 h-2 rounded-full" style={{ background: WIRE_COLORS[n.color] }} />
+            {n.label} {n.id !== undefined && hover.type === 'terminal' ? `· net #${n.id}` : ''}
+          </div>
+          {n.signals ? <SignalList signals={n.signals} /> : <div className="text-zinc-600 italic">not connected</div>}
+        </div>
+      ))}
+    </div>
+  );
+};
+
+export function prettyName(e: BaseEntity): string {
+  const n = e.name.replace(/-/g, ' ');
+  return `${n.charAt(0).toUpperCase()}${n.slice(1)} #${e.id}`;
+}

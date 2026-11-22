@@ -97,3 +97,23 @@ export function evaluateArithmetic(a: number, op: ArithmeticOp, b: number): numb
     default: return 0;
   }
 }
+
+export const ARITHMETIC_OPS: ArithmeticOp[] = ['*', '/', '+', '-', '%', '^', '<<', '>>', 'AND', 'OR', 'XOR'];
+
+export function normalizeArithmeticOp(raw: any): ArithmeticOp {
+  if (ARITHMETIC_OPS.includes(raw)) return raw;
+  switch (raw) {
+    case '&':
+      return 'AND';
+    case '|':
+      return 'OR';
+    case 'xor':
+      return 'XOR';
+    case 'and':
+      return 'AND';
+    case 'or':
+      return 'OR';
+    default:
+      return '*'; // Factorio default operation
+  }
+}

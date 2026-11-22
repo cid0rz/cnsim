@@ -1,171 +1,89 @@
-import { BaseEntity, Direction, SimulationContext } from './base-entity.js';
-import { ConnectorDef, WireConnectorId } from '../graph/connector.js';
-import {
-  SignalID,
-  SignalMap,
-  createSignalMap,
-  setSignal,
-  getSignal,
-  signalMapEntries,
-  signalKey,
-  SIGNAL_EACH
-} from '../types/signal.js';
+import { CombinatorBase, Direction, NetworkSelection, BOTH_NETWORKS, sigLabel } from './base-entity.js';
+import { SimulationContext } from './base-entity.js';
+import { SignalID, SignalMap, createSignalMap, getSignal, isEach, setKey, addKey, signalKey, sortedKeys, isSpecialSignal } from '../types/signal.js';
 import { ArithmeticOp, evaluateArithmetic } from '../math/int32.js';
 
-export interface SignalNetworkSelection {
-  red: boolean;
-  green: boolean;
-}
-
+/** Mirrors Factorio's ArithmeticCombinatorParameters. */
 export interface ArithmeticParameters {
   first_signal?: SignalID;
   first_constant?: number;
-  first_signal_networks?: SignalNetworkSelection; // 2.0: default { red: true, green: true }
-
+  first_signal_networks?: NetworkSelection;
   operation: ArithmeticOp;
-
   second_signal?: SignalID;
   second_constant?: number;
-  second_signal_networks?: SignalNetworkSelection; // 2.0: default { red: true, green: true }
-
+  second_signal_networks?: NetworkSelection;
   output_signal?: SignalID;
-  output_signal_networks?: SignalNetworkSelection; // 2.0: default { red: true, green: true }
 }
 
-export class ArithmeticCombinator extends BaseEntity {
+/**
+ * Arithmetic combinator.
+ * - Each operand is a signal (read from the selected input networks) or a constant.
+ * - At most one operand may be EACH: the operation runs once per non-zero input signal.
+ *   Output EACH writes each result to its own signal; a specific output sums the results.
+ * - Output appears on both output wires one tick after the input.
+ */
+export class ArithmeticCombinator extends CombinatorBase {
+  readonly kind = 'arithmetic' as const;
   public params: ArithmeticParameters;
 
-  constructor(
-    id: number,
-    position: { x: number; y: number },
-    direction: Direction = 0,
-    params?: ArithmeticParameters
-  ) {
+  constructor(id: number, position: { x: number; y: number }, direction: Direction = 0, params?: Partial<ArithmeticParameters>) {
     super(id, 'arithmetic-combinator', position, direction);
-    this.params = params ?? {
-      operation: '*',
-      output_signal: undefined,
-      first_signal_networks: { red: true, green: true },
-      second_signal_networks: { red: true, green: true },
-      output_signal_networks: { red: true, green: true }
-    };
-  }
-
-  public getConnectors(): ConnectorDef[] {
-    return [
-      {
-        connectorId: WireConnectorId.CombinatorInputRed,
-        color: 'red',
-        portType: 'input',
-        label: 'Input Red'
-      },
-      {
-        connectorId: WireConnectorId.CombinatorInputGreen,
-        color: 'green',
-        portType: 'input',
-        label: 'Input Green'
-      },
-      {
-        connectorId: WireConnectorId.CombinatorOutputRed,
-        color: 'red',
-        portType: 'output',
-        label: 'Output Red'
-      },
-      {
-        connectorId: WireConnectorId.CombinatorOutputGreen,
-        color: 'green',
-        portType: 'output',
-        label: 'Output Green'
-      }
-    ];
-  }
-
-  protected getDefaultInputConnectorIds(): { red?: number; green?: number } {
-    return {
-      red: WireConnectorId.CombinatorInputRed,
-      green: WireConnectorId.CombinatorInputGreen
-    };
-  }
-
-  private resolveOperandSignals(
-    ctx: SimulationContext,
-    selection?: SignalNetworkSelection
-  ): SignalMap {
-    const red = selection?.red ?? true;
-    const green = selection?.green ?? true;
-
-    if (red && green) {
-      return this.getInputSignals(ctx, 'both').combined;
-    } else if (red) {
-      return this.getInputSignals(ctx, 'red').combined;
-    } else if (green) {
-      return this.getInputSignals(ctx, 'green').combined;
-    }
-    return createSignalMap();
+    this.params = { operation: '*', second_constant: 0, ...params } as ArithmeticParameters;
   }
 
   public evaluate(ctx: SimulationContext): void {
-    const outputs = createSignalMap();
-    if (!this.params.output_signal) {
-      this.nextTickOutputs.set(WireConnectorId.CombinatorOutputRed, outputs);
-      this.nextTickOutputs.set(WireConnectorId.CombinatorOutputGreen, outputs);
-      return;
+    this.emit(this.compute(ctx));
+  }
+
+  public compute(ctx: SimulationContext): SignalMap {
+    const p = this.params;
+    const out = createSignalMap();
+    if (!p.output_signal) return out;
+    const { red, green } = this.readInputs(ctx);
+    const pick = (sel?: NetworkSelection) => {
+      const s = sel ?? BOTH_NETWORKS;
+      const m: SignalMap = {};
+      if (s.red) for (const k in red) addKey(m, k, red[k]);
+      if (s.green) for (const k in green) addKey(m, k, green[k]);
+      return m;
+    };
+    const firstIn = pick(p.first_signal_networks);
+    const secondIn = pick(p.second_signal_networks);
+
+    const firstEach = isEach(p.first_signal);
+    const secondEach = !firstEach && isEach(p.second_signal);
+    const outEach = isEach(p.output_signal);
+
+    const operand = (sig: SignalID | undefined, constant: number | undefined, inputs: SignalMap) =>
+      sig && !isSpecialSignal(sig) ? getSignal(inputs, sig) : sig ? 0 : constant ?? 0;
+
+    if (firstEach || secondEach) {
+      const eachInputs = firstEach ? firstIn : secondIn;
+      const other = firstEach
+        ? operand(p.second_signal, p.second_constant, secondIn)
+        : operand(p.first_signal, p.first_constant, firstIn);
+      let sum = 0;
+      for (const key of sortedKeys(eachInputs)) {
+        const v = eachInputs[key];
+        const res = firstEach ? evaluateArithmetic(v, p.operation, other) : evaluateArithmetic(other, p.operation, v);
+        if (outEach) setKey(out, key, res);
+        else sum = (sum + res) | 0;
+      }
+      if (!outEach) setKey(out, signalKey(p.output_signal), sum);
+      return out;
     }
 
-    const firstSignals = this.resolveOperandSignals(ctx, this.params.first_signal_networks);
-    const secondSignals = this.resolveOperandSignals(ctx, this.params.second_signal_networks);
+    if (outEach || isSpecialSignal(p.output_signal)) return out; // invalid configuration: no output
+    const a = operand(p.first_signal, p.first_constant, firstIn);
+    const b = operand(p.second_signal, p.second_constant, secondIn);
+    setKey(out, signalKey(p.output_signal), evaluateArithmetic(a, p.operation, b));
+    return out;
+  }
 
-    // Resolve second operand value
-    let secondVal: number | undefined = this.params.second_constant;
-    if (secondVal === undefined && this.params.second_signal) {
-      secondVal = getSignal(secondSignals, this.params.second_signal);
-    }
-    const rightOperand = secondVal ?? 0;
-
-    const isFirstEach = this.params.first_signal?.name === SIGNAL_EACH.name;
-    const isOutputEach = this.params.output_signal.name === SIGNAL_EACH.name;
-
-    if (isFirstEach) {
-      // Evaluate for each non-zero signal in firstSignals
-      const entries = signalMapEntries(firstSignals);
-      let accumulator = 0;
-
-      for (const entry of entries) {
-        if (entry.signal.name === SIGNAL_EACH.name) continue;
-        const res = evaluateArithmetic(entry.count, this.params.operation, rightOperand);
-
-        if (isOutputEach) {
-          setSignal(outputs, entry.signal, res);
-        } else {
-          accumulator = (accumulator + res) | 0;
-        }
-      }
-
-      if (!isOutputEach && entries.length > 0) {
-        setSignal(outputs, this.params.output_signal, accumulator);
-      }
-    } else {
-      // Single signal first operand
-      let leftVal = this.params.first_constant ?? 0;
-      if (this.params.first_signal) {
-        leftVal = getSignal(firstSignals, this.params.first_signal);
-      }
-
-      const res = evaluateArithmetic(leftVal, this.params.operation, rightOperand);
-      setSignal(outputs, this.params.output_signal, res);
-    }
-
-    // Determine output wire routing (2.0 feature: can route to red, green, or both)
-    const outNet = this.params.output_signal_networks ?? { red: true, green: true };
-    const emptyMap = createSignalMap();
-
-    this.nextTickOutputs.set(
-      WireConnectorId.CombinatorOutputRed,
-      outNet.red ? outputs : emptyMap
-    );
-    this.nextTickOutputs.set(
-      WireConnectorId.CombinatorOutputGreen,
-      outNet.green ? outputs : emptyMap
-    );
+  public summary(): string {
+    const p = this.params;
+    const l = p.first_signal ? sigLabel(p.first_signal) : String(p.first_constant ?? 0);
+    const r = p.second_signal ? sigLabel(p.second_signal) : String(p.second_constant ?? 0);
+    return `${l} ${p.operation} ${r} → ${sigLabel(p.output_signal)}`;
   }
 }

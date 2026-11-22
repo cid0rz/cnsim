@@ -1,0 +1,81 @@
+# CNSim — Factorio circuit network simulator & debugger
+
+A browser sandbox and puzzle game for Factorio 2.0 circuit networks. You can build circuits or paste a blueprint, then step tick by tick, inspect every network, plot signals and rewind time.
+
+```bash
+npm install
+npm run dev      # http://localhost:3000
+npm test         # engine + challenge tests (vitest)
+npm run build
+```
+
+## Features
+
+- **Board:** place constant/arithmetic/decider/selector combinators, lamps, display panels, chests, poles and radars. Wire them with red and green wires (click one terminal, then another). Rotate, move, delete, undo/redo, and autosave to localStorage.
+- **Simulation:** run at 1–3000 UPS, step forward, step backward (3600 ticks of history), or reset to tick 0. The random number generator is seeded, so time travel is exact.
+- **Debugger:**
+  - The inspector shows the red/green network for every terminal and the combinator's own output.
+  - Hovering a wire or terminal shows a tooltip for that network.
+  - Alt mode (Tab) shows each entity's settings and outputs on the board.
+  - The logic analyzer plots the signals you probe. You can set a breakpoint per probe and click the plot to rewind to that tick.
+- **Blueprints:** imports Factorio 2.0 and 1.1 strings (including blueprint books) and exports 2.0 strings. Entities the simulator doesn't model are kept as wire junctions and re-exported.
+- **Challenges:** 7 levels. Tests run on a copy of your board, and each level has a reference solution in `test/minigame.test.ts`.
+- **Examples:** clock, SR latch, edge detector, Each filter + selector, radar link, and a counter.
+
+## Simulated semantics
+
+| Topic | Behaviour |
+|---|---|
+| Values | int32 with wrap-around. A signal with value 0 is absent. |
+| Networks | Each connected component of one wire colour sums all transmitters on it. Red and green never mix. |
+| Latency | Arithmetic, decider and selector combinators take exactly 1 tick. Constant combinators and chests act immediately. Lamps and displays react in the same tick. |
+| Arithmetic | `* / + - % ^ << >> AND OR XOR`. Division truncates toward zero, `%` takes the dividend's sign, and x/0 = x%0 = 0. **Each** may be either operand, but only one of them. With **Each**, an Each output passes each result separately and a specific output receives their sum. You can select red/green per operand. |
+| Decider | Conditions combine as an OR of AND-groups (`compare_type` defaults to `or`). Wildcards: **Anything**, **Everything** (vacuously true on an empty network) and **Each**, which may appear on either side. There can be several outputs. "Copy count" reads from the selected input networks. Outputs **Everything**, **Anything** and **Each** are supported. |
+| Selector | `select` (0-based index, descending by default, a single input always passes), `count`, `random` (seeded), `stack-size`, `quality-transfer` (static). |
+| Lamp | Circuit condition plus colour modes: mapping (red > green > blue > yellow > pink > cyan > white > grey > black), RGB components, packed RGB. An unwired lamp is always on. |
+| Display panel | Shows the first message whose condition holds, or the static text/icon when unwired. |
+| Radar | All radars share one red and one green channel (FFF #402). |
+
+## Code layout
+
+```
+src/core/                      pure, headless engine (no DOM)
+  types/signal.ts              SignalID, SignalMap, ordering
+  types/signal-catalog.ts      signal labels/icons, item stack sizes
+  math/int32.ts, conditions.ts int32 ops, comparators, circuit conditions
+  graph/wire-network.ts        wires → networks (union-find, radar links)
+  graph/connector.ts           defines.wire_connector_id mapping
+  entities/*                   one class per entity type (+ factory.ts)
+  geometry.ts                  footprints, directions, terminal positions
+  blueprint/decoder.ts         string ⇄ JSON (pako), blueprint books
+  blueprint/serialize.ts       JSON ⇄ entities (1.1 + 2.0 import, 2.0 export)
+  engine/simulation-world.ts   tick pipeline, history/time travel, breakpoints
+src/renderer/circuit-canvas.tsx  canvas board (rAF render, interaction)
+src/debugger/waveform-oscilloscope.tsx  logic analyzer
+src/ui/components/*            inspector, config dialogs, signal picker, modals
+src/minigame/*                 Builder helper, examples, challenge levels
+```
+
+**Tick pipeline** (`SimulationWorld.step`):
+
+1. The engine sums the networks.
+2. Every combinator evaluates its inputs.
+3. The engine commits the outputs (this is where the 1-tick delay comes from).
+4. The engine re-sums the networks and updates the sinks (lamps, displays).
+5. The engine pushes a snapshot and checks breakpoints.
+
+**Adding an entity:**
+
+1. Subclass `BaseEntity` or `CombinatorBase` and implement `evaluate()` (and/or `updateSink()`).
+2. Register the class in `entities/factory.ts`.
+3. Add its footprint in `geometry.ts`.
+4. Add import/export in `blueprint/serialize.ts`.
+5. Add a config panel in `EntityConfigModal.tsx`.
+
+## Known gaps / ideas
+
+- Not simulated yet: inserters, belts, train stops, assemblers, and other machines that read or control the network.
+- Quality-filter, rocket-capacity and time selector modes are not implemented.
+- The stack-size table covers common items only.
+- Undo resets the simulation to tick 0, because it restores a serialized board.
+- Copy/paste and multi-select on the board are not implemented.

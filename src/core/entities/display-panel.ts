@@ -1,54 +1,60 @@
 import { BaseEntity, Direction, SimulationContext } from './base-entity.js';
-import { ConnectorDef, WireConnectorId } from '../graph/connector.js';
 import { SignalID, getSignal } from '../types/signal.js';
+import { CircuitCondition, evaluateCircuitCondition } from '../math/conditions.js';
 
 export interface DisplayMessage {
-  text: string;
+  condition?: CircuitCondition;
   icon?: SignalID;
+  text: string;
 }
 
+/**
+ * Display panel (Factorio 2.0). When wired it shows the first message whose condition
+ * holds; unwired it shows its static text/icon. The icon's live value is shown too,
+ * which mirrors the in-game "show value" behaviour for debugging.
+ */
 export class DisplayPanel extends BaseEntity {
-  public textTemplate: string;
-  public renderedText: string = '';
+  readonly kind = 'display' as const;
+  public staticText = '';
+  public staticIcon?: SignalID;
+  public messages: DisplayMessage[] = [];
 
-  constructor(
-    id: number,
-    position: { x: number; y: number },
-    direction: Direction = 0,
-    textTemplate: string = 'Signal: [signal=signal-A]'
-  ) {
+  public shownText = '';
+  public shownIcon?: SignalID;
+  public shownValue?: number;
+
+  constructor(id: number, position: { x: number; y: number }, direction: Direction = 0, messages?: DisplayMessage[]) {
     super(id, 'display-panel', position, direction);
-    this.textTemplate = textTemplate;
+    if (messages) this.messages = messages;
   }
 
-  public getConnectors(): ConnectorDef[] {
-    return [
-      {
-        connectorId: WireConnectorId.CircuitRed,
-        color: 'red',
-        portType: 'input',
-        label: 'Red Port'
-      },
-      {
-        connectorId: WireConnectorId.CircuitGreen,
-        color: 'green',
-        portType: 'input',
-        label: 'Green Port'
-      }
-    ];
+  get rotatable(): boolean {
+    return true;
   }
 
-  public evaluate(ctx: SimulationContext): void {
-    const inputs = this.getInputSignals(ctx, 'both').combined;
+  public updateSink(ctx: SimulationContext): void {
+    const ids = this.inputConnectorIds();
+    const wired = ctx.isWired(this.id, ids.red) || ctx.isWired(this.id, ids.green);
+    const inputs = this.readMerged(ctx);
+    let msg: DisplayMessage | undefined;
+    if (wired) msg = this.messages.find((m) => evaluateCircuitCondition(m.condition, inputs));
+    else msg = { text: this.staticText, icon: this.staticIcon };
+    this.shownText = msg?.text ?? '';
+    this.shownIcon = msg?.icon;
+    this.shownValue = msg?.icon ? getSignal(inputs, msg.icon) : undefined;
+  }
 
-    // Replace tags like [signal=signal-A] or [item=iron-plate] with actual count
-    this.renderedText = this.textTemplate.replace(
-      /\[(signal|item|fluid)=([a-zA-Z0-9_-]+)\]/g,
-      (_match, type, name) => {
-        const sigType = type === 'signal' ? 'virtual' : type;
-        const val = getSignal(inputs, { type: sigType, name });
-        return `${val}`;
-      }
-    );
+  public saveState(): unknown {
+    return { t: this.shownText, i: this.shownIcon, v: this.shownValue };
+  }
+  public loadState(s: any): void {
+    if (!s) return;
+    this.shownText = s.t;
+    this.shownIcon = s.i;
+    this.shownValue = s.v;
+  }
+
+  public summary(): string {
+    return this.shownText || (this.shownIcon ? this.shownIcon.name : '');
   }
 }

@@ -1,74 +1,85 @@
-import React, { useState } from 'react';
+import React, { useEffect, useReducer } from 'react';
 import { BaseEntity } from '../../core/entities/base-entity.js';
 import { ConstantCombinator } from '../../core/entities/constant-combinator.js';
 import { ArithmeticCombinator } from '../../core/entities/arithmetic-combinator.js';
-import { DeciderCombinator } from '../../core/entities/decider-combinator.js';
+import { DeciderCombinator, DeciderCondition, DeciderOutput } from '../../core/entities/decider-combinator.js';
 import { SelectorCombinator, SelectorMode } from '../../core/entities/selector-combinator.js';
-import { SmallLamp } from '../../core/entities/small-lamp.js';
-import { SIGNAL_CATALOG, findSignalCatalogEntry } from '../../core/types/signal-catalog.js';
-import { SignalID } from '../../core/types/signal.js';
-import { ArithmeticOp } from '../../core/math/int32.js';
-import { Comparator } from '../../core/math/conditions.js';
-import { X, Plus, Trash2, Check } from 'lucide-react';
+import { SmallLamp, LampColorMode } from '../../core/entities/small-lamp.js';
+import { StorageChest } from '../../core/entities/storage-chest.js';
+import { DisplayPanel } from '../../core/entities/display-panel.js';
+import { ARITHMETIC_OPS, ArithmeticOp } from '../../core/math/int32.js';
+import { COMPARATORS, Comparator, CircuitCondition } from '../../core/math/conditions.js';
+import { isEach } from '../../core/types/signal.js';
+import { prettyName } from '../../renderer/circuit-canvas.js';
+import { SignalPicker, NetworkToggle, NumberInput } from './SignalPicker.js';
+import { X, Plus, Trash2 } from 'lucide-react';
 
-interface EntityConfigModalProps {
+interface Props {
   entity: BaseEntity | null;
   onClose: () => void;
+  /** Called after every edit; the world refreshes sources/sinks. */
   onUpdate: () => void;
 }
 
-export const EntityConfigModal: React.FC<EntityConfigModalProps> = ({
-  entity,
-  onClose,
-  onUpdate
-}) => {
+/** Edits mutate the entity in place; a local counter forces a re-render. */
+function useEdit(onUpdate: () => void) {
+  const [, force] = useReducer((x) => x + 1, 0);
+  return (fn: () => void) => {
+    fn();
+    force();
+    onUpdate();
+  };
+}
+
+export const EntityConfigModal: React.FC<Props> = ({ entity, onClose, onUpdate }) => {
+  const edit = useEdit(onUpdate);
+  useEffect(() => {
+    if (!entity) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' || (e.key === 'e' && !(e.target instanceof HTMLInputElement) && !(e.target instanceof HTMLTextAreaElement))) onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [entity, onClose]);
   if (!entity) return null;
 
   return (
-    <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-      <div className="bg-zinc-900 border-2 border-zinc-700 rounded-lg shadow-2xl max-w-xl w-full max-h-[85vh] flex flex-col text-zinc-100 overflow-hidden font-sans">
-        {/* Header */}
-        <div className="bg-zinc-800/90 px-4 py-3 border-b border-zinc-700 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <span className="w-3 h-3 rounded-full bg-amber-500 inline-block"></span>
-            <h3 className="font-bold uppercase tracking-wider text-sm text-zinc-200">
-              {entity.name.replace('-', ' ')} #{entity.id}
-            </h3>
-          </div>
-          <button
-            onClick={onClose}
-            className="text-zinc-400 hover:text-zinc-100 p-1 rounded hover:bg-zinc-700 transition"
-          >
+    <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="bg-zinc-900 border border-zinc-600 rounded-lg shadow-2xl w-full max-w-2xl max-h-[88vh] flex flex-col text-zinc-100">
+        <div className="px-4 py-2.5 border-b border-zinc-700 flex items-center gap-3 bg-zinc-800/70 rounded-t-lg">
+          <h3 className="font-semibold text-sm flex-1">{prettyName(entity)}</h3>
+          <input
+            value={entity.customName ?? ''}
+            placeholder="label (optional)"
+            onChange={(e) => edit(() => (entity.customName = e.target.value || undefined))}
+            className="bg-zinc-900 border border-zinc-700 rounded px-2 py-1 text-xs w-48 outline-none focus:border-amber-500"
+          />
+          <button onClick={onClose} className="p-1 rounded hover:bg-zinc-700 text-zinc-400 hover:text-zinc-100">
             <X className="w-4 h-4" />
           </button>
         </div>
-
-        {/* Body Content */}
-        <div className="p-4 overflow-y-auto flex-1 space-y-4 text-sm">
-          {entity instanceof ConstantCombinator && (
-            <ConstantConfig combinator={entity} onUpdate={onUpdate} />
-          )}
-          {entity instanceof ArithmeticCombinator && (
-            <ArithmeticConfig combinator={entity} onUpdate={onUpdate} />
-          )}
-          {entity instanceof DeciderCombinator && (
-            <DeciderConfig combinator={entity} onUpdate={onUpdate} />
-          )}
-          {entity instanceof SelectorCombinator && (
-            <SelectorConfig combinator={entity} onUpdate={onUpdate} />
-          )}
-          {entity instanceof SmallLamp && (
-            <LampConfig lamp={entity} onUpdate={onUpdate} />
+        <div className="p-4 overflow-y-auto space-y-4 text-xs">
+          {entity instanceof ConstantCombinator && <ConstantConfig c={entity} edit={edit} />}
+          {entity instanceof ArithmeticCombinator && <ArithmeticConfig c={entity} edit={edit} />}
+          {entity instanceof DeciderCombinator && <DeciderConfig c={entity} edit={edit} />}
+          {entity instanceof SelectorCombinator && <SelectorConfig c={entity} edit={edit} />}
+          {entity instanceof SmallLamp && <LampConfig lamp={entity} edit={edit} />}
+          {entity instanceof StorageChest && <ChestConfig chest={entity} edit={edit} />}
+          {entity instanceof DisplayPanel && <DisplayConfig d={entity} edit={edit} />}
+          {['pole', 'radar', 'generic'].includes(entity.kind) && (
+            <p className="text-zinc-400">
+              {entity.kind === 'radar'
+                ? 'Radars share one red and one green wireless channel with every other radar (Factorio 2.0). Wire signals into one radar and read them from any other.'
+                : entity.kind === 'pole'
+                  ? 'Electric poles are passive junctions: they join wires of the same colour into one network.'
+                  : 'This entity is not simulated. It is kept so blueprints round-trip, and it still joins the wires attached to it.'}
+            </p>
           )}
         </div>
-
-        {/* Footer */}
-        <div className="bg-zinc-800/80 px-4 py-3 border-t border-zinc-700 flex justify-end">
-          <button
-            onClick={onClose}
-            className="px-4 py-1.5 bg-amber-600 hover:bg-amber-500 text-zinc-900 font-bold rounded shadow transition flex items-center gap-1.5"
-          >
-            <Check className="w-4 h-4" /> Done
+        <div className="px-4 py-2 border-t border-zinc-700 text-[10px] text-zinc-500 flex justify-between">
+          <span>Changes apply immediately · Esc / E to close · Ctrl+Z to undo</span>
+          <button onClick={onClose} className="px-3 py-1 rounded bg-amber-600 hover:bg-amber-500 text-zinc-950 font-semibold text-xs">
+            Done
           </button>
         </div>
       </div>
@@ -76,590 +87,455 @@ export const EntityConfigModal: React.FC<EntityConfigModalProps> = ({
   );
 };
 
-// Signal picker dropdown helper
-const SignalPicker: React.FC<{
-  value?: SignalID;
-  onChange: (sig?: SignalID) => void;
-  allowEmpty?: boolean;
-}> = ({ value, onChange, allowEmpty = true }) => {
-  const currentKey = value ? `${value.type}:${value.name}` : '';
+type Edit = (fn: () => void) => void;
 
+const Box: React.FC<{ title?: string; children: React.ReactNode; right?: React.ReactNode }> = ({ title, children, right }) => (
+  <div className="bg-zinc-950/50 border border-zinc-800 rounded p-3 space-y-2">
+    {(title || right) && (
+      <div className="flex items-center justify-between">
+        <span className="text-[11px] uppercase tracking-wider text-zinc-400 font-semibold">{title}</span>
+        {right}
+      </div>
+    )}
+    {children}
+  </div>
+);
+
+const SmallBtn: React.FC<{ onClick: () => void; children: React.ReactNode; title?: string }> = ({ onClick, children, title }) => (
+  <button title={title} onClick={onClick} className="flex items-center gap-1 px-2 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-[11px]">
+    {children}
+  </button>
+);
+
+const Select = <T extends string>({ value, options, onChange, className }: { value: T; options: { v: T; l: string }[]; onChange: (v: T) => void; className?: string }) => (
+  <select value={value} onChange={(e) => onChange(e.target.value as T)} className={`bg-zinc-800 border border-zinc-600 rounded px-2 py-1 text-xs ${className ?? ''}`}>
+    {options.map((o) => (
+      <option key={o.v} value={o.v}>
+        {o.l}
+      </option>
+    ))}
+  </select>
+);
+
+const CompSelect: React.FC<{ value: Comparator; onChange: (c: Comparator) => void }> = ({ value, onChange }) => (
+  <Select value={value} options={COMPARATORS.map((c) => ({ v: c, l: c }))} onChange={onChange} className="font-mono w-14 text-center" />
+);
+
+/** Right-hand operand: signal or constant. */
+const Operand: React.FC<{
+  signal?: any;
+  constant?: number;
+  onSignal: (s: any) => void;
+  onConstant: (n: number) => void;
+  wildcards?: 'none' | 'each';
+}> = ({ signal, constant, onSignal, onConstant, wildcards = 'none' }) => {
+  const isConst = !signal;
   return (
-    <select
-      value={currentKey}
-      onChange={(e) => {
-        const val = e.target.value;
-        if (!val) {
-          onChange(undefined);
-          return;
-        }
-        const [type, name] = val.split(':');
-        onChange({ type: type as any, name });
-      }}
-      className="bg-zinc-800 border border-zinc-700 rounded px-2 py-1 text-zinc-200 focus:outline-none focus:border-amber-500 text-xs"
-    >
-      {allowEmpty && <option value="">(None)</option>}
-      <optgroup label="Wildcard & Virtual Signals">
-        {SIGNAL_CATALOG.filter((s) => s.category === 'virtual').map((s) => (
-          <option key={`${s.id.type}:${s.id.name}`} value={`${s.id.type}:${s.id.name}`}>
-            {s.label}
-          </option>
-        ))}
-      </optgroup>
-      <optgroup label="Items">
-        {SIGNAL_CATALOG.filter((s) => s.category === 'item').map((s) => (
-          <option key={`${s.id.type}:${s.id.name}`} value={`${s.id.type}:${s.id.name}`}>
-            {s.label}
-          </option>
-        ))}
-      </optgroup>
-      <optgroup label="Fluids">
-        {SIGNAL_CATALOG.filter((s) => s.category === 'fluid').map((s) => (
-          <option key={`${s.id.type}:${s.id.name}`} value={`${s.id.type}:${s.id.name}`}>
-            {s.label}
-          </option>
-        ))}
-      </optgroup>
-    </select>
-  );
-};
-
-const ConstantConfig: React.FC<{
-  combinator: ConstantCombinator;
-  onUpdate: () => void;
-}> = ({ combinator, onUpdate }) => {
-  const [enabled, setEnabled] = useState(combinator.enabled);
-  const [filters, setFilters] = useState(combinator.sections[0]?.filters ?? []);
-
-  const handleToggle = () => {
-    combinator.enabled = !enabled;
-    setEnabled(combinator.enabled);
-    combinator.commitOutputs();
-    onUpdate();
-  };
-
-  const addFilter = () => {
-    const updated = [
-      ...filters,
-      { signal: { type: 'item' as const, name: 'iron-plate' }, count: 10 }
-    ];
-    combinator.sections[0].filters = updated;
-    setFilters(updated);
-    combinator.commitOutputs();
-    onUpdate();
-  };
-
-  const removeFilter = (idx: number) => {
-    const updated = filters.filter((_, i) => i !== idx);
-    combinator.sections[0].filters = updated;
-    setFilters(updated);
-    combinator.commitOutputs();
-    onUpdate();
-  };
-
-  const updateFilter = (idx: number, signal: SignalID, count: number) => {
-    const updated = [...filters];
-    updated[idx] = { signal, count };
-    combinator.sections[0].filters = updated;
-    setFilters(updated);
-    combinator.commitOutputs();
-    onUpdate();
-  };
-
-  return (
-    <div className="space-y-4">
-      <div className="flex items-center justify-between bg-zinc-800 p-2.5 rounded border border-zinc-700">
-        <span className="font-semibold text-zinc-300">Combinator State:</span>
-        <button
-          onClick={handleToggle}
-          className={`px-3 py-1 rounded font-bold text-xs ${
-            enabled ? 'bg-emerald-600 text-white' : 'bg-red-800 text-zinc-300'
-          }`}
-        >
-          {enabled ? 'ON (Active)' : 'OFF (Disabled)'}
+    <div className="flex items-center gap-1">
+      <div className="flex flex-col text-[9px]">
+        <button onClick={() => onConstant(constant ?? 0)} className={`px-1 rounded-t ${isConst ? 'bg-amber-600 text-zinc-950' : 'bg-zinc-800 text-zinc-400'}`}>
+          123
+        </button>
+        <button onClick={() => !signal && onSignal({ type: 'virtual', name: 'signal-A' })} className={`px-1 rounded-b ${!isConst ? 'bg-amber-600 text-zinc-950' : 'bg-zinc-800 text-zinc-400'}`}>
+          sig
         </button>
       </div>
+      {isConst ? <NumberInput value={constant ?? 0} onChange={onConstant} /> : <SignalPicker value={signal} onChange={(s) => onSignal(s)} wildcards={wildcards} />}
+    </div>
+  );
+};
 
-      <div className="space-y-2">
-        <div className="flex items-center justify-between">
-          <span className="text-zinc-400 font-medium">Constant Signals to Emit:</span>
-          <button
-            onClick={addFilter}
-            className="flex items-center gap-1 text-xs bg-zinc-700 hover:bg-zinc-600 px-2 py-1 rounded text-zinc-200"
-          >
-            <Plus className="w-3.5 h-3.5" /> Add Signal
-          </button>
+// ------------------------------------------------------------------ constant combinator
+
+const ConstantConfig: React.FC<{ c: ConstantCombinator; edit: Edit }> = ({ c, edit }) => (
+  <>
+    <Box
+      title="Output"
+      right={
+        <button
+          onClick={() => edit(() => (c.enabled = !c.enabled))}
+          className={`px-3 py-1 rounded font-semibold text-[11px] ${c.enabled ? 'bg-emerald-600 text-white' : 'bg-zinc-700 text-zinc-300'}`}
+        >
+          {c.enabled ? 'ON' : 'OFF'}
+        </button>
+      }
+    >
+      <p className="text-zinc-500">Signals are on the wire immediately (no tick delay), on both red and green.</p>
+    </Box>
+    {c.sections.map((s, si) => (
+      <Box
+        key={si}
+        title={`Section ${si + 1}${s.group ? ` · ${s.group}` : ''}`}
+        right={
+          <div className="flex items-center gap-2">
+            <label className="flex items-center gap-1 text-zinc-400">
+              <input type="checkbox" checked={s.enabled} onChange={(e) => edit(() => (s.enabled = e.target.checked))} /> active
+            </label>
+            {c.sections.length > 1 && (
+              <button onClick={() => edit(() => c.sections.splice(si, 1))} className="text-zinc-500 hover:text-red-400">
+                <Trash2 className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+        }
+      >
+        <div className="grid grid-cols-2 gap-2">
+          {s.filters.map((f, fi) => (
+            <div key={fi} className="flex items-center gap-1.5 bg-zinc-900 rounded p-1">
+              <SignalPicker value={f.signal} allowEmpty={false} onChange={(sig) => sig && edit(() => (f.signal = sig))} />
+              <NumberInput value={f.count} onChange={(n) => edit(() => (f.count = n))} className="flex-1 min-w-0" />
+              <button onClick={() => edit(() => s.filters.splice(fi, 1))} className="text-zinc-500 hover:text-red-400 p-1">
+                <Trash2 className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          ))}
         </div>
+        <SmallBtn onClick={() => edit(() => s.filters.push({ signal: { type: 'virtual', name: 'signal-A' }, count: 1 }))}>
+          <Plus className="w-3 h-3" /> Add signal
+        </SmallBtn>
+      </Box>
+    ))}
+    <SmallBtn onClick={() => edit(() => c.sections.push({ enabled: true, filters: [] }))}>
+      <Plus className="w-3 h-3" /> Add section
+    </SmallBtn>
+  </>
+);
 
-        {filters.length === 0 ? (
-          <p className="text-xs text-zinc-500 italic p-3 bg-zinc-950/40 rounded border border-zinc-800 text-center">
-            No signals configured. Click "Add Signal" above to broadcast values.
-          </p>
-        ) : (
-          <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
-            {filters.map((f, idx) => (
-              <div
-                key={idx}
-                className="flex items-center gap-2 bg-zinc-950/60 p-2 rounded border border-zinc-800"
-              >
-                <SignalPicker
-                  value={f.signal}
-                  onChange={(sig) => sig && updateFilter(idx, sig, f.count)}
-                  allowEmpty={false}
-                />
-                <input
-                  type="number"
-                  value={f.count}
-                  onChange={(e) =>
-                    updateFilter(idx, f.signal, parseInt(e.target.value, 10) || 0)
-                  }
-                  className="w-24 bg-zinc-800 border border-zinc-700 rounded px-2 py-1 text-zinc-200 text-xs focus:outline-none focus:border-amber-500 font-mono"
-                  placeholder="Count"
-                />
+// ------------------------------------------------------------------ arithmetic
+
+const ArithmeticConfig: React.FC<{ c: ArithmeticCombinator; edit: Edit }> = ({ c, edit }) => {
+  const p = c.params;
+  const eachUsed = isEach(p.first_signal) || isEach(p.second_signal);
+  return (
+    <>
+      <Box title="Operation">
+        <div className="flex items-center gap-3 flex-wrap">
+          <div className="flex items-center gap-1">
+            {p.first_signal && <NetworkToggle value={p.first_signal_networks} onChange={(n) => edit(() => (p.first_signal_networks = n))} />}
+            <Operand
+              signal={p.first_signal}
+              constant={p.first_constant}
+              wildcards={isEach(p.second_signal) ? 'none' : 'each'}
+              onSignal={(s) => edit(() => { p.first_signal = s; p.first_constant = undefined; })}
+              onConstant={(n) => edit(() => { p.first_signal = undefined; p.first_constant = n; })}
+            />
+          </div>
+          <Select value={p.operation} options={ARITHMETIC_OPS.map((o) => ({ v: o, l: o }))} onChange={(o: ArithmeticOp) => edit(() => (p.operation = o))} className="font-mono" />
+          <div className="flex items-center gap-1">
+            {p.second_signal && <NetworkToggle value={p.second_signal_networks} onChange={(n) => edit(() => (p.second_signal_networks = n))} />}
+            <Operand
+              signal={p.second_signal}
+              constant={p.second_constant}
+              wildcards={isEach(p.first_signal) ? 'none' : 'each'}
+              onSignal={(s) => edit(() => { p.second_signal = s; p.second_constant = undefined; })}
+              onConstant={(n) => edit(() => { p.second_signal = undefined; p.second_constant = n; })}
+            />
+          </div>
+          <span className="text-zinc-500 text-lg">→</span>
+          <SignalPicker value={p.output_signal} wildcards={eachUsed ? 'each' : 'none'} onChange={(s) => edit(() => (p.output_signal = s))} />
+        </div>
+      </Box>
+      <p className="text-zinc-500 leading-relaxed">
+        32-bit signed integer math with wrap-around; division and modulo by zero give 0; division truncates toward zero. With <b>Each</b> as an operand the
+        operation runs for every input signal: output <b>Each</b> keeps them separate, a specific output signal receives the sum. The red/green squares
+        select which input wires an operand reads (Factorio 2.0). The result appears on the output one tick later.
+      </p>
+    </>
+  );
+};
+
+// ------------------------------------------------------------------ decider
+
+const DeciderConfig: React.FC<{ c: DeciderCombinator; edit: Edit }> = ({ c, edit }) => {
+  const p = c.params;
+  const hasEach = p.conditions.some((x) => isEach(x.first_signal) || isEach(x.second_signal));
+  const newCond = (): DeciderCondition => ({ first_signal: { type: 'virtual', name: 'signal-A' }, comparator: '>', constant: 0, compare_type: 'and' });
+  return (
+    <>
+      <Box
+        title="Conditions"
+        right={
+          <SmallBtn onClick={() => edit(() => p.conditions.push(newCond()))}>
+            <Plus className="w-3 h-3" /> Add condition
+          </SmallBtn>
+        }
+      >
+        {p.conditions.map((cond, i) => (
+          <React.Fragment key={i}>
+            {i > 0 && (
+              <div className="flex items-center gap-2 pl-2">
                 <button
-                  onClick={() => removeFilter(idx)}
-                  className="text-zinc-500 hover:text-red-400 p-1"
+                  onClick={() => edit(() => (cond.compare_type = (cond.compare_type ?? 'or') === 'and' ? 'or' : 'and'))}
+                  className={`px-2 py-0.5 rounded text-[10px] font-bold ${(cond.compare_type ?? 'or') === 'and' ? 'bg-sky-800 text-sky-100' : 'bg-violet-800 text-violet-100'}`}
                 >
-                  <Trash2 className="w-4 h-4" />
+                  {(cond.compare_type ?? 'or').toUpperCase()}
                 </button>
               </div>
-            ))}
-          </div>
-        )}
-      </div>
-    </div>
-  );
-};
-
-const ArithmeticConfig: React.FC<{
-  combinator: ArithmeticCombinator;
-  onUpdate: () => void;
-}> = ({ combinator, onUpdate }) => {
-  const [params, setParams] = useState({ ...combinator.params });
-  const [useLeftConstant, setUseLeftConstant] = useState(params.first_constant !== undefined);
-  const [useRightConstant, setUseRightConstant] = useState(params.second_constant !== undefined);
-
-  const sync = (newParams: typeof params) => {
-    setParams(newParams);
-    combinator.params = newParams;
-    onUpdate();
-  };
-
-  const ops: ArithmeticOp[] = ['+', '-', '*', '/', '%', '^', '<<', '>>', 'AND', 'OR', 'XOR'];
-
-  return (
-    <div className="space-y-4">
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-3 items-center bg-zinc-950/50 p-3 rounded border border-zinc-800">
-        {/* Left Operand */}
-        <div className="space-y-1">
-          <label className="text-xs text-zinc-400">Left Operand</label>
-          <div className="flex gap-1">
-            <button
-              onClick={() => {
-                setUseLeftConstant(false);
-                sync({ ...params, first_constant: undefined });
-              }}
-              className={`text-[10px] px-1.5 py-0.5 rounded ${
-                !useLeftConstant ? 'bg-amber-600 text-zinc-900 font-bold' : 'bg-zinc-800'
-              }`}
-            >
-              Signal
-            </button>
-            <button
-              onClick={() => {
-                setUseLeftConstant(true);
-                sync({ ...params, first_signal: undefined, first_constant: params.first_constant ?? 0 });
-              }}
-              className={`text-[10px] px-1.5 py-0.5 rounded ${
-                useLeftConstant ? 'bg-amber-600 text-zinc-900 font-bold' : 'bg-zinc-800'
-              }`}
-            >
-              Constant
-            </button>
-          </div>
-          {useLeftConstant ? (
-            <input
-              type="number"
-              value={params.first_constant ?? 0}
-              onChange={(e) =>
-                sync({ ...params, first_constant: parseInt(e.target.value, 10) || 0 })
-              }
-              className="w-full bg-zinc-800 border border-zinc-700 rounded px-2 py-1 text-xs font-mono"
-            />
-          ) : (
-            <SignalPicker
-              value={params.first_signal}
-              onChange={(sig) => sync({ ...params, first_signal: sig })}
-            />
-          )}
-        </div>
-
-        {/* Operator */}
-        <div className="space-y-1">
-          <label className="text-xs text-zinc-400">Operation</label>
-          <select
-            value={params.operation}
-            onChange={(e) => sync({ ...params, operation: e.target.value as ArithmeticOp })}
-            className="w-full bg-zinc-800 border border-zinc-700 rounded px-2 py-1 text-xs font-mono text-center"
-          >
-            {ops.map((op) => (
-              <option key={op} value={op}>
-                {op}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        {/* Right Operand */}
-        <div className="space-y-1">
-          <label className="text-xs text-zinc-400">Right Operand</label>
-          <div className="flex gap-1">
-            <button
-              onClick={() => {
-                setUseRightConstant(false);
-                sync({ ...params, second_constant: undefined });
-              }}
-              className={`text-[10px] px-1.5 py-0.5 rounded ${
-                !useRightConstant ? 'bg-amber-600 text-zinc-900 font-bold' : 'bg-zinc-800'
-              }`}
-            >
-              Signal
-            </button>
-            <button
-              onClick={() => {
-                setUseRightConstant(true);
-                sync({ ...params, second_signal: undefined, second_constant: params.second_constant ?? 1 });
-              }}
-              className={`text-[10px] px-1.5 py-0.5 rounded ${
-                useRightConstant ? 'bg-amber-600 text-zinc-900 font-bold' : 'bg-zinc-800'
-              }`}
-            >
-              Constant
-            </button>
-          </div>
-          {useRightConstant ? (
-            <input
-              type="number"
-              value={params.second_constant ?? 0}
-              onChange={(e) =>
-                sync({ ...params, second_constant: parseInt(e.target.value, 10) || 0 })
-              }
-              className="w-full bg-zinc-800 border border-zinc-700 rounded px-2 py-1 text-xs font-mono"
-            />
-          ) : (
-            <SignalPicker
-              value={params.second_signal}
-              onChange={(sig) => sync({ ...params, second_signal: sig })}
-            />
-          )}
-        </div>
-      </div>
-
-      {/* Output Signal */}
-      <div className="bg-zinc-950/50 p-3 rounded border border-zinc-800 space-y-2">
-        <label className="text-xs text-zinc-400">Output Signal Target</label>
-        <div className="flex items-center gap-3">
-          <SignalPicker
-            value={params.output_signal}
-            onChange={(sig) => sync({ ...params, output_signal: sig })}
-          />
-          <span className="text-xs text-zinc-400">
-            (Computes result $\to$ outputs onto connected wire)
-          </span>
-        </div>
-      </div>
-    </div>
-  );
-};
-
-const DeciderConfig: React.FC<{
-  combinator: DeciderCombinator;
-  onUpdate: () => void;
-}> = ({ combinator, onUpdate }) => {
-  const [params, setParams] = useState({ ...combinator.params });
-
-  const sync = (newParams: typeof params) => {
-    setParams(newParams);
-    combinator.params = newParams;
-    onUpdate();
-  };
-
-  const comps: Comparator[] = ['>', '<', '=', '>=', '<=', '!='];
-
-  const addCondition = () => {
-    const updated = [
-      ...params.conditions,
-      {
-        first_signal: { type: 'item' as const, name: 'iron-plate' },
-        comparator: '>' as Comparator,
-        second_constant: 0,
-        compare_type: 'and' as const
-      }
-    ];
-    sync({ ...params, conditions: updated });
-  };
-
-  const removeCondition = (idx: number) => {
-    if (params.conditions.length <= 1) return;
-    const updated = params.conditions.filter((_, i) => i !== idx);
-    sync({ ...params, conditions: updated });
-  };
-
-  return (
-    <div className="space-y-4">
-      {/* Conditions Section */}
-      <div className="space-y-2">
-        <div className="flex items-center justify-between">
-          <span className="text-xs font-semibold text-zinc-300">
-            Factorio 2.0 Conditions (Chained):
-          </span>
-          <button
-            onClick={addCondition}
-            className="flex items-center gap-1 text-xs bg-zinc-700 hover:bg-zinc-600 px-2 py-1 rounded text-zinc-200"
-          >
-            <Plus className="w-3.5 h-3.5" /> Add Condition
-          </button>
-        </div>
-
-        {params.conditions.map((cond, idx) => (
-          <div
-            key={idx}
-            className="p-2.5 bg-zinc-950/60 rounded border border-zinc-800 space-y-2 text-xs"
-          >
-            <div className="flex items-center gap-2">
-              <SignalPicker
-                value={cond.first_signal}
-                onChange={(sig) => {
-                  const updated = [...params.conditions];
-                  updated[idx].first_signal = sig;
-                  sync({ ...params, conditions: updated });
-                }}
+            )}
+            <div className={`flex items-center gap-2 bg-zinc-900 rounded p-1.5 ${i > 0 && (cond.compare_type ?? 'or') === 'and' ? 'ml-6' : ''}`}>
+              <NetworkToggle value={cond.first_signal_networks} onChange={(n) => edit(() => (cond.first_signal_networks = n))} />
+              <SignalPicker value={cond.first_signal} wildcards="condition" onChange={(s) => edit(() => (cond.first_signal = s))} />
+              <CompSelect value={cond.comparator} onChange={(v) => edit(() => (cond.comparator = v))} />
+              {cond.second_signal && <NetworkToggle value={cond.second_signal_networks} onChange={(n) => edit(() => (cond.second_signal_networks = n))} />}
+              <Operand
+                signal={cond.second_signal}
+                constant={cond.constant}
+                wildcards="each"
+                onSignal={(s) => edit(() => (cond.second_signal = s))}
+                onConstant={(n) => edit(() => { cond.second_signal = undefined; cond.constant = n; })}
               />
-              <select
-                value={cond.comparator}
-                onChange={(e) => {
-                  const updated = [...params.conditions];
-                  updated[idx].comparator = e.target.value as Comparator;
-                  sync({ ...params, conditions: updated });
-                }}
-                className="bg-zinc-800 border border-zinc-700 rounded px-2 py-1 text-xs font-mono"
-              >
-                {comps.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
-              <input
-                type="number"
-                value={cond.second_constant ?? 0}
-                onChange={(e) => {
-                  const updated = [...params.conditions];
-                  updated[idx].second_constant = parseInt(e.target.value, 10) || 0;
-                  sync({ ...params, conditions: updated });
-                }}
-                className="w-24 bg-zinc-800 border border-zinc-700 rounded px-2 py-1 font-mono text-xs"
-              />
-              {params.conditions.length > 1 && (
-                <button
-                  onClick={() => removeCondition(idx)}
-                  className="text-zinc-500 hover:text-red-400 p-1"
-                >
+              <div className="flex-1" />
+              {p.conditions.length > 1 && (
+                <button onClick={() => edit(() => p.conditions.splice(i, 1))} className="text-zinc-500 hover:text-red-400 p-1">
                   <Trash2 className="w-3.5 h-3.5" />
                 </button>
               )}
             </div>
-
-            {idx < params.conditions.length - 1 && (
-              <div className="flex items-center gap-2 pt-1 border-t border-zinc-800/80">
-                <span className="text-[10px] text-zinc-500">Chain Logic:</span>
-                <select
-                  value={cond.compare_type ?? 'and'}
-                  onChange={(e) => {
-                    const updated = [...params.conditions];
-                    updated[idx].compare_type = e.target.value as 'and' | 'or';
-                    sync({ ...params, conditions: updated });
-                  }}
-                  className="bg-zinc-800 border border-zinc-700 rounded px-1.5 py-0.5 text-[10px] font-bold"
-                >
-                  <option value="and">AND</option>
-                  <option value="or">OR</option>
-                </select>
-              </div>
-            )}
-          </div>
+          </React.Fragment>
         ))}
-      </div>
-
-      {/* Output Section */}
-      <div className="bg-zinc-950/50 p-3 rounded border border-zinc-800 space-y-2">
-        <span className="text-xs font-semibold text-zinc-300">Output Signal:</span>
-        <div className="flex items-center gap-3">
-          <SignalPicker
-            value={params.outputs[0]?.signal}
-            onChange={(sig) => {
-              const updated = [...params.outputs];
-              if (!updated[0]) updated[0] = { copy_count_from_input: false, constant: 1 };
-              updated[0].signal = sig;
-              sync({ ...params, outputs: updated });
-            }}
-          />
-          <label className="flex items-center gap-1.5 text-xs text-zinc-400">
-            <input
-              type="checkbox"
-              checked={params.outputs[0]?.copy_count_from_input ?? false}
-              onChange={(e) => {
-                const updated = [...params.outputs];
-                if (!updated[0]) updated[0] = { copy_count_from_input: false, constant: 1 };
-                updated[0].copy_count_from_input = e.target.checked;
-                sync({ ...params, outputs: updated });
-              }}
-              className="rounded bg-zinc-800 border-zinc-700"
+        <p className="text-zinc-500">AND binds tighter than OR: indented rows form AND-groups, groups are OR-ed together.</p>
+      </Box>
+      <Box
+        title="Outputs"
+        right={
+          <SmallBtn onClick={() => edit(() => p.outputs.push({ signal: undefined, copy_count_from_input: false, constant: 1 }))}>
+            <Plus className="w-3 h-3" /> Add output
+          </SmallBtn>
+        }
+      >
+        {p.outputs.map((o: DeciderOutput, i) => (
+          <div key={i} className="flex items-center gap-2 bg-zinc-900 rounded p-1.5">
+            <SignalPicker value={o.signal} wildcards={hasEach ? 'output' : 'output'} onChange={(s) => edit(() => (o.signal = s))} />
+            <Select
+              value={o.copy_count_from_input ? 'input' : 'const'}
+              options={[
+                { v: 'input', l: 'Input count' },
+                { v: 'const', l: 'Constant' }
+              ]}
+              onChange={(v) => edit(() => (o.copy_count_from_input = v === 'input'))}
             />
-            Copy Count from Input (Otherwise outputs 1)
-          </label>
-        </div>
-      </div>
-    </div>
-  );
-};
-
-const SelectorConfig: React.FC<{
-  combinator: SelectorCombinator;
-  onUpdate: () => void;
-}> = ({ combinator, onUpdate }) => {
-  const [params, setParams] = useState({ ...combinator.params });
-
-  const sync = (newParams: typeof params) => {
-    setParams(newParams);
-    combinator.params = newParams;
-    onUpdate();
-  };
-
-  const modes: { id: SelectorMode; label: string }[] = [
-    { id: 'select', label: 'Select Index (Min/Max / N-th)' },
-    { id: 'count', label: 'Count Inputs' },
-    { id: 'random', label: 'Random Input' },
-    { id: 'stack_size', label: 'Stack Size Lookup' }
-  ];
-
-  return (
-    <div className="space-y-4">
-      <div className="space-y-1">
-        <label className="text-xs text-zinc-400">Selector Mode</label>
-        <select
-          value={params.mode}
-          onChange={(e) => sync({ ...params, mode: e.target.value as SelectorMode })}
-          className="w-full bg-zinc-800 border border-zinc-700 rounded px-2 py-1.5 text-xs text-zinc-200"
-        >
-          {modes.map((m) => (
-            <option key={m.id} value={m.id}>
-              {m.label}
-            </option>
-          ))}
-        </select>
-      </div>
-
-      {params.mode === 'select' && (
-        <div className="p-3 bg-zinc-950/60 rounded border border-zinc-800 space-y-3">
-          <div className="flex items-center justify-between">
-            <span className="text-xs text-zinc-400">Sorting Direction:</span>
-            <button
-              onClick={() => sync({ ...params, sort_ascending: !params.sort_ascending })}
-              className="px-2 py-1 bg-zinc-800 border border-zinc-700 rounded text-xs"
-            >
-              {params.sort_ascending ? 'Ascending (Min First)' : 'Descending (Max First)'}
+            {o.copy_count_from_input ? (
+              <span className="flex items-center gap-1 text-zinc-500">
+                from <NetworkToggle value={o.networks} onChange={(n) => edit(() => (o.networks = n))} title="Input networks the count is copied from" />
+              </span>
+            ) : (
+              <NumberInput value={o.constant ?? 1} onChange={(n) => edit(() => (o.constant = n))} className="w-20" />
+            )}
+            <div className="flex-1" />
+            <button onClick={() => edit(() => p.outputs.splice(i, 1))} className="text-zinc-500 hover:text-red-400 p-1">
+              <Trash2 className="w-3.5 h-3.5" />
             </button>
           </div>
-          <div className="flex items-center gap-2">
-            <span className="text-xs text-zinc-400">Target Index:</span>
-            <input
-              type="number"
-              value={params.index_constant ?? 1}
-              onChange={(e) =>
-                sync({ ...params, index_constant: parseInt(e.target.value, 10) || 1 })
-              }
-              className="w-20 bg-zinc-800 border border-zinc-700 rounded px-2 py-1 font-mono text-xs"
-            />
-            <span className="text-[10px] text-zinc-500">(1 = Topmost / Highest)</span>
-          </div>
-        </div>
-      )}
-
-      {/* Output target signal */}
-      <div className="bg-zinc-950/50 p-3 rounded border border-zinc-800 space-y-2">
-        <label className="text-xs text-zinc-400">Output Signal Destination</label>
-        <SignalPicker
-          value={params.output_signal}
-          onChange={(sig) => sync({ ...params, output_signal: sig })}
-        />
-      </div>
-    </div>
+        ))}
+      </Box>
+      <p className="text-zinc-500 leading-relaxed">
+        <b>Anything</b>: true if any input signal matches. <b>Everything</b>: true if all match (also true with no signals). <b>Each</b>: the conditions are
+        evaluated per input signal; output <b>Each</b> passes the matching signals, a specific output is summed over them. Output <b>Everything</b> copies all
+        inputs. Outputs appear one tick later on both output wires.
+      </p>
+    </>
   );
 };
 
-const LampConfig: React.FC<{
-  lamp: SmallLamp;
-  onUpdate: () => void;
-}> = ({ lamp, onUpdate }) => {
-  const [cond, setCond] = useState({ ...lamp.condition });
-  const [useColors, setUseColors] = useState(lamp.useColors);
+// ------------------------------------------------------------------ selector
 
-  const sync = (newCond: typeof cond, colors: boolean) => {
-    setCond(newCond);
-    setUseColors(colors);
-    lamp.condition = newCond;
-    lamp.useColors = colors;
-    onUpdate();
-  };
-
-  const comps: Comparator[] = ['>', '<', '=', '>=', '<=', '!='];
-
+const SelectorConfig: React.FC<{ c: SelectorCombinator; edit: Edit }> = ({ c, edit }) => {
+  const p = c.params;
+  const modes: { v: SelectorMode; l: string }[] = [
+    { v: 'select', l: 'Select input (sort & index)' },
+    { v: 'count', l: 'Count inputs' },
+    { v: 'random', l: 'Random input' },
+    { v: 'stack-size', l: 'Stack size' },
+    { v: 'quality-transfer', l: 'Quality transfer' }
+  ];
   return (
-    <div className="space-y-4">
-      <div className="bg-zinc-950/50 p-3 rounded border border-zinc-800 space-y-3">
-        <span className="text-xs font-semibold text-zinc-300">Activation Circuit Condition:</span>
-        <div className="flex items-center gap-2">
-          <SignalPicker
-            value={cond.first_signal}
-            onChange={(sig) => sync({ ...cond, first_signal: sig }, useColors)}
-          />
-          <select
-            value={cond.comparator}
-            onChange={(e) =>
-              sync({ ...cond, comparator: e.target.value as Comparator }, useColors)
-            }
-            className="bg-zinc-800 border border-zinc-700 rounded px-2 py-1 text-xs font-mono"
-          >
-            {comps.map((c) => (
-              <option key={c} value={c}>
-                {c}
-              </option>
-            ))}
-          </select>
-          <input
-            type="number"
-            value={cond.second_constant ?? 0}
-            onChange={(e) =>
-              sync(
-                { ...cond, second_constant: parseInt(e.target.value, 10) || 0 },
-                useColors
-              )
-            }
-            className="w-24 bg-zinc-800 border border-zinc-700 rounded px-2 py-1 font-mono text-xs"
-          />
-        </div>
-      </div>
-
-      <div className="bg-zinc-950/50 p-3 rounded border border-zinc-800 flex items-center justify-between">
-        <span className="text-xs text-zinc-300">Use Colors from Signals:</span>
-        <input
-          type="checkbox"
-          checked={useColors}
-          onChange={(e) => sync(cond, e.target.checked)}
-          className="w-4 h-4 rounded bg-zinc-800 border-zinc-700"
-        />
-      </div>
-    </div>
+    <>
+      <Box title="Mode">
+        <Select value={p.operation} options={modes} onChange={(m) => edit(() => (p.operation = m))} className="w-full" />
+      </Box>
+      {p.operation === 'select' && (
+        <Box title="Select">
+          <div className="flex items-center gap-3 flex-wrap">
+            <Select
+              value={p.select_max ?? true ? 'max' : 'min'}
+              options={[
+                { v: 'max', l: 'Descending (index 0 = largest)' },
+                { v: 'min', l: 'Ascending (index 0 = smallest)' }
+              ]}
+              onChange={(v) => edit(() => (p.select_max = v === 'max'))}
+            />
+            <span className="text-zinc-400">index</span>
+            <Operand
+              signal={p.index_signal}
+              constant={p.index_constant}
+              onSignal={(s) => edit(() => (p.index_signal = s))}
+              onConstant={(n) => edit(() => { p.index_signal = undefined; p.index_constant = n; })}
+            />
+          </div>
+          <p className="text-zinc-500">Index is 0-based. The selected signal is passed through with its value. A single input is always passed through.</p>
+        </Box>
+      )}
+      {p.operation === 'count' && (
+        <Box title="Count">
+          <div className="flex items-center gap-2">
+            <span className="text-zinc-400">Output count of distinct input signals as</span>
+            <SignalPicker value={p.count_signal} onChange={(s) => edit(() => (p.count_signal = s))} />
+          </div>
+        </Box>
+      )}
+      {p.operation === 'random' && (
+        <Box title="Random">
+          <div className="flex items-center gap-2">
+            <span className="text-zinc-400">Pick a new random input every</span>
+            <NumberInput value={p.random_update_interval ?? 0} onChange={(n) => edit(() => (p.random_update_interval = Math.max(0, n)))} className="w-20" />
+            <span className="text-zinc-400">ticks</span>
+          </div>
+          <p className="text-zinc-500">The simulator uses a seeded generator so runs are reproducible and time travel is exact.</p>
+        </Box>
+      )}
+      {p.operation === 'stack-size' && (
+        <Box title="Stack size">
+          <p className="text-zinc-500">Outputs the stack size of every item on the input (values ignored). Fluids and virtual signals are skipped.</p>
+        </Box>
+      )}
+      {p.operation === 'quality-transfer' && (
+        <Box title="Quality transfer">
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="text-zinc-400">Output</span>
+            <SignalPicker value={p.quality_destination_signal} onChange={(s) => edit(() => (p.quality_destination_signal = s))} />
+            <span className="text-zinc-400">with quality</span>
+            <Select
+              value={(p.quality_source_static ?? 'normal') as any}
+              options={['normal', 'uncommon', 'rare', 'epic', 'legendary'].map((q) => ({ v: q, l: q }))}
+              onChange={(q: string) => edit(() => (p.quality_source_static = q === 'normal' ? undefined : q))}
+            />
+          </div>
+        </Box>
+      )}
+    </>
   );
 };
+
+// ------------------------------------------------------------------ conditions (lamp / display)
+
+const ConditionEditor: React.FC<{ cond: CircuitCondition; edit: Edit }> = ({ cond, edit }) => (
+  <div className="flex items-center gap-2">
+    <SignalPicker value={cond.first_signal} wildcards="all" onChange={(s) => edit(() => (cond.first_signal = isEach(s) ? undefined : s))} />
+    <CompSelect value={cond.comparator} onChange={(v) => edit(() => (cond.comparator = v))} />
+    <Operand
+      signal={cond.second_signal}
+      constant={cond.constant}
+      onSignal={(s) => edit(() => (cond.second_signal = s))}
+      onConstant={(n) => edit(() => { cond.second_signal = undefined; cond.constant = n; })}
+    />
+  </div>
+);
+
+const LampConfig: React.FC<{ lamp: SmallLamp; edit: Edit }> = ({ lamp, edit }) => (
+  <>
+    <Box
+      title="Enable / disable"
+      right={
+        <label className="flex items-center gap-1 text-zinc-400">
+          <input type="checkbox" checked={lamp.circuitEnableDisable} onChange={(e) => edit(() => (lamp.circuitEnableDisable = e.target.checked))} /> use condition
+        </label>
+      }
+    >
+      <ConditionEditor cond={lamp.condition} edit={edit} />
+      <p className="text-zinc-500">The lamp reacts to the network in the same tick. An unwired lamp is always on.</p>
+    </Box>
+    <Box
+      title="Colour"
+      right={
+        <label className="flex items-center gap-1 text-zinc-400">
+          <input type="checkbox" checked={lamp.useColors} onChange={(e) => edit(() => (lamp.useColors = e.target.checked))} /> use colours
+        </label>
+      }
+    >
+      {lamp.useColors && (
+        <>
+          <Select
+            value={lamp.colorMode}
+            options={[
+              { v: 'color_mapping', l: 'Colour mapping (first colour signal > 0)' },
+              { v: 'components', l: 'Components (R, G, B signals 0–255)' },
+              { v: 'packed_rgb', l: 'Packed RGB (0xRRGGBB in one signal)' }
+            ]}
+            onChange={(m: LampColorMode) => edit(() => (lamp.colorMode = m))}
+            className="w-full"
+          />
+          {lamp.colorMode === 'components' && (
+            <div className="flex gap-2 items-center">
+              R <SignalPicker value={lamp.redSignal} allowEmpty={false} onChange={(s) => s && edit(() => (lamp.redSignal = s))} />
+              G <SignalPicker value={lamp.greenSignal} allowEmpty={false} onChange={(s) => s && edit(() => (lamp.greenSignal = s))} />
+              B <SignalPicker value={lamp.blueSignal} allowEmpty={false} onChange={(s) => s && edit(() => (lamp.blueSignal = s))} />
+            </div>
+          )}
+          {lamp.colorMode === 'packed_rgb' && (
+            <div className="flex gap-2 items-center">
+              RGB signal <SignalPicker value={lamp.rgbSignal} allowEmpty={false} onChange={(s) => s && edit(() => (lamp.rgbSignal = s))} />
+            </div>
+          )}
+          {lamp.colorMode === 'color_mapping' && <p className="text-zinc-500">Priority: red, green, blue, yellow, pink, cyan, white, grey, black.</p>}
+        </>
+      )}
+    </Box>
+  </>
+);
+
+const ChestConfig: React.FC<{ chest: StorageChest; edit: Edit }> = ({ chest, edit }) => (
+  <Box
+    title="Contents (read onto the wire)"
+    right={
+      <SmallBtn onClick={() => edit(() => chest.inventory.push({ signal: { type: 'item', name: 'iron-plate' }, count: 100 }))}>
+        <Plus className="w-3 h-3" /> Add item
+      </SmallBtn>
+    }
+  >
+    {chest.inventory.length === 0 && <p className="text-zinc-500 italic">Empty. Add items to use the chest as a test input.</p>}
+    <div className="grid grid-cols-2 gap-2">
+      {chest.inventory.map((it, i) => (
+        <div key={i} className="flex items-center gap-1.5 bg-zinc-900 rounded p-1">
+          <SignalPicker value={it.signal} allowEmpty={false} onChange={(s) => s && edit(() => (it.signal = s))} />
+          <NumberInput value={it.count} onChange={(n) => edit(() => (it.count = Math.max(0, n)))} className="flex-1 min-w-0" />
+          <button onClick={() => edit(() => chest.inventory.splice(i, 1))} className="text-zinc-500 hover:text-red-400 p-1">
+            <Trash2 className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      ))}
+    </div>
+    <p className="text-zinc-500">Contents are simulator-only (blueprints do not store chest contents).</p>
+  </Box>
+);
+
+const DisplayConfig: React.FC<{ d: DisplayPanel; edit: Edit }> = ({ d, edit }) => (
+  <>
+    <Box title="When not wired">
+      <div className="flex items-center gap-2">
+        <SignalPicker value={d.staticIcon} onChange={(s) => edit(() => (d.staticIcon = s))} />
+        <input value={d.staticText} onChange={(e) => edit(() => (d.staticText = e.target.value))} placeholder="text" className="flex-1 bg-zinc-800 border border-zinc-600 rounded px-2 py-1" />
+      </div>
+    </Box>
+    <Box
+      title="Messages (first matching condition is shown)"
+      right={
+        <SmallBtn onClick={() => edit(() => d.messages.push({ text: '', condition: { first_signal: { type: 'virtual', name: 'signal-A' }, comparator: '>', constant: 0 } }))}>
+          <Plus className="w-3 h-3" /> Add message
+        </SmallBtn>
+      }
+    >
+      {d.messages.map((m, i) => (
+        <div key={i} className="bg-zinc-900 rounded p-1.5 space-y-1.5">
+          <div className="flex items-center gap-2">
+            <SignalPicker value={m.icon} onChange={(s) => edit(() => (m.icon = s))} />
+            <input value={m.text} onChange={(e) => edit(() => (m.text = e.target.value))} placeholder="text" className="flex-1 bg-zinc-800 border border-zinc-600 rounded px-2 py-1" />
+            <button onClick={() => edit(() => d.messages.splice(i, 1))} className="text-zinc-500 hover:text-red-400 p-1">
+              <Trash2 className="w-3.5 h-3.5" />
+            </button>
+          </div>
+          {m.condition && <ConditionEditor cond={m.condition} edit={edit} />}
+        </div>
+      ))}
+    </Box>
+  </>
+);

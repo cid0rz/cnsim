@@ -1,12 +1,14 @@
-import { SignalID } from '../core/types/signal.js';
 import { SimulationWorld } from '../core/engine/simulation-world.js';
 import { ConstantCombinator } from '../core/entities/constant-combinator.js';
+import { StorageChest } from '../core/entities/storage-chest.js';
 import { SmallLamp } from '../core/entities/small-lamp.js';
+import { SignalID, getSignal } from '../core/types/signal.js';
+import { Builder, V, I } from './builder.js';
 
-export interface PuzzleTestStep {
-  tick: number;
-  inputSetup?: (world: SimulationWorld) => void;
-  verify: (world: SimulationWorld) => { passed: boolean; message: string };
+export interface TestReport {
+  passed: boolean;
+  /** Human-readable log of each check. */
+  log: { ok: boolean; text: string }[];
 }
 
 export interface PuzzleLevel {
@@ -15,204 +17,268 @@ export interface PuzzleLevel {
   difficulty: 'Beginner' | 'Intermediate' | 'Advanced' | 'Expert';
   description: string;
   objective: string;
-  hint: string;
-  setupWorld: (world: SimulationWorld) => void;
-  runValidation: (world: SimulationWorld) => Promise<{ passed: boolean; error?: string }>;
+  hints: string[];
+  setup: (b: Builder) => void;
+  /** Runs on a clone of the player's board. */
+  test: (t: Tester) => void;
 }
+
+/** Test harness bound to a cloned world. Fixture ids are fixed per level. */
+export class Tester {
+  public log: { ok: boolean; text: string }[] = [];
+  private failed = false;
+  constructor(public world: SimulationWorld) {}
+
+  setConstant(id: number, filters: [SignalID, number][]) {
+    const c = this.world.getEntity(id);
+    if (!(c instanceof ConstantCombinator)) throw new Error(`Fixture #${id} is missing`);
+    c.enabled = true;
+    c.sections = [{ enabled: true, filters: filters.map(([signal, count]) => ({ signal, count })) }];
+    this.world.touch();
+  }
+  setChest(id: number, items: [SignalID, number][]) {
+    const c = this.world.getEntity(id);
+    if (!(c instanceof StorageChest)) throw new Error(`Fixture #${id} is missing`);
+    c.inventory = items.map(([signal, count]) => ({ signal, count }));
+    this.world.touch();
+  }
+  run(ticks: number) {
+    for (let i = 0; i < ticks; i++) this.world.step();
+  }
+  /** Signal value read by a fixture (red + green input). */
+  read(id: number, signal: SignalID): number {
+    return getSignal(this.world.getEntityInput(id), signal);
+  }
+  lampOn(id: number): boolean {
+    const l = this.world.getEntity(id);
+    if (!(l instanceof SmallLamp)) throw new Error(`Fixture #${id} is missing`);
+    return l.isActive;
+  }
+  check(ok: boolean, text: string) {
+    if (this.failed) return;
+    this.log.push({ ok, text });
+    if (!ok) this.failed = true;
+  }
+  get passed() {
+    return !this.failed && this.log.length > 0;
+  }
+  get stopped() {
+    return this.failed;
+  }
+}
+
+/** Fixture ids start at 1000 so player entities keep low ids. */
+const F = 1000;
 
 export const PUZZLE_LEVELS: PuzzleLevel[] = [
   {
     id: 'not-gate',
-    title: 'Level 1: The Logical Inverter (NOT Gate)',
+    title: '1 · The inverter',
     difficulty: 'Beginner',
-    description: 'In industrial factories, you often need an action to trigger when a container is EMPTY, not full.',
-    objective: 'Make the Small Lamp turn ON when the Iron Chest is empty (0 Iron), and turn OFF when the Chest contains Iron (Iron > 0).',
-    hint: 'Connect a wire from the chest to a Decider Combinator with condition "Iron Plate = 0", and output "Signal Red = 1" to the lamp.',
-    setupWorld: (world) => {
-      world.reset();
-      // Add a test chest at x=2, y=4
-      const chest = new ConstantCombinator(101, { x: 2, y: 4 }, 0, [
-        { enabled: true, filters: [{ signal: { type: 'item', name: 'iron-plate' }, count: 0 }] }
-      ]);
-      chest.customName = 'Input Resource Chest';
-
-      // Add target lamp at x=8, y=4
-      const lamp = new SmallLamp(102, { x: 8, y: 4 }, 0, {
-        first_signal: { type: 'virtual', name: 'signal-red' },
-        comparator: '>',
-        second_constant: 0
-      });
-      lamp.customName = 'Status Indicator Lamp';
-
-      world.addEntity(chest);
-      world.addEntity(lamp);
+    description: 'Factories often need to react when something is missing. A warning lamp should light up when the chest runs empty.',
+    objective: 'The lamp (condition: check > 0) must be ON when the chest holds no iron plates and OFF when it holds any.',
+    hints: [
+      'A decider combinator can output a constant 1 on a signal of your choice.',
+      'Condition "Iron plate = 0" → output "Check = 1" (constant). Wire chest → decider input, decider output → lamp.'
+    ],
+    setup: (b) => {
+      b.chest(0, 2, [], { name: 'Supply chest', locked: true, id: F });
+      b.lamp(10, 2, { first_signal: V('check'), comparator: '>', constant: 0 }, { name: 'Warning lamp', locked: true, id: F + 1 });
     },
-    runValidation: async (world) => {
-      const chest = world.getEntity(101) as ConstantCombinator;
-      const lamp = world.getEntity(102) as SmallLamp;
-      if (!chest || !lamp) return { passed: false, error: 'Required challenge entities were deleted!' };
-
-      // Test Case A: Chest empty -> Lamp should turn ON
-      chest.sections[0].filters = [];
-      chest.commitOutputs();
-      world.step();
-      world.step();
-      if (!lamp.isActive) {
-        return { passed: false, error: 'Lamp failed to turn ON when chest was empty.' };
+    test: (t) => {
+      const cases: [number, boolean][] = [[0, true], [50, false], [1, false], [0, true], [10000, false]];
+      for (const [n, on] of cases) {
+        t.setChest(F, n ? [[I('iron-plate'), n]] : []);
+        t.run(4);
+        t.check(t.lampOn(F + 1) === on, `${n} iron plates → lamp ${on ? 'ON' : 'OFF'}`);
       }
-
-      // Test Case B: Chest has 500 Iron -> Lamp should turn OFF
-      chest.sections[0].filters = [{ signal: { type: 'item', name: 'iron-plate' }, count: 500 }];
-      chest.commitOutputs();
-      world.step();
-      world.step();
-      if (lamp.isActive) {
-        return { passed: false, error: 'Lamp remained ON even though chest had 500 Iron Plates.' };
+    }
+  },
+  {
+    id: 'window',
+    title: '2 · The comfort zone',
+    difficulty: 'Beginner',
+    description: 'Steam should be produced only while the buffer is neither too low nor too full. Factorio 2.0 deciders can combine several conditions.',
+    objective: 'Light the lamp (condition: S > 0) only while 100 ≤ iron ≤ 200.',
+    hints: ['Use one decider with two conditions joined by AND.', 'Iron ≥ 100 AND Iron ≤ 200 → S = 1.'],
+    setup: (b) => {
+      b.chest(0, 2, [], { name: 'Buffer', locked: true, id: F });
+      b.lamp(10, 2, { first_signal: V('S'), comparator: '>', constant: 0 }, { name: 'Pump enable', locked: true, id: F + 1 });
+    },
+    test: (t) => {
+      const cases: [number, boolean][] = [[0, false], [99, false], [100, true], [150, true], [200, true], [201, false], [5000, false]];
+      for (const [n, on] of cases) {
+        t.setChest(F, n ? [[I('iron-plate'), n]] : []);
+        t.run(4);
+        t.check(t.lampOn(F + 1) === on, `${n} iron → lamp ${on ? 'ON' : 'OFF'}`);
       }
-
-      return { passed: true };
     }
   },
   {
     id: 'clock-60',
-    title: 'Level 2: The 60-Tick Clock (1 Hz Oscillator)',
+    title: '3 · One-second clock',
     difficulty: 'Intermediate',
-    description: 'Factorio runs at 60 updates/sec. A 60-tick clock is the heartbeat for timers, sequenced production, and multiplexing.',
-    objective: 'Create a clock circuit that outputs Signal "T" on the provided Power Pole (Entity #202). "T" must count up 1..60 continuously, wrapping back to 1 every 60 ticks.',
-    hint: 'Use a Combinator whose output loops back to its input. A Decider combinator checking "T < 60" -> Output "T" (Input count), plus a Constant Combinator emitting T = 1.',
-    setupWorld: (world) => {
-      world.reset();
-      const outputPole = new SmallLamp(202, { x: 8, y: 4 }, 0);
-      outputPole.customName = 'Target Output (Connect Signal T here)';
-      world.addEntity(outputPole);
+    description: 'Factorio runs at 60 ticks per second. A clock is the heartbeat for timers and sequencers.',
+    objective: 'Feed signal T into the output pole so that it counts up by exactly 1 every tick and repeats with a period of 60 ticks.',
+    hints: [
+      'A combinator whose output is wired back into its own input remembers its value (each pass takes one tick).',
+      'Constant T=1 → decider "T < 60 → T (input count)" with its output looped to its input.'
+    ],
+    setup: (b) => {
+      b.pole(10, 2, { name: 'Output (T)', locked: true, id: F });
     },
-    runValidation: async (world) => {
-      // Run for 120 ticks and track values on entity 202
-      let prevT = 0;
-      let resetsSeen = 0;
-      let maxT = 0;
-
-      for (let i = 0; i < 130; i++) {
-        world.step();
-        const signals = world.getSignalsOnPin(202, 1);
-        const tVal = signals['virtual:signal-T'] ?? signals['virtual:signal-t'] ?? 0;
-
-        if (tVal > maxT) maxT = tVal;
-        if (prevT >= 59 && tVal <= 2) {
-          resetsSeen++;
-        }
-        prevT = tVal;
+    test: (t) => {
+      t.run(120);
+      const seq: number[] = [];
+      for (let i = 0; i < 180; i++) {
+        t.run(1);
+        seq.push(t.read(F, V('T')));
       }
-
-      if (maxT === 0) {
-        return { passed: false, error: 'No Signal "T" detected on the target entity (pin 1).' };
+      t.check(seq.some((v) => v !== 0), 'Signal T reaches the output pole');
+      let incOk = true;
+      let wraps = 0;
+      for (let i = 1; i < seq.length; i++) {
+        if (seq[i] === seq[i - 1] + 1) continue;
+        if (seq[i] < seq[i - 1]) wraps++;
+        else incOk = false;
       }
-      if (resetsSeen < 1) {
-        return { passed: false, error: `Signal T did not reset cleanly after 60 ticks. Peak reached: ${maxT}` };
-      }
-
-      return { passed: true };
+      t.check(incOk, 'T increases by 1 every tick between resets');
+      t.check(seq.every((v, i) => i < 60 || v === seq[i - 60]), 'The sequence repeats every 60 ticks');
+      t.check(wraps >= 2, 'T wraps around (at least twice in 180 ticks)');
     }
   },
   {
     id: 'edge-detector',
-    title: 'Level 3: The 1-Tick Pulse Generator (Edge Detector)',
+    title: '4 · Rising-edge detector',
     difficulty: 'Advanced',
-    description: 'Inserters and belt gates often need a single 1-tick pulse when a signal rises, without staying high indefinitely.',
-    objective: 'When Input Signal "S" goes from 0 to 1, emit Signal "P = 1" on the target pole for EXACTLY ONE TICK, then return to 0.',
-    hint: 'Exploit the 1-tick delay of combinators! Subtract a 1-tick delayed copy of S from the live wire S, or use an Arithmetic Combinator (S * -1).',
-    setupWorld: (world) => {
-      world.reset();
-      const inputSource = new ConstantCombinator(301, { x: 2, y: 4 }, 0, [
-        { enabled: true, filters: [] }
-      ]);
-      inputSource.customName = 'Input Trigger "S"';
-
-      const target = new SmallLamp(302, { x: 8, y: 4 }, 0);
-      target.customName = 'Target Output (Signal P)';
-
-      world.addEntity(inputSource);
-      world.addEntity(target);
+    description: 'Inserters and counters often need a single 1-tick pulse when something switches on, not a level that stays high.',
+    objective: 'When S on the input combinator turns on (0 → 1), output P = 1 on the output pole for exactly one tick. Nothing should happen while S stays on or turns off.',
+    hints: [
+      'Combinators delay by one tick. Compare S with a delayed copy of itself.',
+      'Arithmetic "S × −1 → S" acts as a delay line; add it to the live S on one network: the sum is 1 only on the first tick.'
+    ],
+    setup: (b) => {
+      b.constant(0, 2, [], { name: 'Input S', locked: true, id: F });
+      b.pole(12, 2, { name: 'Output (P)', locked: true, id: F + 1 });
     },
-    runValidation: async (world) => {
-      const inputSource = world.getEntity(301) as ConstantCombinator;
-      if (!inputSource) return { passed: false, error: 'Input source entity was removed!' };
-
-      // Ensure stable 0
-      inputSource.sections[0].filters = [];
-      inputSource.commitOutputs();
-      world.step();
-      world.step();
-
-      // Trigger S = 1
-      inputSource.sections[0].filters = [{ signal: { type: 'virtual', name: 'signal-S' }, count: 1 }];
-      inputSource.commitOutputs();
-
-      let pulseTicks = 0;
-      for (let i = 0; i < 5; i++) {
-        world.step();
-        const sigs = world.getSignalsOnPin(302, 1);
-        const p = sigs['virtual:signal-P'] ?? 0;
-        if (p === 1) {
-          pulseTicks++;
+    test: (t) => {
+      t.setConstant(F, []);
+      t.run(5);
+      for (let round = 1; round <= 3; round++) {
+        t.setConstant(F, [[V('S'), 1]]);
+        let pulses = 0;
+        for (let i = 0; i < 10; i++) {
+          t.run(1);
+          if (t.read(F + 1, V('P')) === 1) pulses++;
+          else if (t.read(F + 1, V('P')) !== 0) pulses += 100;
         }
+        t.check(pulses === 1, `Rising edge #${round}: P = 1 for exactly one tick (saw ${pulses >= 100 ? 'wrong values' : pulses + ' ticks'})`);
+        t.setConstant(F, []);
+        let falling = 0;
+        for (let i = 0; i < 8; i++) {
+          t.run(1);
+          if (t.read(F + 1, V('P')) !== 0) falling++;
+        }
+        t.check(falling === 0, `Falling edge #${round}: no output`);
       }
-
-      if (pulseTicks === 0) {
-        return { passed: false, error: 'No Signal "P = 1" was detected on target.' };
-      }
-      if (pulseTicks > 1) {
-        return { passed: false, error: `Signal "P" stayed high for ${pulseTicks} ticks. It must last exactly 1 tick!` };
-      }
-
-      return { passed: true };
     }
   },
   {
-    id: 'selector-20',
-    title: 'Level 4: Space Age Selector (Find Highest Chest)',
-    difficulty: 'Expert',
-    description: 'In Factorio 2.0 / Space Age, the Selector Combinator can effortlessly find the largest or smallest signal in an array.',
-    objective: 'Using the Factorio 2.0 Selector Combinator, output the maximum value among the 3 input chests to Signal "M".',
-    hint: 'Connect the 3 chests to the input of a Selector Combinator in "select" mode, sorted descending, index 1.',
-    setupWorld: (world) => {
-      world.reset();
-      const c1 = new ConstantCombinator(401, { x: 2, y: 2 }, 0, [
-        { enabled: true, filters: [{ signal: { type: 'item', name: 'iron-plate' }, count: 320 }] }
-      ]);
-      c1.customName = 'Chest A (320 Iron)';
-
-      const c2 = new ConstantCombinator(402, { x: 2, y: 4 }, 0, [
-        { enabled: true, filters: [{ signal: { type: 'item', name: 'copper-plate' }, count: 850 }] }
-      ]);
-      c2.customName = 'Chest B (850 Copper)';
-
-      const c3 = new ConstantCombinator(403, { x: 2, y: 6 }, 0, [
-        { enabled: true, filters: [{ signal: { type: 'item', name: 'steel-plate' }, count: 190 }] }
-      ]);
-      c3.customName = 'Chest C (190 Steel)';
-
-      const outLamp = new SmallLamp(404, { x: 8, y: 4 }, 0);
-      outLamp.customName = 'Target (Receive Max to Signal M)';
-
-      world.addEntity(c1);
-      world.addEntity(c2);
-      world.addEntity(c3);
-      world.addEntity(outLamp);
+    id: 'sr-latch',
+    title: '5 · Backup power latch',
+    difficulty: 'Advanced',
+    description: 'Turn on backup steam when accumulators drop below 20% and keep it on until they are above 80% — a classic SR latch with hysteresis.',
+    objective: 'The lamp (condition: B > 0) turns ON when charge A < 20, stays ON while charge rises, turns OFF once A > 80 and stays OFF until A < 20 again.',
+    hints: [
+      'You need memory: a decider whose output feeds back into its input.',
+      'Set = A < 20, Reset = A > 80. One way: decider with conditions "A < 20 OR (B > 0 AND A ≤ 80)" → B = 1, output looped back.'
+    ],
+    setup: (b) => {
+      b.constant(0, 2, [[V('A'), 50]], { name: 'Charge A', locked: true, id: F });
+      b.lamp(12, 2, { first_signal: V('B'), comparator: '>', constant: 0 }, { name: 'Backup steam', locked: true, id: F + 1 });
     },
-    runValidation: async (world) => {
-      world.step();
-      world.step();
-      const sigs = world.getSignalsOnPin(404, 1);
-      const m = sigs['virtual:signal-M'] ?? 0;
-
-      if (m === 850) {
-        return { passed: true };
+    test: (t) => {
+      const seq: [number, boolean][] = [[50, false], [10, true], [40, true], [79, true], [81, false], [50, false], [21, false], [5, true], [60, true], [95, false]];
+      for (const [a, on] of seq) {
+        t.setConstant(F, [[V('A'), a]]);
+        t.run(5);
+        t.check(t.lampOn(F + 1) === on, `charge ${a} → lamp ${on ? 'ON' : 'OFF'}`);
       }
-      return {
-        passed: false,
-        error: `Expected Signal "M" = 850 (highest was Copper Plate), but received M = ${m}.`
-      };
+    }
+  },
+  {
+    id: 'each-filter',
+    title: '6 · Overflow filter',
+    difficulty: 'Intermediate',
+    description: 'Only items above 1000 should be sent to the overflow train. Use Each to process every item at once.',
+    objective: 'Output every item from the chest whose amount is above 1000 — with its amount — to the output pole. Nothing else may appear there.',
+    hints: ['Decider with condition "Each > 1000" and output "Each (input count)".'],
+    setup: (b) => {
+      b.chest(0, 2, [], { name: 'Storage', locked: true, id: F });
+      b.pole(10, 2, { name: 'Overflow', locked: true, id: F + 1 });
+    },
+    test: (t) => {
+      const sets: [SignalID, number][][] = [
+        [[I('iron-plate'), 1500], [I('copper-plate'), 400], [I('coal'), 1001]],
+        [[I('stone'), 1000], [I('steel-plate'), 9000]],
+        []
+      ];
+      for (const items of sets) {
+        t.setChest(F, items);
+        t.run(4);
+        const got = t.world.getEntityInput(F + 1);
+        const want = Object.fromEntries(items.filter(([, n]) => n > 1000).map(([s, n]) => [`item:${s.name}`, n]));
+        const ok = JSON.stringify(Object.entries(got).sort()) === JSON.stringify(Object.entries(want).sort());
+        t.check(ok, `${items.length ? items.map(([s, n]) => `${s.name}=${n}`).join(', ') : 'empty chest'} → ${Object.keys(want).length ? Object.entries(want).map(([k, v]) => `${k.split(':')[1]}=${v}`).join(', ') : 'nothing'}`);
+      }
+    }
+  },
+  {
+    id: 'selector-max',
+    title: '7 · Lowest stock alarm',
+    difficulty: 'Expert',
+    description: 'The Factorio 2.0 selector combinator can sort signals. Find which resource is running lowest.',
+    objective: 'Output the amount of the scarcest item (among the three chests) as signal M on the output pole.',
+    hints: [
+      'Wire all chests to one network: their contents add up per item.',
+      'Selector "ascending, index 0" picks the smallest item; an arithmetic "Each + 0 → M" renames it to M.'
+    ],
+    setup: (b) => {
+      b.chest(0, 0, [[I('iron-plate'), 320]], { name: 'Iron', locked: true, id: F });
+      b.chest(0, 2, [[I('copper-plate'), 850]], { name: 'Copper', locked: true, id: F + 1 });
+      b.chest(0, 4, [[I('steel-plate'), 190]], { name: 'Steel', locked: true, id: F + 2 });
+      b.pole(12, 2, { name: 'Output (M)', locked: true, id: F + 3 });
+    },
+    test: (t) => {
+      const cases: [number, number, number][] = [[320, 850, 190], [5, 900, 40], [700, 30, 800], [111, 112, 113]];
+      for (const [a, b, c] of cases) {
+        t.setChest(F, [[I('iron-plate'), a]]);
+        t.setChest(F + 1, [[I('copper-plate'), b]]);
+        t.setChest(F + 2, [[I('steel-plate'), c]]);
+        t.run(5);
+        const m = t.read(F + 3, V('M'));
+        const want = Math.min(a, b, c);
+        const others = Object.keys(t.world.getEntityInput(F + 3)).filter((k) => k !== 'virtual:signal-M');
+        t.check(m === want && others.length === 0, `iron ${a}, copper ${b}, steel ${c} → M = ${want} (got ${m}${others.length ? ` + ${others.length} extra signal(s)` : ''})`);
+      }
     }
   }
 ];
+
+export function setupLevel(world: SimulationWorld, level: PuzzleLevel) {
+  world.clear();
+  level.setup(new Builder(world));
+  world.resetSimulation();
+}
+
+export function runLevelTest(world: SimulationWorld, level: PuzzleLevel): TestReport {
+  const clone = world.clone();
+  clone.resetSimulation();
+  const t = new Tester(clone);
+  try {
+    level.test(t);
+  } catch (e: any) {
+    t.check(false, e?.message ?? String(e));
+  }
+  return { passed: t.passed, log: t.log };
+}

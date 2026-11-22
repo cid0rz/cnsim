@@ -1,8 +1,35 @@
-export type SignalType = 'item' | 'fluid' | 'virtual';
+/**
+ * Factorio signal identifiers and signal maps.
+ *
+ * A SignalMap only ever stores non-zero int32 counts: in Factorio a signal with
+ * count 0 is simply absent from the network.
+ */
+
+export type SignalType =
+  | 'item'
+  | 'fluid'
+  | 'virtual'
+  | 'entity'
+  | 'recipe'
+  | 'space-location'
+  | 'asteroid-chunk'
+  | 'quality';
+
+export const SIGNAL_TYPE_ORDER: SignalType[] = [
+  'item',
+  'fluid',
+  'virtual',
+  'entity',
+  'recipe',
+  'space-location',
+  'asteroid-chunk',
+  'quality'
+];
 
 export interface SignalID {
   type: SignalType;
   name: string;
+  /** Quality name; undefined means "normal". */
   quality?: string;
 }
 
@@ -10,27 +37,42 @@ export const SIGNAL_EACH: SignalID = { type: 'virtual', name: 'signal-each' };
 export const SIGNAL_ANYTHING: SignalID = { type: 'virtual', name: 'signal-anything' };
 export const SIGNAL_EVERYTHING: SignalID = { type: 'virtual', name: 'signal-everything' };
 
-export function isSpecialSignal(signal: SignalID): boolean {
-  if (signal.type !== 'virtual') return false;
-  return (
-    signal.name === 'signal-each' ||
-    signal.name === 'signal-anything' ||
-    signal.name === 'signal-everything'
-  );
+export function isEach(s?: SignalID): boolean {
+  return !!s && s.type === 'virtual' && s.name === 'signal-each';
+}
+export function isAnything(s?: SignalID): boolean {
+  return !!s && s.type === 'virtual' && s.name === 'signal-anything';
+}
+export function isEverything(s?: SignalID): boolean {
+  return !!s && s.type === 'virtual' && s.name === 'signal-everything';
+}
+export function isSpecialSignal(s?: SignalID): boolean {
+  return isEach(s) || isAnything(s) || isEverything(s);
+}
+
+/** Normalises a signal coming from a blueprint / user input (type defaults to item, quality normal dropped). */
+export function normalizeSignal(raw: any): SignalID | undefined {
+  if (!raw || typeof raw.name !== 'string' || raw.name === '') return undefined;
+  const type: SignalType = (raw.type as SignalType) || 'item';
+  const quality = raw.quality && raw.quality !== 'normal' ? String(raw.quality) : undefined;
+  return quality ? { type, name: raw.name, quality } : { type, name: raw.name };
 }
 
 export function signalKey(signal: SignalID): string {
-  const q = signal.quality ? `:${signal.quality}` : '';
+  const q = signal.quality && signal.quality !== 'normal' ? `:${signal.quality}` : '';
   return `${signal.type}:${signal.name}${q}`;
 }
 
 export function parseSignalKey(key: string): SignalID {
   const parts = key.split(':');
-  return {
-    type: parts[0] as SignalType,
-    name: parts[1],
-    quality: parts[2]
-  };
+  const id: SignalID = { type: parts[0] as SignalType, name: parts[1] };
+  if (parts[2]) id.quality = parts[2];
+  return id;
+}
+
+export function sameSignal(a?: SignalID, b?: SignalID): boolean {
+  if (!a || !b) return a === b;
+  return signalKey(a) === signalKey(b);
 }
 
 export type SignalMap = Record<string, number>;
@@ -44,34 +86,53 @@ export function getSignal(map: SignalMap, signal: SignalID): number {
 }
 
 export function setSignal(map: SignalMap, signal: SignalID, count: number): void {
-  const key = signalKey(signal);
-  const intCount = count | 0;
-  if (intCount === 0) {
-    delete map[key];
-  } else {
-    map[key] = intCount;
-  }
+  setKey(map, signalKey(signal), count);
+}
+
+export function setKey(map: SignalMap, key: string, count: number): void {
+  const c = count | 0;
+  if (c === 0) delete map[key];
+  else map[key] = c;
+}
+
+/** Adds `delta` to a signal with int32 wrap-around. */
+export function addKey(map: SignalMap, key: string, delta: number): void {
+  setKey(map, key, ((map[key] ?? 0) + (delta | 0)) | 0);
 }
 
 export function addSignals(target: SignalMap, source: SignalMap): void {
-  for (const [key, count] of Object.entries(source)) {
-    const current = target[key] ?? 0;
-    const next = (current + count) | 0;
-    if (next === 0) {
-      delete target[key];
-    } else {
-      target[key] = next;
-    }
-  }
+  for (const key in source) addKey(target, key, source[key]);
+}
+
+export function mergeSignals(...maps: (SignalMap | undefined)[]): SignalMap {
+  const out: SignalMap = {};
+  for (const m of maps) if (m) addSignals(out, m);
+  return out;
 }
 
 export function cloneSignalMap(source: SignalMap): SignalMap {
   return { ...source };
 }
 
-export function signalMapEntries(map: SignalMap): { signal: SignalID; count: number }[] {
-  return Object.entries(map).map(([key, count]) => ({
-    signal: parseSignalKey(key),
-    count
-  }));
+export function signalMapsEqual(a: SignalMap, b: SignalMap): boolean {
+  const ka = Object.keys(a);
+  if (ka.length !== Object.keys(b).length) return false;
+  for (const k of ka) if (a[k] !== b[k]) return false;
+  return true;
+}
+
+/** Deterministic Factorio-like ordering: by signal type, then by name. */
+export function compareSignalKeys(a: string, b: string): number {
+  const ta = SIGNAL_TYPE_ORDER.indexOf(a.split(':')[0] as SignalType);
+  const tb = SIGNAL_TYPE_ORDER.indexOf(b.split(':')[0] as SignalType);
+  if (ta !== tb) return ta - tb;
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+export function sortedKeys(map: SignalMap): string[] {
+  return Object.keys(map).sort(compareSignalKeys);
+}
+
+export function signalMapEntries(map: SignalMap): { key: string; signal: SignalID; count: number }[] {
+  return sortedKeys(map).map((key) => ({ key, signal: parseSignalKey(key), count: map[key] }));
 }

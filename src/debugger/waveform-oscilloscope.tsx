@@ -1,279 +1,254 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { SimulationWorld } from '../core/engine/simulation-world.js';
-import { SignalID, signalKey } from '../core/types/signal.js';
-import { Activity, ChevronDown, ChevronUp, Plus, Trash2 } from 'lucide-react';
-import { SignalPicker } from '../ui/components/SignalPicker.js';
+import { SimulationWorld, WorldSnapshot } from '../core/engine/simulation-world.js';
+import { getSignal } from '../core/types/signal.js';
+import { signalDisplay } from '../core/types/signal-catalog.js';
+import { COMPARATORS, Comparator } from '../core/math/conditions.js';
+import { Probe, prettyName } from '../renderer/circuit-canvas.js';
+import { SignalIcon, NumberInput } from '../ui/components/SignalPicker.js';
+import { Activity, ChevronDown, ChevronUp, Trash2, OctagonPause } from 'lucide-react';
 
-interface SignalTracePoint {
-  tick: number;
-  value: number;
-}
+export const TRACE_COLORS = ['#38bdf8', '#fbbf24', '#f472b6', '#34d399', '#a78bfa', '#fb7185', '#22d3ee', '#facc15'];
 
-export interface PinnedSignal {
-  id: string;
-  signal: SignalID;
-  entityId?: number;
-  connectorId?: number;
-  color: string;
-  history: SignalTracePoint[];
-}
-
-interface WaveformOscilloscopeProps {
+interface Props {
   world: SimulationWorld;
-  isExpanded: boolean;
-  onToggleExpand: () => void;
+  tick: number;
+  probes: Probe[];
+  setProbes: (p: Probe[]) => void;
+  expanded: boolean;
+  onToggle: () => void;
+  onRewind: (tick: number) => void;
 }
 
-const TRACE_COLORS = [
-  '#38bdf8', // sky
-  '#34d399', // emerald
-  '#f59e0b', // amber
-  '#f43f5e', // rose
-  '#a855f7', // purple
-  '#ec4899', // pink
-  '#06b6d4'  // cyan
-];
+const ROW = 46;
+const WINDOWS = [60, 120, 300, 600, 1800];
 
-export const WaveformOscilloscope: React.FC<WaveformOscilloscopeProps> = ({
-  world,
-  isExpanded,
-  onToggleExpand
-}) => {
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const [pinnedSignals, setPinnedSignals] = useState<PinnedSignal[]>([
-    {
-      id: 'default_1',
-      signal: { type: 'virtual', name: 'signal-T' },
-      color: TRACE_COLORS[0],
-      history: []
-    },
-    {
-      id: 'default_2',
-      signal: { type: 'virtual', name: 'signal-A' },
-      color: TRACE_COLORS[1],
-      history: []
-    }
-  ]);
-  const [showAddPicker, setShowAddPicker] = useState(false);
-  const maxHistoryLength = 120; // 2 seconds at 60 TPS
+export function sampleProbe(world: SimulationWorld, p: Probe, s: WorldSnapshot): number {
+  const sig = p.mode === 'output' ? world.sampleOutput(s, p.entityId, p.connectorId) : world.sampleNetwork(s, p.entityId, p.connectorId);
+  return getSignal(sig, p.signal);
+}
 
-  // Update trace histories on simulation tick
+export const WaveformOscilloscope: React.FC<Props> = ({ world, tick, probes, setProbes, expanded, onToggle, onRewind }) => {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const boxRef = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(600);
+  const [windowTicks, setWindowTicks] = useState(120);
+  const [cursor, setCursor] = useState<number | null>(null); // x in px
+
   useEffect(() => {
-    const currentTick = world.currentTick;
-    setPinnedSignals((prev) =>
-      prev.map((trace) => {
-        let val = 0;
-        if (trace.entityId && trace.connectorId) {
-          const sigs = world.getSignalsOnPin(trace.entityId, trace.connectorId);
-          val = sigs[signalKey(trace.signal)] ?? 0;
-        } else {
-          // Find sum of this signal across all networks
-          for (const net of world.wireGraph.getAllNetworks()) {
-            val += net.signals[signalKey(trace.signal)] ?? 0;
-          }
-        }
+    if (!boxRef.current) return;
+    const ro = new ResizeObserver(() => setWidth(boxRef.current!.clientWidth));
+    ro.observe(boxRef.current);
+    return () => ro.disconnect();
+  }, [expanded]);
 
-        const newHistory = [...trace.history, { tick: currentTick, value: val }];
-        if (newHistory.length > maxHistoryLength) {
-          newHistory.shift();
-        }
-        return { ...trace, history: newHistory };
-      })
-    );
-  }, [world.currentTick]);
+  const history = world.getHistory();
+  const visible = history.slice(Math.max(0, history.length - windowTicks));
+  const series = probes.map((p) => visible.map((s) => sampleProbe(world, p, s)));
+  const height = Math.max(ROW, probes.length * ROW);
+  const step = width / windowTicks;
+  const x0 = width - visible.length * step; // left edge of data
 
-  // Render canvas timing diagram
+  const cursorIndex = cursor === null ? null : Math.floor((cursor - x0) / step);
+  const cursorSnap = cursorIndex !== null && cursorIndex >= 0 && cursorIndex < visible.length ? visible[cursorIndex] : null;
+
   useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas || !isExpanded) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
-    const width = canvas.width;
-    const height = canvas.height;
-
-    // Clear background
-    ctx.fillStyle = '#09090b';
+    const c = canvasRef.current;
+    if (!c || !expanded) return;
+    const dpr = window.devicePixelRatio || 1;
+    c.width = Math.round(width * dpr);
+    c.height = Math.round(height * dpr);
+    c.style.width = `${width}px`;
+    c.style.height = `${height}px`;
+    const ctx = c.getContext('2d')!;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = '#0c0d0f';
     ctx.fillRect(0, 0, width, height);
 
-    // Draw grid lines
-    ctx.strokeStyle = '#27272a';
-    ctx.lineWidth = 1;
-
-    // Horizontal dividers for each signal row
-    const numTraces = Math.max(1, pinnedSignals.length);
-    const rowHeight = height / numTraces;
-
-    for (let i = 0; i < numTraces; i++) {
-      const y = i * rowHeight;
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(width, y);
-      ctx.stroke();
-
-      // Zero-level guideline
-      ctx.strokeStyle = '#18181b';
-      ctx.beginPath();
-      ctx.moveTo(0, y + rowHeight / 2);
-      ctx.lineTo(width, y + rowHeight / 2);
-      ctx.stroke();
-      ctx.strokeStyle = '#27272a';
+    // vertical tick grid (every 10 ticks, stronger every 60)
+    if (visible.length) {
+      const firstTick = visible[0].tick;
+      for (let i = 0; i < visible.length; i++) {
+        const t = visible[i].tick;
+        if (t % 10 !== 0) continue;
+        const x = x0 + i * step;
+        ctx.strokeStyle = t % 60 === 0 ? '#2a2d33' : '#18191c';
+        ctx.beginPath();
+        ctx.moveTo(x + 0.5, 0);
+        ctx.lineTo(x + 0.5, height);
+        ctx.stroke();
+        if (t % 60 === 0 && step * 60 > 40) {
+          ctx.fillStyle = '#52525b';
+          ctx.font = '9px ui-monospace, monospace';
+          ctx.fillText(String(t), x + 2, height - 3);
+        }
+      }
+      void firstTick;
     }
 
-    // Vertical tick divisions
-    const tickStep = width / maxHistoryLength;
-    ctx.strokeStyle = '#18181b';
-    for (let x = 0; x < width; x += tickStep * 10) {
+    probes.forEach((p, idx) => {
+      const vals = series[idx];
+      const top = idx * ROW;
+      ctx.strokeStyle = '#1f2125';
+      ctx.beginPath();
+      ctx.moveTo(0, top + ROW - 0.5);
+      ctx.lineTo(width, top + ROW - 0.5);
+      ctx.stroke();
+      if (!vals.length) return;
+      let min = Math.min(0, ...vals);
+      let max = Math.max(0, ...vals);
+      if (min === max) max = min + 1;
+      const yOf = (v: number) => top + ROW - 6 - ((v - min) / (max - min)) * (ROW - 14);
+      // zero line
+      ctx.strokeStyle = '#26282d';
+      ctx.setLineDash([2, 3]);
+      ctx.beginPath();
+      ctx.moveTo(0, yOf(0));
+      ctx.lineTo(width, yOf(0));
+      ctx.stroke();
+      ctx.setLineDash([]);
+      // fill + stepped trace
+      ctx.strokeStyle = p.color;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      vals.forEach((v, i) => {
+        const x = x0 + i * step;
+        const y = yOf(v);
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+        ctx.lineTo(x + step, y);
+      });
+      ctx.stroke();
+      // value labels at changes when there is room
+      ctx.fillStyle = p.color;
+      ctx.font = '9px ui-monospace, monospace';
+      let lastLabelX = -Infinity;
+      vals.forEach((v, i) => {
+        if (i > 0 && vals[i - 1] === v) return;
+        const x = x0 + i * step;
+        if (x - lastLabelX < 28) return;
+        lastLabelX = x;
+        ctx.fillText(String(v), x + 2, Math.max(top + 9, yOf(v) - 3));
+      });
+      // breakpoint threshold
+      if (p.breakpoint?.enabled) {
+        const y = yOf(Math.max(min, Math.min(max, p.breakpoint.value)));
+        ctx.strokeStyle = '#ef4444';
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(width, y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+    });
+
+    if (cursor !== null && cursorSnap) {
+      const x = x0 + cursorIndex! * step + step / 2;
+      ctx.strokeStyle = '#e4e4e7';
+      ctx.globalAlpha = 0.5;
       ctx.beginPath();
       ctx.moveTo(x, 0);
       ctx.lineTo(x, height);
       ctx.stroke();
+      ctx.globalAlpha = 1;
     }
+  });
 
-    // Plot each signal trace
-    pinnedSignals.forEach((trace, idx) => {
-      const rowY = idx * rowHeight;
-      const baselineY = rowY + rowHeight - 6;
-      const traceHeight = rowHeight - 12;
-
-      // Find max value in this trace history to scale
-      let maxVal = 1;
-      for (const pt of trace.history) {
-        if (Math.abs(pt.value) > maxVal) maxVal = Math.abs(pt.value);
-      }
-
-      ctx.strokeStyle = trace.color;
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-
-      const startIndex = Math.max(0, trace.history.length - maxHistoryLength);
-      const points = trace.history.slice(startIndex);
-
-      points.forEach((pt, i) => {
-        const x = width - (points.length - 1 - i) * tickStep;
-        const normalized = pt.value / maxVal;
-        const y = baselineY - normalized * traceHeight;
-
-        if (i === 0) {
-          ctx.moveTo(x, y);
-        } else {
-          // Digital stepped lines (stay flat, then transition vertically)
-          const prevX = width - (points.length - 1 - (i - 1)) * tickStep;
-          ctx.lineTo(x, baselineY - (points[i - 1].value / maxVal) * traceHeight);
-          ctx.lineTo(x, y);
-        }
-      });
-      ctx.stroke();
-
-      // Label on the left
-      ctx.fillStyle = trace.color;
-      ctx.font = 'bold 11px monospace';
-      const lastVal = trace.history[trace.history.length - 1]?.value ?? 0;
-      ctx.fillText(`${trace.signal.name}: ${lastVal}`, 8, rowY + 16);
-    });
-  }, [pinnedSignals, isExpanded]);
-
-  const addSignalTrace = (sig?: SignalID) => {
-    if (!sig) return;
-    const color = TRACE_COLORS[pinnedSignals.length % TRACE_COLORS.length];
-    setPinnedSignals([
-      ...pinnedSignals,
-      {
-        id: `trace_${Date.now()}`,
-        signal: sig,
-        color,
-        history: []
-      }
-    ]);
-    setShowAddPicker(false);
-  };
-
-  const removeSignalTrace = (id: string) => {
-    setPinnedSignals(pinnedSignals.filter((p) => p.id !== id));
-  };
+  const update = (id: string, patch: Partial<Probe>) => setProbes(probes.map((p) => (p.id === id ? { ...p, ...patch } : p)));
 
   return (
-    <div className="bg-zinc-950 border-t border-zinc-800 transition-all font-sans text-zinc-200 select-none">
-      {/* Header bar */}
-      <div className="h-9 px-4 bg-zinc-900 border-b border-zinc-800 flex items-center justify-between text-xs">
-        <div className="flex items-center gap-2">
-          <Activity className="w-4 h-4 text-amber-500" />
-          <span className="font-bold uppercase tracking-wider text-zinc-300">
-            Digital Logic Analyzer (Tick Waveforms)
+    <div className="border-t border-zinc-800 bg-zinc-950 text-zinc-200">
+      <div className="h-8 px-3 flex items-center gap-3 bg-zinc-900 border-b border-zinc-800 text-xs">
+        <Activity className="w-4 h-4 text-amber-500" />
+        <span className="font-semibold uppercase tracking-wider text-[11px]">Logic analyzer</span>
+        <span className="text-zinc-500 text-[11px]">{probes.length} probe{probes.length === 1 ? '' : 's'}</span>
+        {cursorSnap && (
+          <span className="text-[11px] font-mono text-zinc-300">
+            tick {cursorSnap.tick}
+            {cursorSnap.tick < tick && <span className="text-zinc-500"> · click to rewind</span>}
           </span>
-          <span className="text-[10px] bg-zinc-800 px-2 py-0.5 rounded text-zinc-400 font-mono">
-            Tick: {world.currentTick}
-          </span>
-        </div>
-
-        <div className="flex items-center gap-3">
-          {isExpanded && (
-            <button
-              onClick={() => setShowAddPicker(!showAddPicker)}
-              className="flex items-center gap-1 text-[11px] bg-zinc-800 hover:bg-zinc-700 px-2 py-0.5 rounded text-amber-400 font-medium"
-            >
-              <Plus className="w-3 h-3" /> Pin Signal
-            </button>
-          )}
-
-          <button
-            onClick={onToggleExpand}
-            className="flex items-center gap-1 text-[11px] text-zinc-400 hover:text-zinc-200"
-          >
-            {isExpanded ? (
-              <>
-                <ChevronDown className="w-4 h-4" /> Minimize
-              </>
-            ) : (
-              <>
-                <ChevronUp className="w-4 h-4" /> Expand Waveforms
-              </>
-            )}
-          </button>
-        </div>
+        )}
+        <div className="flex-1" />
+        {expanded && (
+          <label className="flex items-center gap-1 text-[11px] text-zinc-400">
+            window
+            <select value={windowTicks} onChange={(e) => setWindowTicks(Number(e.target.value))} className="bg-zinc-800 border border-zinc-700 rounded px-1 py-0.5">
+              {WINDOWS.map((w) => (
+                <option key={w} value={w}>
+                  {w} ticks
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        <button onClick={onToggle} className="flex items-center gap-1 text-[11px] text-zinc-400 hover:text-zinc-100">
+          {expanded ? <ChevronDown className="w-4 h-4" /> : <ChevronUp className="w-4 h-4" />}
+          {expanded ? 'Hide' : 'Show'}
+        </button>
       </div>
-
-      {/* Expanded Scope Area */}
-      {isExpanded && (
-        <div className="h-44 flex flex-col md:flex-row relative">
-          {/* Signal Legend / Manager */}
-          <div className="w-48 bg-zinc-900/60 border-r border-zinc-800 p-2 overflow-y-auto space-y-1.5 text-xs">
-            {showAddPicker && (
-              <div className="p-2 bg-zinc-800 rounded border border-zinc-700 mb-2">
-                <span className="text-[10px] text-zinc-400 block mb-1">Select signal:</span>
-                <SignalPicker onChange={addSignalTrace} allowEmpty={false} />
+      {expanded && (
+        <div className="flex max-h-56 overflow-y-auto">
+          <div className="w-72 shrink-0 border-r border-zinc-800 bg-zinc-900/50">
+            {probes.length === 0 && (
+              <div className="p-3 text-[11px] text-zinc-500 leading-relaxed" style={{ height: ROW * 2 }}>
+                No probes yet. Select an entity and click the chart icon next to any signal in the inspector.
               </div>
             )}
-
-            {pinnedSignals.map((trace) => (
-              <div
-                key={trace.id}
-                className="flex items-center justify-between px-2 py-1 bg-zinc-900 rounded border border-zinc-800"
-              >
-                <div className="flex items-center gap-1.5 truncate">
-                  <span
-                    className="w-2.5 h-2.5 rounded-full flex-shrink-0"
-                    style={{ backgroundColor: trace.color }}
-                  ></span>
-                  <span className="font-mono text-[11px] truncate">{trace.signal.name}</span>
+            {probes.map((p, idx) => {
+              const ent = world.getEntity(p.entityId);
+              const cur = cursorSnap ? series[idx][cursorIndex!] : series[idx][series[idx].length - 1] ?? 0;
+              return (
+                <div key={p.id} className="px-2 flex flex-col justify-center border-b border-zinc-800/80" style={{ height: ROW }}>
+                  <div className="flex items-center gap-1.5 text-[11px]">
+                    <span className="w-2 h-2 rounded-full shrink-0" style={{ background: p.color }} />
+                    <SignalIcon signal={p.signal} size={16} />
+                    <span className="truncate flex-1" title={signalDisplay(p.signal).label}>
+                      {signalDisplay(p.signal).label}
+                    </span>
+                    <span className="font-mono tabular-nums text-zinc-100">{cur}</span>
+                    <button onClick={() => setProbes(probes.filter((q) => q.id !== p.id))} className="text-zinc-600 hover:text-red-400">
+                      <Trash2 className="w-3 h-3" />
+                    </button>
+                  </div>
+                  <div className="flex items-center gap-1 text-[10px] text-zinc-500">
+                    <span className="truncate flex-1">
+                      {ent ? prettyName(ent) : 'deleted'} · {p.mode === 'output' ? 'own output' : `${p.connectorId % 2 ? 'red' : 'green'} ${p.connectorId >= 3 ? 'out' : 'in'} net`}
+                    </span>
+                    <button
+                      title="Pause when condition is met"
+                      onClick={() => update(p.id, { breakpoint: { comparator: p.breakpoint?.comparator ?? '≠', value: p.breakpoint?.value ?? 0, enabled: !p.breakpoint?.enabled } })}
+                      className={p.breakpoint?.enabled ? 'text-red-400' : 'text-zinc-600 hover:text-zinc-300'}
+                    >
+                      <OctagonPause className="w-3 h-3" />
+                    </button>
+                    {p.breakpoint?.enabled && (
+                      <>
+                        <select
+                          value={p.breakpoint.comparator}
+                          onChange={(e) => update(p.id, { breakpoint: { ...p.breakpoint!, comparator: e.target.value as Comparator } })}
+                          className="bg-zinc-800 border border-zinc-700 rounded text-[10px] px-0.5"
+                        >
+                          {COMPARATORS.map((c) => (
+                            <option key={c}>{c}</option>
+                          ))}
+                        </select>
+                        <NumberInput value={p.breakpoint.value} onChange={(v) => update(p.id, { breakpoint: { ...p.breakpoint!, value: v } })} className="w-14 !py-0 !text-[10px]" />
+                      </>
+                    )}
+                  </div>
                 </div>
-                <button
-                  onClick={() => removeSignalTrace(trace.id)}
-                  className="text-zinc-500 hover:text-red-400 p-0.5 ml-1"
-                >
-                  <Trash2 className="w-3 h-3" />
-                </button>
-              </div>
-            ))}
+              );
+            })}
           </div>
-
-          {/* Oscilloscope Waveform Canvas */}
-          <div className="flex-1 relative bg-zinc-950">
+          <div ref={boxRef} className="flex-1 relative min-w-0">
             <canvas
               ref={canvasRef}
-              width={900}
-              height={176}
-              className="w-full h-full block"
+              className="block cursor-pointer"
+              onMouseMove={(e) => setCursor(e.nativeEvent.offsetX)}
+              onMouseLeave={() => setCursor(null)}
+              onClick={() => {
+                if (cursorSnap && cursorSnap.tick < tick) onRewind(cursorSnap.tick);
+              }}
             />
           </div>
         </div>
