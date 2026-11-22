@@ -87,6 +87,42 @@ export function terminalPosition(e: BaseEntity, connectorId: number): Terminal |
   return terminals(e).find((t) => t.kind === kind);
 }
 
+export interface Pin {
+  connectorId: number;
+  color: WireColor;
+  kind: TerminalKind;
+  x: number;
+  y: number;
+}
+
+/**
+ * Individual wire pins: every terminal has a separate red and a green pin, placed side by side
+ * (across the combinator axis for combinators, along the top edge for other entities).
+ */
+export function pins(e: BaseEntity): Pin[] {
+  const out: Pin[] = [];
+  if (e.isCombinator) {
+    const d = dirVector(e.direction);
+    // perpendicular to the facing direction; red on the left when looking toward the output
+    const px = -d.y, py = d.x;
+    for (const t of terminals(e)) {
+      out.push({ connectorId: connectorFor(t.kind, 'red'), color: 'red', kind: t.kind, x: t.x - px * 0.22, y: t.y - py * 0.22 });
+      out.push({ connectorId: connectorFor(t.kind, 'green'), color: 'green', kind: t.kind, x: t.x + px * 0.22, y: t.y + py * 0.22 });
+    }
+    return out;
+  }
+  const f = footprint(e);
+  const y = e.position.y - f.h / 2 + Math.min(0.3, f.h * 0.3);
+  const dx = Math.min(0.22, f.w * 0.22);
+  out.push({ connectorId: connectorFor('io', 'red'), color: 'red', kind: 'io', x: e.position.x - dx, y });
+  out.push({ connectorId: connectorFor('io', 'green'), color: 'green', kind: 'io', x: e.position.x + dx, y });
+  return out;
+}
+
+export function pinPosition(e: BaseEntity, connectorId: number): Pin | undefined {
+  return pins(e).find((p) => p.connectorId === connectorId);
+}
+
 export function connectorAt(kind: TerminalKind, color: WireColor): number {
   return connectorFor(kind, color);
 }

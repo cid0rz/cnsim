@@ -6,9 +6,10 @@ import { SmallLamp } from '../core/entities/small-lamp.js';
 import { DisplayPanel } from '../core/entities/display-panel.js';
 import { StorageChest } from '../core/entities/storage-chest.js';
 import { createEntity } from '../core/entities/factory.js';
-import { WireColor, TerminalKind, connectorFor } from '../core/graph/connector.js';
+import { WireColor } from '../core/graph/connector.js';
 import { WireConnection } from '../core/graph/wire-network.js';
-import { bounds, footprintFor, snapCenter, terminals, terminalPosition, dirVector, Terminal } from '../core/geometry.js';
+import { bounds, footprintFor, snapCenter, pins, pinPosition, dirVector, terminals, Pin } from '../core/geometry.js';
+import { isActiveAt } from '../core/engine/test-bench.js';
 import { SignalID, SignalMap, sortedKeys, parseSignalKey, signalMapEntries } from '../core/types/signal.js';
 import { Comparator } from '../core/math/conditions.js';
 import { signalDisplay } from '../core/types/signal-catalog.js';
@@ -18,6 +19,9 @@ export type Tool =
   | { mode: 'wire'; color: WireColor }
   | { mode: 'cutter' }
   | { mode: 'place'; name: string };
+
+/** normal: all wires; dim: faded unless highlighted; focus: only wires of the selected/hovered entity. */
+export type WireView = 'normal' | 'dim' | 'focus';
 
 export interface Probe {
   id: string;
@@ -36,6 +40,7 @@ interface CircuitCanvasProps {
   placeDirection: Direction;
   selectedId: number | null;
   altMode: boolean;
+  wireView: WireView;
   probes: Probe[];
   onSelect: (id: number | null) => void;
   onEdit: (id: number) => void;
@@ -46,14 +51,13 @@ interface CircuitCanvasProps {
   focusRequest?: number;
 }
 
-interface TerminalHit {
+interface PinHit {
   entity: BaseEntity;
-  kind: TerminalKind;
-  t: Terminal;
+  pin: Pin;
 }
 
 type Hover =
-  | { type: 'terminal'; hit: TerminalHit }
+  | { type: 'pin'; hit: PinHit }
   | { type: 'wire'; wire: WireConnection }
   | { type: 'entity'; entity: BaseEntity }
   | null;
@@ -84,7 +88,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
   const size = useRef({ w: 800, h: 600 });
   const mouse = useRef({ x: -1000, y: -1000, inside: false });
   const hoverRef = useRef<Hover>(null);
-  const wireStart = useRef<TerminalHit | null>(null);
+  const wireStart = useRef<PinHit | null>(null);
   const drag = useRef<
     | { type: 'pan'; sx: number; sy: number; cx: number; cy: number; button: number; moved: boolean }
     | { type: 'move'; entity: BaseEntity; ox: number; oy: number; moved: boolean; started: boolean }
@@ -129,16 +133,15 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
     const a = world.getEntity(w.fromEntityId);
     const b = world.getEntity(w.toEntityId);
     if (!a || !b) return null;
-    const ta = terminalPosition(a, w.fromConnectorId);
-    const tb = terminalPosition(b, w.toConnectorId);
+    const ta = pinPosition(a, w.fromConnectorId);
+    const tb = pinPosition(b, w.toConnectorId);
     if (!ta || !tb) return null;
-    const off = w.color === 'red' ? -0.08 : 0.08;
-    return { x1: ta.x + off, y1: ta.y, x2: tb.x + off, y2: tb.y };
+    return { x1: ta.x, y1: ta.y, x2: tb.x, y2: tb.y };
   };
 
   const curve = (x1: number, y1: number, x2: number, y2: number) => {
     const dist = Math.hypot(x2 - x1, y2 - y1);
-    const sag = Math.min(1.2, dist * 0.12) + 0.08;
+    const sag = Math.min(0.7, dist * 0.07) + 0.05;
     return { cx: (x1 + x2) / 2, cy: (y1 + y2) / 2 + sag };
   };
 
@@ -146,20 +149,22 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
     const world = propsRef.current.world;
     const p = toWorld(sx, sy);
     const z = cam.current.zoom;
-    // terminals
-    const tr = Math.max(0.2, 9 / z);
-    let best: TerminalHit | null = null;
+    // pins (with a wire tool only pins of that colour are targets)
+    const tool = propsRef.current.tool;
+    const tr = Math.max(0.16, 8 / z);
+    let best: PinHit | null = null;
     let bestD = Infinity;
     for (const e of world.entities.values()) {
-      for (const t of terminals(e)) {
-        const d = Math.hypot(p.x - t.x, p.y - t.y);
+      for (const pin of pins(e)) {
+        if (tool.mode === 'wire' && pin.color !== tool.color) continue;
+        const d = Math.hypot(p.x - pin.x, p.y - pin.y);
         if (d < tr && d < bestD) {
-          best = { entity: e, kind: t.kind, t };
+          best = { entity: e, pin };
           bestD = d;
         }
       }
     }
-    if (best) return { type: 'terminal', hit: best };
+    if (best) return { type: 'pin', hit: best };
     // wires
     const wr = Math.max(0.1, 6 / z);
     for (const w of world.getAllWires()) {
@@ -210,7 +215,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
   }, []);
 
   const render = (ctx: CanvasRenderingContext2D) => {
-    const { world, tool, selectedId, altMode, probes, placeDirection } = propsRef.current;
+    const { world, tool, selectedId, altMode, probes, placeDirection, wireView } = propsRef.current;
     const { w, h } = size.current;
     const z = cam.current.zoom;
     ctx.fillStyle = '#16171a';
@@ -239,50 +244,61 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
       }
     }
 
-    // entities
+    // 1. entity bodies
     for (const e of world.entities.values()) drawEntity(ctx, e, e.id === selectedId, altMode);
 
-    // wires (drawn above entities like in Factorio)
+    // 2. wires
     const hv = hoverRef.current;
     const hoveredNet =
-      hv?.type === 'terminal'
-        ? null
+      hv?.type === 'pin'
+        ? world.wireGraph.getNetworkForNode(hv.hit.entity.id, hv.hit.pin.connectorId)
         : hv?.type === 'wire'
           ? world.wireGraph.getNetworkForNode(hv.wire.fromEntityId, hv.wire.fromConnectorId)
           : null;
+    const focusId = hv?.type === 'entity' ? hv.entity.id : hv?.type === 'pin' ? hv.hit.entity.id : selectedId;
     for (const wire of world.getAllWires()) {
       const ep = wireEndpoints(wire);
       if (!ep) continue;
       const net = world.wireGraph.getNetworkForNode(wire.fromEntityId, wire.fromConnectorId);
       const active = !!net && Object.keys(net.signals).length > 0;
-      const highlight = (hv?.type === 'wire' && hv.wire.id === wire.id) || (hoveredNet && net === hoveredNet);
+      const highlight = (hv?.type === 'wire' && hv.wire.id === wire.id) || (!!hoveredNet && net === hoveredNet);
       const cut = tool.mode === 'cutter' && hv?.type === 'wire' && hv.wire.id === wire.id;
-      drawWire(ctx, ep.x1, ep.y1, ep.x2, ep.y2, wire.color, active, !!highlight, cut);
+      const touchesFocus = focusId !== null && (wire.fromEntityId === focusId || wire.toEntityId === focusId);
+      let alpha = 1;
+      if (wireView === 'dim' && !highlight && !touchesFocus) alpha = 0.3;
+      if (wireView === 'focus' && !highlight && !touchesFocus) alpha = 0.07;
+      ctx.globalAlpha = alpha;
+      drawWire(ctx, ep.x1, ep.y1, ep.x2, ep.y2, wire.color, active, highlight || (wireView !== 'normal' && touchesFocus), cut);
+      ctx.globalAlpha = 1;
     }
 
     // wire being dragged
     if (wireStart.current && tool.mode === 'wire') {
-      const t = wireStart.current.t;
+      const t = wireStart.current.pin;
       const m = toWorld(mouse.current.x, mouse.current.y);
       drawWire(ctx, t.x, t.y, m.x, m.y, tool.color, true, true, false, true);
     }
 
-    // terminals on top
-    for (const e of world.entities.values()) {
-      for (const t of terminals(e)) drawTerminal(ctx, e, t, tool, hv);
-    }
+    // 3. pins
+    for (const e of world.entities.values()) drawPins(ctx, e, tool, hv);
+
+    // 4. overlays above wires so information is never hidden
+    for (const e of world.entities.values()) drawOverlay(ctx, e, altMode);
+
+    // 5. test bench markers (active case)
+    drawBenchMarkers(ctx);
 
     // probe markers
     probes.forEach((p) => {
       const e = world.getEntity(p.entityId);
       if (!e) return;
-      const t = terminalPosition(e, p.connectorId);
+      const t = pinPosition(e, p.connectorId);
       if (!t) return;
       const s = toScreen(t.x, t.y);
       ctx.strokeStyle = p.color;
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.arc(s.x, s.y, Math.max(7, 0.28 * z), 0, Math.PI * 2);
+      ctx.arc(s.x, s.y, Math.max(6, 0.17 * z), 0, Math.PI * 2);
       ctx.stroke();
     });
 
@@ -493,15 +509,25 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
       ctx.setLineDash([]);
     }
 
+  };
+
+  /** Labels, alt-mode summary and output badges: drawn after wires so they stay readable. */
+  const drawOverlay = (ctx: CanvasRenderingContext2D, e: BaseEntity, alt: boolean) => {
+    const z = cam.current.zoom;
+    const b = bounds(e);
+    const p = toScreen(b.x0, b.y0);
+    const W = (b.x1 - b.x0) * z;
+    const H = (b.y1 - b.y0) * z;
     // custom name
     if (e.customName && z > 16) {
-      ctx.fillStyle = e.locked ? '#fbbf24' : '#e4e4e7';
       ctx.font = `${Math.max(9, z * 0.22)}px sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'bottom';
-      ctx.lineWidth = 3;
-      ctx.strokeStyle = '#000';
-      ctx.strokeText(e.customName, p.x + W / 2, p.y - 2);
+      const tw = ctx.measureText(e.customName).width;
+      const fh = Math.max(9, z * 0.22);
+      ctx.fillStyle = 'rgba(10,10,12,0.75)';
+      ctx.fillRect(p.x + W / 2 - tw / 2 - 3, p.y - fh - 5, tw + 6, fh + 4);
+      ctx.fillStyle = e.locked ? '#fbbf24' : '#e4e4e7';
       ctx.fillText(e.customName, p.x + W / 2, p.y - 2);
     }
 
@@ -529,51 +555,98 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
     }
   };
 
-  const drawTerminal = (ctx: CanvasRenderingContext2D, e: BaseEntity, t: Terminal, tool: Tool, hv: Hover) => {
+  const drawPins = (ctx: CanvasRenderingContext2D, e: BaseEntity, tool: Tool, hv: Hover) => {
     const z = cam.current.zoom;
-    const s = toScreen(t.x, t.y);
-    const r = Math.max(3.5, z * 0.11);
-    const hovered = hv?.type === 'terminal' && hv.hit.entity.id === e.id && hv.hit.kind === t.kind;
-    const start = wireStart.current && wireStart.current.entity.id === e.id && wireStart.current.kind === t.kind;
-    ctx.save();
-    ctx.beginPath();
-    ctx.arc(s.x, s.y, r * (hovered || start ? 1.5 : 1), 0, Math.PI * 2);
-    ctx.fillStyle = '#0d0e10';
-    ctx.fill();
-    // half red / half green
-    const rr = r * (hovered || start ? 1.5 : 1) - 1.2;
     const world = propsRef.current.world;
-    const redWired = !!world.wireGraph.getNetworkForNode(e.id, connectorFor(t.kind, 'red'));
-    const greenWired = !!world.wireGraph.getNetworkForNode(e.id, connectorFor(t.kind, 'green'));
-    ctx.beginPath();
-    ctx.moveTo(s.x, s.y);
-    ctx.arc(s.x, s.y, rr, Math.PI / 2, (Math.PI * 3) / 2);
-    ctx.fillStyle = redWired ? WIRE_COLORS.red : WIRE_DIM.red;
-    ctx.fill();
-    ctx.beginPath();
-    ctx.moveTo(s.x, s.y);
-    ctx.arc(s.x, s.y, rr, -Math.PI / 2, Math.PI / 2);
-    ctx.fillStyle = greenWired ? WIRE_COLORS.green : WIRE_DIM.green;
-    ctx.fill();
-    if (hovered || start) {
+    const r = Math.max(3, z * 0.085);
+    for (const pin of pins(e)) {
+      const s = toScreen(pin.x, pin.y);
+      const wired = !!world.wireGraph.getNetworkForNode(e.id, pin.connectorId);
+      const hovered = hv?.type === 'pin' && hv.hit.entity.id === e.id && hv.hit.pin.connectorId === pin.connectorId;
+      const start = wireStart.current?.entity.id === e.id && wireStart.current.pin.connectorId === pin.connectorId;
+      const usable = tool.mode !== 'wire' || tool.color === pin.color;
+      const rr = r * (hovered || start ? 1.45 : 1);
+      ctx.save();
+      ctx.globalAlpha = usable ? 1 : 0.35;
       ctx.beginPath();
-      ctx.arc(s.x, s.y, r * 1.5 + 1.5, 0, Math.PI * 2);
-      ctx.strokeStyle = tool.mode === 'wire' ? WIRE_COLORS[tool.color] : '#fff';
-      ctx.lineWidth = 2;
-      ctx.stroke();
+      ctx.arc(s.x, s.y, rr + 1.5, 0, Math.PI * 2);
+      ctx.fillStyle = '#0d0e10';
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, rr, 0, Math.PI * 2);
+      if (wired) {
+        ctx.fillStyle = WIRE_COLORS[pin.color];
+        ctx.fill();
+      } else {
+        ctx.strokeStyle = WIRE_COLORS[pin.color];
+        ctx.lineWidth = Math.max(1.2, r * 0.4);
+        ctx.stroke();
+      }
+      if (hovered || start) {
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, rr + 3, 0, Math.PI * 2);
+        ctx.strokeStyle = '#fff';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+      }
+      ctx.restore();
     }
-    // input/output marker letter on combinators
+    // in/out labels on combinators, placed toward the body centre
     if (e.isCombinator && z > 30) {
-      ctx.fillStyle = '#a1a1aa';
-      ctx.font = `bold ${z * 0.14}px sans-serif`;
+      const d = dirVector(e.direction);
+      ctx.fillStyle = '#9ca3af';
+      ctx.font = `bold ${z * 0.13}px sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      const d = dirVector(e.direction);
-      // place the label beside the terminal, perpendicular to the combinator axis
-      const px = -d.y, py = d.x;
-      ctx.fillText(t.kind === 'input' ? 'in' : 'out', s.x + px * r * 3, s.y + py * r * 3);
+      for (const t of terminals(e)) {
+        const sign = t.kind === 'input' ? 1 : -1;
+        const s = toScreen(t.x + d.x * sign * 0.27, t.y + d.y * sign * 0.27);
+        ctx.fillText(t.kind === 'input' ? 'in' : 'out', s.x, s.y);
+      }
     }
-    ctx.restore();
+  };
+
+  /** ⚡ for stimuli and ✓ for checks of the active test case, next to their pins. */
+  const drawBenchMarkers = (ctx: CanvasRenderingContext2D) => {
+    const { world } = propsRef.current;
+    const tc = world.bench.cases.find((c) => c.id === world.bench.activeCaseId);
+    if (!tc) return;
+    const z = cam.current.zoom;
+    const fs = Math.max(9, z * 0.22);
+    const mark = (entityId: number, connectorId: number, text: string, color: string, slot: number) => {
+      const e = world.getEntity(entityId);
+      const pin = e && pinPosition(e, connectorId);
+      if (!pin) return;
+      const s = toScreen(pin.x, pin.y);
+      ctx.font = `bold ${fs}px sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const x = s.x + (pin.color === 'red' ? -1 : 1) * (fs * 0.9 + slot * fs);
+      const y = s.y - fs * 0.9;
+      ctx.fillStyle = 'rgba(10,10,12,0.85)';
+      ctx.beginPath();
+      ctx.arc(x, y, fs * 0.62, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = color;
+      ctx.fillText(text, x, y + 0.5);
+    };
+    const seen = new Map<string, number>();
+    const slot = (k: string) => {
+      const n = seen.get(k) ?? 0;
+      seen.set(k, n + 1);
+      return n;
+    };
+    for (const st of tc.stimuli) {
+      if (!st.enabled) continue;
+      const on = world.bench.live && isActiveAt(st.schedule, world.currentTick);
+      const k = `${st.target.entityId}:${st.target.connectorId}`;
+      mark(st.target.entityId, st.target.connectorId, '⚡', on ? '#fbbf24' : '#78716c', slot(k));
+    }
+    for (const c of tc.checks) {
+      if (!c.enabled) continue;
+      const k = `${c.target.entityId}:${c.target.connectorId}`;
+      mark(c.target.entityId, c.mode === 'lamp' ? 1 : c.target.connectorId, '✓', '#7dd3fc', slot(k));
+    }
   };
 
   const drawWire = (
@@ -587,13 +660,13 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
     ctx.save();
     ctx.lineCap = 'round';
     ctx.strokeStyle = 'rgba(0,0,0,0.45)';
-    ctx.lineWidth = Math.max(2, z * 0.07) + 2;
+    ctx.lineWidth = Math.max(1.5, z * 0.05) + 2;
     ctx.beginPath();
     ctx.moveTo(a.x, a.y + 2);
     ctx.quadraticCurveTo(m.x, m.y + 2, b.x, b.y + 2);
     ctx.stroke();
     ctx.strokeStyle = cut ? '#fbbf24' : active || highlight ? WIRE_COLORS[color] : WIRE_DIM[color];
-    ctx.lineWidth = Math.max(1.5, z * 0.06) * (highlight ? 1.6 : 1);
+    ctx.lineWidth = Math.max(1.2, z * 0.045) * (highlight ? 1.7 : 1);
     if (dashed) ctx.setLineDash([6, 4]);
     ctx.beginPath();
     ctx.moveTo(a.x, a.y);
@@ -613,19 +686,20 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
     hoverRef.current = h;
     const same =
       prev === h ||
-      (prev?.type === 'terminal' && h?.type === 'terminal' && prev.hit.entity === h.hit.entity && prev.hit.kind === h.hit.kind) ||
+      (prev?.type === 'pin' && h?.type === 'pin' && prev.hit.entity === h.hit.entity && prev.hit.pin.connectorId === h.hit.pin.connectorId) ||
       (prev?.type === 'wire' && h?.type === 'wire' && prev.wire.id === h.wire.id) ||
       (prev?.type === 'entity' && h?.type === 'entity' && prev.entity === h.entity);
     if (!same) setHover(h);
   };
 
-  const finishWire = (target: TerminalHit) => {
+  const finishWire = (target: PinHit) => {
     const { world, tool, onBeforeChange, onChange } = propsRef.current;
     const start = wireStart.current;
     if (!start || tool.mode !== 'wire') return false;
-    if (start.entity.id === target.entity.id && start.kind === target.kind) return false;
-    const a = connectorFor(start.kind, tool.color);
-    const b = connectorFor(target.kind, tool.color);
+    if (start.entity.id === target.entity.id && start.pin.connectorId === target.pin.connectorId) return false;
+    if (start.pin.color !== target.pin.color) return false;
+    const a = start.pin.connectorId;
+    const b = target.pin.connectorId;
     const existing = world.wireGraph.findWire(start.entity.id, a, target.entity.id, b, tool.color);
     onBeforeChange();
     if (existing) world.removeWire(existing.id); // Factorio: wiring an existing pair again removes it
@@ -659,7 +733,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
     }
 
     if (tool.mode === 'wire') {
-      if (hit?.type === 'terminal') {
+      if (hit?.type === 'pin') {
         if (wireStart.current) {
           if (!finishWire(hit.hit)) wireStart.current = null;
         } else {
@@ -677,8 +751,8 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
         onBeforeChange();
         world.removeWire(hit.wire.id);
         onChange();
-      } else if (hit?.type === 'terminal') {
-        const ids = [connectorFor(hit.hit.kind, 'red'), connectorFor(hit.hit.kind, 'green')];
+      } else if (hit?.type === 'pin') {
+        const ids = [hit.hit.pin.connectorId];
         const wires = world.getAllWires().filter(
           (w) => (w.fromEntityId === hit.hit.entity.id && ids.includes(w.fromConnectorId)) || (w.toEntityId === hit.hit.entity.id && ids.includes(w.toConnectorId))
         );
@@ -694,7 +768,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
     }
 
     // select tool
-    const ent = hit?.type === 'entity' ? hit.entity : hit?.type === 'terminal' ? hit.hit.entity : null;
+    const ent = hit?.type === 'entity' ? hit.entity : hit?.type === 'pin' ? hit.hit.entity : null;
     if (ent) {
       onSelect(ent.id);
       const m = toWorld(p.x, p.y);
@@ -770,7 +844,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
     // drag-to-connect: release over another terminal
     if (tool.mode === 'wire' && wireStart.current) {
       const hit = hitTest(p.x, p.y);
-      if (hit?.type === 'terminal') finishWire(hit.hit);
+      if (hit?.type === 'pin') finishWire(hit.hit);
     }
   };
 
@@ -786,7 +860,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
   const onDoubleClick = (ev: React.MouseEvent) => {
     const p = pointer(ev);
     const hit = hitTest(p.x, p.y);
-    const ent = hit?.type === 'entity' ? hit.entity : hit?.type === 'terminal' ? hit.hit.entity : null;
+    const ent = hit?.type === 'entity' ? hit.entity : hit?.type === 'pin' ? hit.hit.entity : null;
     if (ent) propsRef.current.onEdit(ent.id);
   };
 
@@ -853,13 +927,11 @@ const SignalList: React.FC<{ signals: SignalMap; max?: number }> = ({ signals, m
 const HoverTip: React.FC<{ hover: NonNullable<Hover>; world: SimulationWorld; x: number; y: number; w: number }> = ({ hover, world, x, y, w }) => {
   let title = '';
   const nets: { label: string; color: WireColor; signals: SignalMap | null; id?: number }[] = [];
-  if (hover.type === 'terminal') {
-    const { entity, kind } = hover.hit;
-    title = `${prettyName(entity)} — ${kind === 'io' ? 'connection' : kind}`;
-    for (const color of ['red', 'green'] as WireColor[]) {
-      const net = world.wireGraph.getNetworkForNode(entity.id, connectorFor(kind, color));
-      nets.push({ label: color, color, signals: net ? net.signals : null, id: net?.id });
-    }
+  if (hover.type === 'pin') {
+    const { entity, pin } = hover.hit;
+    title = `${prettyName(entity)} — ${pin.kind === 'io' ? '' : pin.kind + ' '}${pin.color} pin`;
+    const net = world.wireGraph.getNetworkForNode(entity.id, pin.connectorId);
+    nets.push({ label: pin.color, color: pin.color, signals: net ? net.signals : null, id: net?.id });
   } else if (hover.type === 'wire') {
     const net = world.wireGraph.getNetworkForNode(hover.wire.fromEntityId, hover.wire.fromConnectorId);
     title = `${hover.wire.color} wire`;
@@ -883,7 +955,7 @@ const HoverTip: React.FC<{ hover: NonNullable<Hover>; world: SimulationWorld; x:
         <div key={n.label} className="mb-1">
           <div className="flex items-center gap-1 text-[10px] uppercase tracking-wide" style={{ color: WIRE_COLORS[n.color] }}>
             <span className="w-2 h-2 rounded-full" style={{ background: WIRE_COLORS[n.color] }} />
-            {n.label} {n.id !== undefined && hover.type === 'terminal' ? `· net #${n.id}` : ''}
+            {n.label} {n.id !== undefined && hover.type === 'pin' ? `· net #${n.id}` : ''}
           </div>
           {n.signals ? <SignalList signals={n.signals} /> : <div className="text-zinc-600 italic">not connected</div>}
         </div>

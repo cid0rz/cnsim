@@ -18,6 +18,8 @@ npm run build
   - Hovering a wire or terminal shows a tooltip for that network.
   - Alt mode (Tab) shows each entity's settings and outputs on the board.
   - The logic analyzer plots the signals you probe. You can set a breakpoint per probe and click the plot to rewind to that tick.
+- **Test bench:** test cases with ⚡ stimuli (inject signals into any red/green pin, wired or not, from tick A to B or as a repeating pulse) and ✓ checks (a pin's wire value, an entity's own output, or a lamp's state, at a tick or over a tick range). Run cases headlessly with a pass/fail report showing the first failing tick, or watch them live on the board with the debugger. Test cases are saved with the board but are not exported to Factorio.
+- **Display:** separate red and green pins on every terminal; labels and badges are drawn above the wires; wire display modes (W): all, dimmed, or focus on the selected/hovered entity.
 - **Blueprints:** imports Factorio 2.0 and 1.1 strings (including blueprint books) and exports 2.0 strings. Entities the simulator doesn't model are kept as wire junctions and re-exported.
 - **Challenges:** 7 levels. Tests run on a copy of your board, and each level has a reference solution in `test/minigame.test.ts`.
 - **Examples:** clock, SR latch, edge detector, Each filter + selector, radar link, and a counter.
@@ -50,6 +52,7 @@ src/core/                      pure, headless engine (no DOM)
   blueprint/decoder.ts         string ⇄ JSON (pako), blueprint books
   blueprint/serialize.ts       JSON ⇄ entities (1.1 + 2.0 import, 2.0 export)
   engine/simulation-world.ts   tick pipeline, history/time travel, breakpoints
+  engine/test-bench.ts         stimuli, checks and the headless test runner
 src/renderer/circuit-canvas.tsx  canvas board (rAF render, interaction)
 src/debugger/waveform-oscilloscope.tsx  logic analyzer
 src/ui/components/*            inspector, config dialogs, signal picker, modals

@@ -18,6 +18,9 @@ interface Props {
   entityId: number | null;
   tick: number;
   onProbe: (entityId: number, connectorId: number, signal: SignalID, mode: 'network' | 'output') => void;
+  /** Add a ⚡ stimulus / ✓ check for a pin (or the lamp) to the active test case. */
+  onStimulus: (entityId: number, connectorId: number) => void;
+  onCheck: (entityId: number, connectorId: number, mode: 'network' | 'lamp') => void;
   onEdit: (id: number) => void;
   onRotate: (id: number) => void;
   onDelete: (id: number) => void;
@@ -49,7 +52,7 @@ const SignalTable: React.FC<{ signals: SignalMap; onProbe?: (s: SignalID) => voi
   );
 };
 
-export const EntityInspector: React.FC<Props> = ({ world, entityId, tick, onProbe, onEdit, onRotate, onDelete }) => {
+export const EntityInspector: React.FC<Props> = ({ world, entityId, tick, onProbe, onEdit, onRotate, onDelete, onStimulus, onCheck }) => {
   const entity: BaseEntity | undefined = entityId !== null ? world.getEntity(entityId) : undefined;
   if (!entity) {
     return (
@@ -107,6 +110,9 @@ export const EntityInspector: React.FC<Props> = ({ world, entityId, tick, onProb
             <span className="w-3 h-3 rounded-full" style={{ background: entity.isActive ? entity.activeColor : '#3f3f46', boxShadow: entity.isActive ? `0 0 8px ${entity.activeColor}` : undefined }} />
             {entity.isActive ? 'ON' : 'OFF'}
             {!entity.connected && <span className="text-zinc-500">(not wired → always on)</span>}
+            <button onClick={() => onCheck(entity.id, 1, 'lamp')} className="ml-auto text-[10px] px-1.5 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 text-sky-300" title="Add a check on this lamp to the active test case">
+              ✓ check lamp
+            </button>
           </div>
         )}
         {entity instanceof DisplayPanel && (
@@ -139,7 +145,15 @@ export const EntityInspector: React.FC<Props> = ({ world, entityId, tick, onProb
                   <span className="flex items-center gap-1">
                     <span className="w-2 h-2 rounded-full" style={{ background: WIRE[color] }} /> {color}
                   </span>
-                  <span className="text-zinc-500 normal-case font-mono">{net ? `net #${net.id} · ${net.nodes.size} conn.` : 'not connected'}</span>
+                  <span className="flex items-center gap-1.5 normal-case">
+                    <span className="text-zinc-500 font-mono">{net ? `net #${net.id} · ${net.nodes.size} pin${net.nodes.size === 1 ? '' : 's'}` : 'not connected'}</span>
+                    <button onClick={() => onStimulus(entity.id, conn)} title="Inject signals into this pin (test bench stimulus)" className="px-1 rounded bg-zinc-800 hover:bg-zinc-700 text-amber-300">
+                      ⚡
+                    </button>
+                    <button onClick={() => onCheck(entity.id, conn, 'network')} title="Check a value on this pin (test bench)" className="px-1 rounded bg-zinc-800 hover:bg-zinc-700 text-sky-300">
+                      ✓
+                    </button>
+                  </span>
                 </div>
                 {net && <SignalTable signals={net.signals} onProbe={(s) => onProbe(entity.id, conn, s, 'network')} />}
               </div>

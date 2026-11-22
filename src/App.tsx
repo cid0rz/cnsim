@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { SimulationWorld } from './core/engine/simulation-world.js';
-import { CircuitCanvas, Tool, Probe } from './renderer/circuit-canvas.js';
+import { CircuitCanvas, Tool, Probe, WireView } from './renderer/circuit-canvas.js';
+import { TestBenchPanel, addStimulus, addCheck } from './ui/components/TestBenchPanel.js';
 import { WaveformOscilloscope, TRACE_COLORS } from './debugger/waveform-oscilloscope.js';
 import { EntityConfigModal } from './ui/components/EntityConfigModal.js';
 import { EntityInspector } from './ui/components/EntityInspector.js';
@@ -11,7 +12,7 @@ import { EXAMPLES, loadExample } from './minigame/examples.js';
 import { SignalID, signalKey } from './core/types/signal.js';
 import { Direction } from './core/entities/base-entity.js';
 import {
-  Play, Pause, StepForward, StepBack, RotateCcw, FileCode, MousePointer2, Scissors, Undo2, Redo2, Eye, EyeOff, HelpCircle, Trash2, FastForward
+  Play, Pause, StepForward, StepBack, RotateCcw, FileCode, MousePointer2, Scissors, Undo2, Redo2, Eye, EyeOff, HelpCircle, Trash2, FastForward, Spline
 } from 'lucide-react';
 
 const SPEEDS = [1, 5, 15, 30, 60, 120, 300, 600, 3000];
@@ -45,9 +46,10 @@ export const App: React.FC = () => {
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [altMode, setAltMode] = useState(true);
+  const [wireView, setWireView] = useState<WireView>('normal');
   const [probes, setProbes] = useState<Probe[]>([]);
   const [scopeOpen, setScopeOpen] = useState(true);
-  const [sideTab, setSideTab] = useState<'inspect' | 'challenges'>('inspect');
+  const [sideTab, setSideTab] = useState<'inspect' | 'tests' | 'challenges'>('inspect');
   const [bpOpen, setBpOpen] = useState<null | 'import' | 'export' | 'examples'>(null);
   const [activeLevel, setActiveLevel] = useState<string | null>(null);
   const [toast, setToast] = useState<{ text: string; kind: 'info' | 'warn' | 'bp' } | null>(null);
@@ -216,6 +218,26 @@ export const App: React.FC = () => {
     });
     setScopeOpen(true);
   };
+  const cycleWireView = () => {
+    setWireView((v) => {
+      const next: WireView = v === 'normal' ? 'dim' : v === 'dim' ? 'focus' : 'normal';
+      showToast(`Wires: ${next === 'normal' ? 'all visible' : next === 'dim' ? 'dimmed (selection highlighted)' : 'only the selected / hovered entity'}`);
+      return next;
+    });
+  };
+  const benchEdit = (fn: () => void) => {
+    fn();
+    world.touch();
+    setSideTab('tests');
+    rerender();
+  };
+  const watchCase = (caseId: string) => {
+    world.bench.activeCaseId = caseId;
+    world.bench.live = true;
+    world.resetSimulation();
+    setPlaying(true);
+    rerender();
+  };
   const clearBoard = () => {
     if (!confirm('Remove every entity from the board? (Ctrl+Z restores it)')) return;
     pushUndo();
@@ -264,7 +286,8 @@ export const App: React.FC = () => {
       } else if (k === 'Tab') {
         e.preventDefault();
         setAltMode((a) => !a);
-      } else if (k === '?') setHelpOpen((h) => !h);
+      } else if (k === 'w' || k === 'W') cycleWireView();
+      else if (k === '?') setHelpOpen((h) => !h);
       else if (k === 'f' || k === 'F') setFocusReq((f) => f + 1);
       else {
         const entry = PALETTE.find((p) => p.hotkey === k);
@@ -337,6 +360,9 @@ export const App: React.FC = () => {
           <HBtn onClick={() => setAltMode(!altMode)} title="Alt mode: show settings and outputs on the board (Tab)" active={altMode}>
             {altMode ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
           </HBtn>
+          <HBtn onClick={cycleWireView} title={`Wire display: ${wireView} (W cycles all / dimmed / focus)`} active={wireView !== 'normal'}>
+            <Spline className={`w-4 h-4 ${wireView === 'focus' ? 'text-sky-300' : ''}`} />
+          </HBtn>
         </div>
 
         <div className="flex-1" />
@@ -392,6 +418,7 @@ export const App: React.FC = () => {
               placeDirection={placeDir}
               selectedId={selectedId}
               altMode={altMode}
+              wireView={wireView}
               probes={probes}
               focusRequest={focusReq}
               onSelect={(id) => {
@@ -425,19 +452,31 @@ export const App: React.FC = () => {
         {/* ---------------------------------------------------------------- sidebar */}
         <aside className="w-80 bg-zinc-900 border-l border-zinc-800 flex flex-col shrink-0">
           <div className="flex border-b border-zinc-800 text-xs">
-            {(['inspect', 'challenges'] as const).map((t) => (
+            {(['inspect', 'tests', 'challenges'] as const).map((t) => (
               <button
                 key={t}
                 onClick={() => setSideTab(t)}
                 className={`flex-1 py-2 border-b-2 ${sideTab === t ? 'border-amber-500 text-amber-300' : 'border-transparent text-zinc-400 hover:text-zinc-200'}`}
               >
-                {t === 'inspect' ? 'Inspector' : 'Challenges'}
+                {t === 'inspect' ? 'Inspector' : t === 'tests' ? 'Test bench' : 'Challenges'}
               </button>
             ))}
           </div>
           <div className="flex-1 overflow-y-auto">
             {sideTab === 'inspect' ? (
-              <EntityInspector world={world} entityId={selectedId} tick={tick} onProbe={addProbe} onEdit={openEditor} onRotate={(id) => rotate(id)} onDelete={remove} />
+              <EntityInspector
+                world={world}
+                entityId={selectedId}
+                tick={tick}
+                onProbe={addProbe}
+                onEdit={openEditor}
+                onRotate={(id) => rotate(id)}
+                onDelete={remove}
+                onStimulus={(id, conn) => benchEdit(() => addStimulus(world, id, conn))}
+                onCheck={(id, conn, mode) => benchEdit(() => addCheck(world, id, conn, mode))}
+              />
+            ) : sideTab === 'tests' ? (
+              <TestBenchPanel world={world} tick={tick} onChange={changed} onWatch={watchCase} onSelectEntity={(id) => setSelectedId(id)} />
             ) : (
               <MinigamePanel
                 world={world}
@@ -509,6 +548,7 @@ const HelpOverlay: React.FC<{ onClose: () => void }> = ({ onClose }) => {
     ['E / Enter / double-click', 'Configure selected entity'],
     ['Del / right-click', 'Remove entity (right-click a wire removes it)'],
     ['Tab', 'Toggle alt mode (settings & outputs on the board)'],
+    ['W', 'Cycle wire display: all / dimmed / focus on selection'],
     ['F', 'Fit view to circuit'],
     ['Ctrl+Z / Ctrl+Shift+Z', 'Undo / redo'],
     ['Esc / Q', 'Back to select tool'],
@@ -525,6 +565,7 @@ const HelpOverlay: React.FC<{ onClose: () => void }> = ({ onClose }) => {
           <li>Constant combinators and chests put their signals on the wire immediately; lamps and displays react in the same tick.</li>
           <li>Combinators have an input terminal (back) and an output terminal (arrow side). Each terminal has a red and a green connection.</li>
           <li>Radars share one red and one green channel across the whole board (Factorio 2.0).</li>
+          <li>Test bench: inject signals into any pin on a schedule (⚡) and assert values or lamp states (✓). Run cases headlessly or watch them live.</li>
         </ul>
         <table className="w-full">
           <tbody>

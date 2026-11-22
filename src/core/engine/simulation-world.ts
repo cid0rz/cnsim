@@ -7,6 +7,7 @@ import { decodeBlueprintString, encodeBlueprintString, extractBlueprints } from 
 import { BlueprintData, importBlueprint, exportBlueprint, ExportOptions } from '../blueprint/serialize.js';
 import { SignalID, SignalMap, createSignalMap, cloneSignalMap, getSignal, addSignals, normalizeSignal } from '../types/signal.js';
 import { Comparator, evaluateComparator } from '../math/conditions.js';
+import { TestBench, createBench, activeCase, injectedAt } from './test-bench.js';
 
 /** Everything needed to restore the simulation to a given tick (configuration excluded). */
 export interface WorldSnapshot {
@@ -48,6 +49,8 @@ export class SimulationWorld {
   public currentTick = 0;
   public breakpoints: Breakpoint[] = [];
   public maxHistoryLength = 3600;
+  /** Programmable stimuli and checks (simulator-only, saved with the board). */
+  public bench: TestBench = createBench();
 
   private nextEntityId = 1;
   private history: WorldSnapshot[] = [];
@@ -56,13 +59,14 @@ export class SimulationWorld {
   public revision = 0;
 
   constructor() {
-    this.wireGraph.extraLinks = () => this.radarLinks();
+    this.wireGraph.extraLinks = () => [...this.radarLinks(), ...this.stimulusLinks()];
     this.recordSnapshot();
   }
 
   // ------------------------------------------------------------------ entities & wires
 
   public clear(): void {
+    this.bench = createBench();
     this.entities.clear();
     this.wireGraph.clear();
     this.nextEntityId = 1;
@@ -82,6 +86,10 @@ export class SimulationWorld {
 
   public removeEntity(id: number): boolean {
     this.wireGraph.removeWiresForEntity(id);
+    for (const tc of this.bench.cases) {
+      tc.stimuli = tc.stimuli.filter((st) => st.target.entityId !== id);
+      tc.checks = tc.checks.filter((c) => c.target.entityId !== id);
+    }
     const removed = this.entities.delete(id);
     this.wireGraph.markDirty();
     this.touch();
@@ -114,6 +122,7 @@ export class SimulationWorld {
   /** Call after editing entity configuration so sources and sinks refresh immediately. */
   public touch(): void {
     this.revision++;
+    this.wireGraph.markDirty();
     for (const e of this.entities.values()) if (e.kind === 'constant' || e.kind === 'chest') e.commitOutputs();
     this.aggregateWireNetworks();
     this.updateSinks();
@@ -128,6 +137,25 @@ export class SimulationWorld {
     ];
   }
 
+  /** The test case whose stimuli are applied to the live simulation, if any. */
+  public liveCase() {
+    return this.bench.live ? activeCase(this.bench) : undefined;
+  }
+
+  /** Stimulus targets get a network even when no wire is attached. */
+  private stimulusLinks(): { color: WireColor; nodes: string[] }[] {
+    const tc = this.liveCase();
+    if (!tc) return [];
+    return tc.stimuli
+      .filter((st) => st.enabled && this.entities.has(st.target.entityId) && connectorColor(st.target.connectorId))
+      .map((st) => ({ color: connectorColor(st.target.connectorId)!, nodes: [makeNodeKey(st.target.entityId, st.target.connectorId)] }));
+  }
+
+  /** Signals injected by the live test case at a tick, keyed by node. */
+  public injections(tick = this.currentTick): Map<string, SignalMap> {
+    return injectedAt(this.liveCase(), tick);
+  }
+
   // ------------------------------------------------------------------ networks
 
   public aggregateWireNetworks(): void {
@@ -137,6 +165,10 @@ export class SimulationWorld {
         const net = this.wireGraph.getNetworkForNode(entity.id, out.connectorId);
         if (net) net.addTransmittedSignals(out.signals);
       }
+    }
+    for (const [nodeKey, sig] of this.injections()) {
+      const { entityId, connectorId } = parseNodeKey(nodeKey);
+      this.wireGraph.getNetworkForNode(entityId, connectorId)?.addTransmittedSignals(sig);
     }
   }
 
@@ -276,6 +308,11 @@ export class SimulationWorld {
       const sig = e && (e.kind === 'constant' || e.kind === 'chest') ? e.getActiveOutputSignals(cid) : snapshot.outputs.get(eid)?.get(cid);
       if (sig) addSignals(m, sig);
     }
+    const inj = this.injections(snapshot.tick);
+    for (const nodeKey of net.nodes) {
+      const sig = inj.get(nodeKey);
+      if (sig) addSignals(m, sig);
+    }
     return m;
   }
 
@@ -309,6 +346,8 @@ export class SimulationWorld {
     if (choices.length === 0) throw new Error('No blueprint found in the string.');
     const choice = choices[Math.min(index, choices.length - 1)];
     const warnings = this.loadBlueprintData(choice.data);
+    this.bench = createBench();
+    this.resetSimulation();
     if (choices.length > 1) warnings.unshift(`Blueprint book: loaded "${choice.label}" (${index + 1} of ${choices.length}).`);
     return warnings;
   }
@@ -345,16 +384,20 @@ export class SimulationWorld {
 
   /** Serialises the full board (ids, sim-only data) for save / undo. */
   public serialize(): string {
-    return JSON.stringify(this.toBlueprintData({ preserveIds: true, includeSimState: true }));
+    const data: any = this.toBlueprintData({ preserveIds: true, includeSimState: true });
+    if (this.bench.cases.length) data.cnsim_bench = this.bench;
+    return JSON.stringify(data);
   }
 
   public deserialize(json: string): void {
     const data = JSON.parse(json) as BlueprintData;
     if (!data.entities || data.entities.length === 0) {
       this.clear();
-      return;
+    } else {
+      this.loadBlueprintData(data);
     }
-    this.loadBlueprintData(data);
+    this.bench = data.cnsim_bench ? JSON.parse(JSON.stringify(data.cnsim_bench)) : createBench();
+    this.resetSimulation();
   }
 
   /** Independent copy of the circuit (used to run challenge tests without touching the board). */
