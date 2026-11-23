@@ -49,6 +49,49 @@ const SOLUTIONS: Record<string, (b: Builder) => void> = {
     const d = b.decider(4, 2, { conditions: [{ first_signal: EACH, comparator: '>', constant: 1000 }], outputs: [{ signal: EACH, copy_count_from_input: true }] });
     b.wire('red', b.world.getEntity(F)!, d, 'io', 'input').wire('red', d, b.world.getEntity(F + 1)!);
   },
+  'sum-all': (b) => {
+    const a = b.arithmetic(4, 2, { first_signal: EACH, operation: '+', second_constant: 0, output_signal: V('T') });
+    b.wire('red', b.world.getEntity(F)!, a, 'io', 'input').wire('red', a, b.world.getEntity(F + 1)!);
+  },
+  'item-types': (b) => {
+    const sc = b.selector(4, 2, { operation: 'count', count_signal: V('C') });
+    b.wire('red', b.world.getEntity(F)!, sc, 'io', 'input').wire('red', sc, b.world.getEntity(F + 1)!);
+  },
+  mux: (b) => {
+    const ren = b.arithmetic(10, 2, { first_signal: EACH, operation: '+', second_constant: 0, output_signal: V('O') });
+    (['A', 'B', 'C'] as const).forEach((n, i) => {
+      const d = b.decider(5, i * 2, { conditions: [{ first_signal: V('S'), comparator: '=', constant: i + 1 }], outputs: [{ signal: V(n), copy_count_from_input: true }] });
+      b.wire('red', b.world.getEntity(F)!, d, 'io', 'input').wire('red', b.world.getEntity(F + 1)!, d, 'io', 'input').wire('green', d, ren);
+    });
+    b.wire('red', ren, b.world.getEntity(F + 2)!);
+  },
+  blinker: (b) => {
+    const c = b.constant(0, 0, [[V('T'), 1]]);
+    const clk = b.decider(3, 0, { conditions: [{ first_signal: V('T'), comparator: '<', constant: 60 }], outputs: [{ signal: V('T'), copy_count_from_input: true }] });
+    const d = b.decider(7, 2, { conditions: [{ first_signal: V('T'), comparator: '<', constant: 30 }], outputs: [{ signal: V('L'), copy_count_from_input: false, constant: 1 }] });
+    b.wire('green', c, clk, 'io', 'input').wire('red', clk, clk, 'output', 'input').wire('red', clk, d).wire('red', d, b.world.getEntity(F)!);
+  },
+  register: (b) => {
+    const v = b.world.getEntity(F)!, w = b.world.getEntity(F + 1)!;
+    const hold = b.decider(5, 0, {
+      conditions: [{ first_signal: V('W'), first_signal_networks: { red: false, green: true }, comparator: '=', constant: 0 }],
+      outputs: [{ signal: V('V'), copy_count_from_input: true, networks: { red: true, green: false } }]
+    });
+    const write = b.decider(5, 4, {
+      conditions: [{ first_signal: V('W'), first_signal_networks: { red: false, green: true }, comparator: '>', constant: 0 }],
+      outputs: [{ signal: V('V'), copy_count_from_input: true, networks: { red: false, green: true } }]
+    });
+    for (const d of [hold, write]) b.wire('green', v, d, 'io', 'input').wire('green', w, d, 'io', 'input');
+    b.wire('red', hold, hold, 'output', 'input').wire('red', write, hold, 'output', 'input').wire('red', hold, b.world.getEntity(F + 2)!);
+  },
+  'pulse-counter': (b) => {
+    const s = b.world.getEntity(F)!;
+    const delay = b.arithmetic(3, 0, { first_signal: V('S'), operation: '*', second_constant: -1, output_signal: V('S') });
+    const edge = b.decider(6, 2, { conditions: [{ first_signal: V('S'), comparator: '>', constant: 0 }], outputs: [{ signal: V('C'), copy_count_from_input: false, constant: 1 }] });
+    const acc = b.arithmetic(10, 2, { first_signal: V('C'), operation: '+', second_constant: 0, output_signal: V('C') });
+    b.wire('green', s, delay, 'io', 'input').wire('green', s, edge, 'io', 'input').wire('red', delay, edge, 'output', 'input');
+    b.wire('green', edge, acc).wire('red', acc, acc, 'output', 'input').wire('red', acc, b.world.getEntity(F + 1)!);
+  },
   'selector-max': (b) => {
     const sel = b.selector(4, 2, { operation: 'select', select_max: false, index_constant: 0 });
     const ren = b.arithmetic(7, 2, { first_signal: EACH, operation: '+', second_constant: 0, output_signal: V('M') });
@@ -111,6 +154,87 @@ describe('examples', () => {
     const lamp = [...w.entities.values()].find((e) => e.kind === 'lamp') as any;
     expect(lamp.isActive).toBe(true);
     expect(lamp.activeColor).toBe('#34d399');
+  });
+
+  const find = (w: SimulationWorld, name: string) => [...w.entities.values()].find((e) => e.customName === name)!;
+  const toggle = (w: SimulationWorld, name: string, on: boolean) => {
+    (find(w, name) as any).enabled = on;
+    w.touch();
+  };
+
+  it('register example stores V on write and holds it', () => {
+    const w = new SimulationWorld();
+    loadExample(w, EXAMPLES.find((e) => e.id === 'register')!);
+    const disp = find(w, 'stored');
+    w.run(5);
+    expect(getSignal(w.getEntityInput(disp.id), V('V'))).toBe(0);
+    toggle(w, 'write W (toggle me)', true);
+    w.step();
+    toggle(w, 'write W (toggle me)', false);
+    w.run(5);
+    expect(getSignal(w.getEntityInput(disp.id), V('V'))).toBe(42);
+  });
+
+  it('blinker example: slow lamp on half the time', () => {
+    const w = new SimulationWorld();
+    loadExample(w, EXAMPLES.find((e) => e.id === 'blinker')!);
+    const slow = find(w, '1 Hz') as any, fast = find(w, '5 Hz') as any;
+    w.run(120);
+    let on = 0, fastOn = 0;
+    for (let i = 0; i < 60; i++) {
+      w.step();
+      if (slow.isActive) on++;
+      if (fast.isActive) fastOn++;
+    }
+    expect(on).toBe(30);
+    expect(fastOn).toBe(30);
+  });
+
+  it('mux example routes the selected channel', () => {
+    const w = new SimulationWorld();
+    loadExample(w, EXAMPLES.find((e) => e.id === 'mux')!);
+    w.run(4);
+    expect(getSignal(w.getEntityInput(find(w, 'O').id), V('O'))).toBe(250);
+  });
+
+  it('status example shows LOW then OK', () => {
+    const w = new SimulationWorld();
+    loadExample(w, EXAMPLES.find((e) => e.id === 'status')!);
+    w.run(3);
+    const disp = find(w, 'status') as any;
+    expect(disp.shownText).toBe('LOW');
+    const chest = find(w, 'iron buffer (edit me)') as any;
+    chest.inventory = [{ signal: I('iron-plate'), count: 500 }];
+    w.touch();
+    w.run(3);
+    expect(disp.shownText).toBe('OK');
+    const lamp = [...w.entities.values()].find((e) => e.kind === 'lamp') as any;
+    expect(lamp.activeColor).toBe('#34d399');
+  });
+
+  it('rgb example changes colour over time', () => {
+    const w = new SimulationWorld();
+    loadExample(w, EXAMPLES.find((e) => e.id === 'rgb')!);
+    const lamp = [...w.entities.values()].find((e) => e.kind === 'lamp') as any;
+    const colours = new Set<string>();
+    for (let i = 0; i < 60; i++) {
+      w.step();
+      colours.add(lamp.activeColor);
+    }
+    expect(colours.size).toBeGreaterThan(30);
+  });
+
+  it('edge-counter example counts presses', () => {
+    const w = new SimulationWorld();
+    loadExample(w, EXAMPLES.find((e) => e.id === 'edge-counter')!);
+    const disp = find(w, 'count');
+    for (let i = 0; i < 3; i++) {
+      toggle(w, 'S (toggle me)', true);
+      w.run(10);
+      toggle(w, 'S (toggle me)', false);
+      w.run(5);
+    }
+    expect(getSignal(w.getEntityInput(disp.id), V('C'))).toBe(3);
   });
 
   it('counter example resets at 100', () => {

@@ -21,8 +21,8 @@ npm run build
 - **Test bench:** test cases with ⚡ stimuli (inject signals into any red/green pin, wired or not, from tick A to B or as a repeating pulse) and ✓ checks (a pin's wire value, an entity's own output, or a lamp's state, at a tick or over a tick range). Run cases headlessly with a pass/fail report showing the first failing tick, or watch them live on the board with the debugger. Test cases are saved with the board but are not exported to Factorio.
 - **Display:** separate red and green pins on every terminal; labels and badges are drawn above the wires; wire display modes (W): all, dimmed, or focus on the selected/hovered entity.
 - **Blueprints:** imports Factorio 2.0 and 1.1 strings (including blueprint books) and exports 2.0 strings. Entities the simulator doesn't model are kept as wire junctions and re-exported.
-- **Challenges:** 7 levels. Tests run on a copy of your board, and each level has a reference solution in `test/minigame.test.ts`.
-- **Examples:** clock, SR latch, edge detector, Each filter + selector, radar link, and a counter.
+- **Challenges:** 13 levels, ordered from beginner to expert. Tests run on a copy of your board, and each level has a reference solution in `test/minigame.test.ts`.
+- **Examples:** 12 circuits: clock, SR latch, edge detector, Each filter + selector, radar link, tick counter, memory register, blinkers, multiplexer, stock status display, RGB colour cycle, rising-edge counter.
 
 ## Simulated semantics
 

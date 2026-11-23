@@ -68,7 +68,7 @@ export const MinigamePanel: React.FC<Props> = ({ world, onBeforeChange, onLevelL
         </span>
       </div>
       <div className="space-y-1">
-        {PUZZLE_LEVELS.map((l) => (
+        {PUZZLE_LEVELS.map((l, i) => (
           <button
             key={l.id}
             onClick={() => start(l.id)}
@@ -77,7 +77,10 @@ export const MinigamePanel: React.FC<Props> = ({ world, onBeforeChange, onLevelL
             }`}
           >
             {solved.includes(l.id) ? <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" /> : <span className="w-3.5 h-3.5 rounded-full border border-zinc-600 shrink-0" />}
-            <span className="flex-1 truncate">{l.title}</span>
+            <span className="flex-1 truncate">
+              <span className="text-zinc-500 font-mono mr-1">{i + 1}</span>
+              {l.title}
+            </span>
             <span className="text-[9px] text-zinc-500">{l.difficulty}</span>
           </button>
         ))}
@@ -86,7 +89,10 @@ export const MinigamePanel: React.FC<Props> = ({ world, onBeforeChange, onLevelL
       {level && (
         <div className="border-t border-zinc-800 pt-3 space-y-3">
           <div>
-            <h3 className="text-sm font-semibold">{level.title}</h3>
+            <h3 className="text-sm font-semibold">
+              <span className="text-zinc-500 font-mono mr-1">{idx + 1}</span>
+              {level.title}
+            </h3>
             <p className="text-xs text-zinc-400 mt-1 leading-relaxed">{level.description}</p>
           </div>
           <div className="bg-amber-500/10 border border-amber-500/30 rounded p-2 text-xs text-amber-100 leading-relaxed">

@@ -70,10 +70,10 @@ export class Tester {
 /** Fixture ids start at 1000 so player entities keep low ids. */
 const F = 1000;
 
-export const PUZZLE_LEVELS: PuzzleLevel[] = [
+const LEVELS: PuzzleLevel[] = [
   {
     id: 'not-gate',
-    title: '1 · The inverter',
+    title: 'The inverter',
     difficulty: 'Beginner',
     description: 'Factories often need to react when something is missing. A warning lamp should light up when the chest runs empty.',
     objective: 'The lamp (condition: check > 0) must be ON when the chest holds no iron plates and OFF when it holds any.',
@@ -96,7 +96,7 @@ export const PUZZLE_LEVELS: PuzzleLevel[] = [
   },
   {
     id: 'window',
-    title: '2 · The comfort zone',
+    title: 'The comfort zone',
     difficulty: 'Beginner',
     description: 'Steam should be produced only while the buffer is neither too low nor too full. Factorio 2.0 deciders can combine several conditions.',
     objective: 'Light the lamp (condition: S > 0) only while 100 ≤ iron ≤ 200.',
@@ -116,7 +116,7 @@ export const PUZZLE_LEVELS: PuzzleLevel[] = [
   },
   {
     id: 'clock-60',
-    title: '3 · One-second clock',
+    title: 'One-second clock',
     difficulty: 'Intermediate',
     description: 'Factorio runs at 60 ticks per second. A clock is the heartbeat for timers and sequencers.',
     objective: 'Feed signal T into the output pole so that it counts up by exactly 1 every tick and repeats with a period of 60 ticks.',
@@ -149,7 +149,7 @@ export const PUZZLE_LEVELS: PuzzleLevel[] = [
   },
   {
     id: 'edge-detector',
-    title: '4 · Rising-edge detector',
+    title: 'Rising-edge detector',
     difficulty: 'Advanced',
     description: 'Inserters and counters often need a single 1-tick pulse when something switches on, not a level that stays high.',
     objective: 'When S on the input combinator turns on (0 → 1), output P = 1 on the output pole for exactly one tick. Nothing should happen while S stays on or turns off.',
@@ -185,7 +185,7 @@ export const PUZZLE_LEVELS: PuzzleLevel[] = [
   },
   {
     id: 'sr-latch',
-    title: '5 · Backup power latch',
+    title: 'Backup power latch',
     difficulty: 'Advanced',
     description: 'Turn on backup steam when accumulators drop below 20% and keep it on until they are above 80% — a classic SR latch with hysteresis.',
     objective: 'The lamp (condition: B > 0) turns ON when charge A < 20, stays ON while charge rises, turns OFF once A > 80 and stays OFF until A < 20 again.',
@@ -208,7 +208,7 @@ export const PUZZLE_LEVELS: PuzzleLevel[] = [
   },
   {
     id: 'each-filter',
-    title: '6 · Overflow filter',
+    title: 'Overflow filter',
     difficulty: 'Intermediate',
     description: 'Only items above 1000 should be sent to the overflow train. Use Each to process every item at once.',
     objective: 'Output every item from the chest whose amount is above 1000 — with its amount — to the output pole. Nothing else may appear there.',
@@ -235,7 +235,7 @@ export const PUZZLE_LEVELS: PuzzleLevel[] = [
   },
   {
     id: 'selector-max',
-    title: '7 · Lowest stock alarm',
+    title: 'Lowest stock alarm',
     difficulty: 'Expert',
     description: 'The Factorio 2.0 selector combinator can sort signals. Find which resource is running lowest.',
     objective: 'Output the amount of the scarcest item (among the three chests) as signal M on the output pole.',
@@ -264,6 +264,202 @@ export const PUZZLE_LEVELS: PuzzleLevel[] = [
     }
   }
 ];
+
+/** Extra levels (added later); merged into PUZZLE_LEVELS in difficulty order below. */
+const MORE_LEVELS: PuzzleLevel[] = [
+  {
+    id: 'sum-all',
+    title: 'Inventory total',
+    difficulty: 'Beginner',
+    description: 'The logistics manager wants one number: how many items are in the warehouse in total, whatever they are.',
+    objective: 'Output the sum of all items in the chest as signal T on the output pole (and nothing else).',
+    hints: ['An arithmetic combinator with Each as input and a specific output signal sums the results.', 'Arithmetic "Each + 0 → T".'],
+    setup: (b) => {
+      b.chest(0, 2, [[I('iron-plate'), 120], [I('coal'), 30]], { name: 'Warehouse', locked: true, id: F });
+      b.pole(10, 2, { name: 'Output (T)', locked: true, id: F + 1 });
+    },
+    test: (t) => {
+      const sets: [SignalID, number][][] = [
+        [[I('iron-plate'), 120], [I('coal'), 30]],
+        [[I('stone'), 7], [I('copper-plate'), 1000], [I('steel-plate'), 3], [I('wood'), 90]],
+        [[I('electronic-circuit'), 1]],
+        []
+      ];
+      for (const items of sets) {
+        t.setChest(F, items);
+        t.run(4);
+        const want = items.reduce((a, [, n]) => a + n, 0);
+        const got = t.world.getEntityInput(F + 1);
+        const extra = Object.keys(got).filter((k) => k !== 'virtual:signal-T');
+        t.check(t.read(F + 1, V('T')) === want && extra.length === 0, `${items.length} item type(s) → T = ${want} (got ${t.read(F + 1, V('T'))}${extra.length ? `, plus ${extra.length} extra signal(s)` : ''})`);
+      }
+    }
+  },
+  {
+    id: 'item-types',
+    title: 'How many kinds?',
+    difficulty: 'Beginner',
+    description: 'A sushi belt should carry at most a few item types. Count how many different items are present, regardless of amounts.',
+    objective: 'Output the number of distinct item types in the chest as signal C on the output pole.',
+    hints: ['The Factorio 2.0 selector combinator has a "count inputs" mode.', 'Selector → Count inputs, output signal C.'],
+    setup: (b) => {
+      b.chest(0, 2, [[I('iron-plate'), 5]], { name: 'Belt sample', locked: true, id: F });
+      b.pole(10, 2, { name: 'Output (C)', locked: true, id: F + 1 });
+    },
+    test: (t) => {
+      const sets: [SignalID, number][][] = [
+        [[I('iron-plate'), 5]],
+        [[I('iron-plate'), 5], [I('copper-plate'), 5000], [I('coal'), 1]],
+        [[I('stone'), 1], [I('wood'), 1], [I('steel-plate'), 1], [I('battery'), 1], [I('plastic-bar'), 9]],
+        []
+      ];
+      for (const items of sets) {
+        t.setChest(F, items);
+        t.run(4);
+        t.check(t.read(F + 1, V('C')) === items.length, `${items.length} kind(s) → C = ${items.length} (got ${t.read(F + 1, V('C'))})`);
+      }
+    }
+  },
+  {
+    id: 'mux',
+    title: 'Channel selector',
+    difficulty: 'Intermediate',
+    description: 'A single display should show one of three sensor readings, chosen by a selector switch. This is a multiplexer.',
+    objective: 'Output O on the output pole: the value of A when S = 1, of B when S = 2, of C when S = 3, and nothing for any other S. No other signals may reach the pole.',
+    hints: [
+      'One decider per channel: condition "S = 1" → output A (input count).',
+      'The channels never overlap, so you can add them on one wire and rename with an arithmetic "Each + 0 → O".'
+    ],
+    setup: (b) => {
+      b.constant(0, 0, [[V('A'), 10], [V('B'), 20], [V('C'), 30]], { name: 'Sensors A B C', locked: true, id: F });
+      b.constant(0, 4, [[V('S'), 1]], { name: 'Selector S', locked: true, id: F + 1 });
+      b.pole(14, 2, { name: 'Output (O)', locked: true, id: F + 2 });
+    },
+    test: (t) => {
+      const data: [number, number, number][] = [[10, 20, 30], [-5, 777, 0], [123456, -1, 42]];
+      for (const [a, bb, c] of data) {
+        t.setConstant(F, [[V('A'), a], [V('B'), bb], [V('C'), c]]);
+        for (const sv of [1, 2, 3, 0, 4]) {
+          t.setConstant(F + 1, sv ? [[V('S'), sv]] : []);
+          t.run(5);
+          const want = sv === 1 ? a : sv === 2 ? bb : sv === 3 ? c : 0;
+          const got = t.read(F + 2, V('O'));
+          const extra = Object.keys(t.world.getEntityInput(F + 2)).filter((k) => k !== 'virtual:signal-O');
+          t.check(got === want && extra.length === 0, `A=${a} B=${bb} C=${c}, S=${sv} → O = ${want} (got ${got}${extra.length ? ` + ${extra.length} extra` : ''})`);
+        }
+      }
+    }
+  },
+  {
+    id: 'blinker',
+    title: 'Warning beacon',
+    difficulty: 'Intermediate',
+    description: 'A beacon should blink slowly: half a second on, half a second off, forever.',
+    objective: 'Make the lamp (condition L > 0) repeat a 60-tick cycle: ON for exactly 30 consecutive ticks, OFF for the other 30.',
+    hints: ['Start from a 60-tick clock (see challenge "One-second clock").', 'Clock T cycling 0–59 → decider "T < 30 → L = 1" → lamp.'],
+    setup: (b) => {
+      b.lamp(12, 2, { first_signal: V('L'), comparator: '>', constant: 0 }, { name: 'Beacon', locked: true, id: F });
+    },
+    test: (t) => {
+      t.run(120);
+      const seq: boolean[] = [];
+      for (let i = 0; i < 240; i++) {
+        t.run(1);
+        seq.push(t.lampOn(F));
+      }
+      const on = seq.slice(0, 60).filter(Boolean).length;
+      t.check(on > 0, 'The lamp turns on at some point');
+      t.check(on === 30, `ON for 30 of every 60 ticks (got ${on})`);
+      let changes = 0;
+      for (let i = 1; i <= 60; i++) if (seq[i] !== seq[i - 1]) changes++;
+      t.check(changes === 2, `Switches exactly twice per cycle, i.e. one block of 30 (got ${changes} switches)`);
+      t.check(seq.every((v, i) => i < 60 || v === seq[i - 60]), 'The pattern repeats every 60 ticks');
+    }
+  },
+  {
+    id: 'register',
+    title: 'Memory register',
+    difficulty: 'Advanced',
+    description: 'Remember a number: when the write signal W is on, store the current V; when W is off, keep showing the last stored value.',
+    objective: 'The output pole must show signal V = the value of V at the last tick W was > 0 (0 before the first write), even after the input V changes. A single-tick write must work.',
+    hints: [
+      'Two deciders on one red feedback loop: one keeps the loop value while W = 0, the other loads the input while W > 0.',
+      'Use 2.0 wire selection: input V and W arrive on green, the stored V lives on red. Hold: "W(green) = 0 → V copied from red". Write: "W(green) > 0 → V copied from green".'
+    ],
+    setup: (b) => {
+      b.constant(0, 0, [[V('V'), 0]], { name: 'Input V', locked: true, id: F });
+      b.constant(0, 4, [], { name: 'Write W', locked: true, id: F + 1 });
+      b.pole(14, 2, { name: 'Stored (V)', locked: true, id: F + 2 });
+    },
+    test: (t) => {
+      const read = () => t.read(F + 2, V('V'));
+      t.setConstant(F, [[V('V'), 5]]);
+      t.setConstant(F + 1, []);
+      t.run(6);
+      t.check(read() === 0, `before any write: V = 0 (got ${read()})`);
+      const write = (v: number, ticks: number) => {
+        t.setConstant(F, [[V('V'), v]]);
+        t.setConstant(F + 1, [[V('W'), 1]]);
+        t.run(ticks);
+        t.setConstant(F + 1, []);
+      };
+      write(5, 1);
+      t.run(6);
+      t.check(read() === 5, `1-tick write of 5 → V = 5 (got ${read()})`);
+      t.setConstant(F, [[V('V'), 99]]);
+      t.run(10);
+      t.check(read() === 5, `input changes to 99 without W → still 5 (got ${read()})`);
+      write(-7, 4);
+      t.setConstant(F, [[V('V'), 3]]);
+      t.run(8);
+      t.check(read() === -7, `4-tick write of −7, then input 3 → V = −7 (got ${read()})`);
+      write(123456, 1);
+      t.setConstant(F, []);
+      t.run(8);
+      t.check(read() === 123456, `write 123456, input removed → V = 123456 (got ${read()})`);
+    }
+  },
+  {
+    id: 'pulse-counter',
+    title: 'Button press counter',
+    difficulty: 'Expert',
+    description: 'Count how many times a button is pressed. Holding the button down still counts as one press.',
+    objective: 'The output pole must show C = number of times S went from 0 to non-zero so far, no matter how long S stays on.',
+    hints: [
+      'Combine a rising-edge detector (challenge "Rising-edge detector") with an accumulator.',
+      'Edge detector outputs C = 1 for one tick; an arithmetic "C + 0 → C" with its output looped to its input adds the pulses up.'
+    ],
+    setup: (b) => {
+      b.constant(0, 2, [], { name: 'Button S', locked: true, id: F });
+      b.pole(16, 2, { name: 'Count (C)', locked: true, id: F + 1 });
+    },
+    test: (t) => {
+      const press = (len: number) => {
+        t.setConstant(F, [[V('S'), 1]]);
+        t.run(len);
+        t.setConstant(F, []);
+        t.run(6);
+      };
+      t.run(5);
+      t.check(t.read(F + 1, V('C')) === 0, 'no presses → C = 0');
+      const lens = [1, 3, 20, 1, 7];
+      lens.forEach((len, i) => {
+        press(len);
+        const got = t.read(F + 1, V('C'));
+        t.check(got === i + 1, `press #${i + 1} held for ${len} tick(s) → C = ${i + 1} (got ${got})`);
+      });
+    }
+  }
+];
+
+const ORDER = [
+  'not-gate', 'window', 'sum-all', 'item-types',
+  'clock-60', 'each-filter', 'mux', 'blinker',
+  'edge-detector', 'sr-latch', 'register',
+  'selector-max', 'pulse-counter'
+];
+
+export const PUZZLE_LEVELS: PuzzleLevel[] = ORDER.map((id) => [...LEVELS, ...MORE_LEVELS].find((l) => l.id === id)!);
 
 export function setupLevel(world: SimulationWorld, level: PuzzleLevel) {
   world.clear();
