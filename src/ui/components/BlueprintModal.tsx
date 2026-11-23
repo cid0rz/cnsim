@@ -83,7 +83,7 @@ export const BlueprintModal: React.FC<Props> = ({ world, isOpen, initialTab = 'i
             <>
               <p className="text-zinc-400">
                 Paste a blueprint string from Factorio (2.0 or 1.1) or raw blueprint JSON. Combinators, constant combinators, lamps, display panels, chests,
-                poles and radars are simulated; other entities are kept as wire junctions.
+                poles and radars are simulated; other entities (inserters, belts, trains, machines…) are placed as wireable placeholders and re-exported unchanged.
               </p>
               <textarea
                 value={text}

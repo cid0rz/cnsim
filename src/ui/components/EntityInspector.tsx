@@ -1,4 +1,5 @@
 import React from 'react';
+import { catalogEntry } from '../../core/entity-catalog.js';
 import { SimulationWorld } from '../../core/engine/simulation-world.js';
 import { BaseEntity, CombinatorBase } from '../../core/entities/base-entity.js';
 import { SmallLamp } from '../../core/entities/small-lamp.js';
@@ -104,6 +105,15 @@ export const EntityInspector: React.FC<Props> = ({ world, entityId, tick, onProb
             )}
           </div>
         </div>
+        {entity.kind === 'generic' && (
+          <div className="mt-2 text-[11px] bg-zinc-950 border border-zinc-800 rounded px-2 py-1 text-zinc-400">
+            {catalogEntry(entity.name)?.cn
+              ? <>Circuit network: {catalogEntry(entity.name)!.cn}. <span className="text-amber-400">Behaviour not simulated</span> — kept as a wireable placeholder; blueprint settings are preserved on export.</>
+              : catalogEntry(entity.name)
+                ? 'Decoration — no circuit connection.'
+                : <><span className="text-amber-400">Not simulated</span> — unknown entity kept as a wire junction.</>}
+          </div>
+        )}
         {entity.summary() && <div className="mt-2 text-[11px] font-mono bg-zinc-950 border border-zinc-800 rounded px-2 py-1 text-zinc-300 break-words">{entity.summary()}</div>}
         {entity instanceof SmallLamp && (
           <div className="mt-2 flex items-center gap-2 text-xs">

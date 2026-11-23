@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
-    "test": "vitest run"
+    "test": "vitest run",
+    "assets": "node scripts/import-factorio-assets.mjs"
   },
   "dependencies": {
     "@types/pako": "^2.0.4",

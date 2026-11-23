@@ -8,6 +8,9 @@ import { EntityInspector } from './ui/components/EntityInspector.js';
 import { BlueprintModal } from './ui/components/BlueprintModal.js';
 import { MinigamePanel } from './ui/components/MinigamePanel.js';
 import { PALETTE } from './core/entities/factory.js';
+import { EntityIcon } from './ui/components/EntityIcon.js';
+import { EntityPalette } from './ui/components/EntityPalette.js';
+import { catalogEntry } from './core/entity-catalog.js';
 import { EXAMPLES, loadExample } from './minigame/examples.js';
 import { SignalID, signalKey } from './core/types/signal.js';
 import { Direction } from './core/entities/base-entity.js';
@@ -42,6 +45,7 @@ export const App: React.FC = () => {
   const [playing, setPlaying] = useState(false);
   const [tps, setTps] = useState(60);
   const [tool, setTool] = useState<Tool>({ mode: 'select' });
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const [placeDir, setPlaceDir] = useState<Direction>(4);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [editingId, setEditingId] = useState<number | null>(null);
@@ -380,7 +384,7 @@ export const App: React.FC = () => {
         </HBtn>
       </header>
 
-      <div className="flex-1 flex min-h-0">
+      <div className="flex-1 flex min-h-0 relative">
         {/* ---------------------------------------------------------------- toolbar */}
         <aside className="w-14 bg-zinc-900 border-r border-zinc-800 flex flex-col items-center py-2 gap-1.5 shrink-0 overflow-y-auto">
           <ToolBtn active={tool.mode === 'select'} onClick={() => setTool({ mode: 'select' })} title="Select / move (V, Esc)">
@@ -403,11 +407,25 @@ export const App: React.FC = () => {
               onClick={() => setTool({ mode: 'place', name: p.name })}
               title={`${p.label}${p.hotkey ? ` (${p.hotkey})` : ''} — R to rotate`}
             >
-              <span className="font-mono text-[11px] font-bold">{p.short}</span>
+              <EntityIcon name={p.name} size={28} fallback={p.short} />
               {p.hotkey && <span className="absolute bottom-0 right-0.5 text-[8px] text-zinc-500">{p.hotkey}</span>}
             </ToolBtn>
           ))}
+          <div className="w-8 h-px bg-zinc-800 my-1" />
+          <ToolBtn active={paletteOpen || (tool.mode === 'place' && !PALETTE.some((p) => p.name === tool.name))} onClick={() => setPaletteOpen((o) => !o)} title="All entities — belts, inserters, trains, machines…">
+            <span className="text-lg leading-none">⋯</span>
+          </ToolBtn>
         </aside>
+        {paletteOpen && (
+          <EntityPalette
+            current={tool.mode === 'place' ? tool.name : undefined}
+            onClose={() => setPaletteOpen(false)}
+            onPick={(name) => {
+              setTool({ mode: 'place', name });
+              setPaletteOpen(false);
+            }}
+          />
+        )}
 
         {/* ---------------------------------------------------------------- board */}
         <main className="flex-1 flex flex-col min-w-0">
@@ -434,7 +452,7 @@ export const App: React.FC = () => {
               {tool.mode === 'select' && 'Drag to move · double-click to configure · right-click removes · drag empty space to pan'}
               {tool.mode === 'wire' && `${tool.color} wire: click a terminal, then another (again on an existing pair removes it) · right-click to cancel`}
               {tool.mode === 'cutter' && 'Click a wire to cut it, or a terminal to cut all its wires'}
-              {tool.mode === 'place' && `Click to place ${PALETTE.find((p) => p.name === tool.name)?.label ?? tool.name} · R rotates · right-click / Esc to stop`}
+              {tool.mode === 'place' && `Click to place ${PALETTE.find((p) => p.name === tool.name)?.label ?? catalogEntry(tool.name)?.label ?? tool.name} · R rotates · right-click / Esc to stop`}
             </div>
             {toast && (
               <div

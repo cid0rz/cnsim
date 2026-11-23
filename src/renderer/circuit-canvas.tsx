@@ -13,6 +13,26 @@ import { isActiveAt } from '../core/engine/test-bench.js';
 import { SignalID, SignalMap, sortedKeys, parseSignalKey, signalMapEntries } from '../core/types/signal.js';
 import { Comparator } from '../core/math/conditions.js';
 import { signalDisplay } from '../core/types/signal-catalog.js';
+import { catalogEntry, isWireable, EntityCategory } from '../core/entity-catalog.js';
+import { drawIcon, entityIconUrl, signalIconUrl } from '../assets/factorio-icons.js';
+
+const CATEGORY_TONE: Record<EntityCategory, { body: string; edge: string; accent: string }> = {
+  logic: { body: '#2f3640', edge: '#5f6b7a', accent: '#cbd5e1' },
+  logistics: { body: '#4a4226', edge: '#9a8742', accent: '#fde68a' },
+  production: { body: '#2c3b4a', edge: '#5b7f9f', accent: '#bae6fd' },
+  power: { body: '#3b3127', edge: '#8a6d4c', accent: '#fdba74' },
+  trains: { body: '#3a2f33', edge: '#8a6068', accent: '#fca5a5' },
+  fluids: { body: '#243a44', edge: '#4f8a9a', accent: '#a5f3fc' },
+  defense: { body: '#3b2a2a', edge: '#9a5b5b', accent: '#fecaca' },
+  decor: { body: '#2a2b2f', edge: '#4a4b50', accent: '#a1a1aa' }
+};
+
+/** Lightens (+) or darkens (-) a #rrggbb colour. */
+function shade(hex: string, amt: number): string {
+  const n = parseInt(hex.slice(1), 16);
+  const c = (v: number) => Math.max(0, Math.min(255, v + amt));
+  return `rgb(${c(n >> 16)},${c((n >> 8) & 255)},${c(n & 255)})`;
+}
 
 export type Tool =
   | { mode: 'select' }
@@ -327,23 +347,34 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
   };
 
   const drawSignalBadge = (ctx: CanvasRenderingContext2D, key: string, value: number, x: number, y: number, s: number) => {
-    const d = signalDisplay(parseSignalKey(key));
-    ctx.fillStyle = '#0b0c0e';
+    const id = parseSignalKey(key);
+    const d = signalDisplay(id);
+    // Factorio-style inset slot
+    const g = ctx.createLinearGradient(0, y, 0, y + s);
+    g.addColorStop(0, '#2b2d33');
+    g.addColorStop(1, '#15161a');
+    ctx.fillStyle = g;
     roundRect(ctx, x, y, s, s, 3);
     ctx.fill();
-    ctx.fillStyle = `${d.color}55`;
-    roundRect(ctx, x, y, s, s, 3);
-    ctx.fill();
-    ctx.fillStyle = d.color;
-    ctx.font = `bold ${Math.max(7, s * (d.icon.length > 2 ? 0.34 : 0.48))}px ui-monospace, monospace`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(d.icon, x + s / 2, y + s / 2 - s * 0.08);
+    ctx.strokeStyle = '#000';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    if (!drawIcon(ctx, signalIconUrl(id), x + 1, y + 1, s - 2)) {
+      ctx.fillStyle = `${d.color}55`;
+      roundRect(ctx, x, y, s, s, 3);
+      ctx.fill();
+      ctx.fillStyle = d.color;
+      ctx.font = `bold ${Math.max(7, s * (d.icon.length > 2 ? 0.34 : 0.48))}px ui-monospace, monospace`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(d.icon, x + s / 2, y + s / 2 - s * 0.08);
+    }
     ctx.fillStyle = '#fff';
     ctx.font = `bold ${Math.max(7, s * 0.34)}px ui-monospace, monospace`;
     ctx.textAlign = 'right';
     ctx.textBaseline = 'alphabetic';
     ctx.lineWidth = 3;
+    ctx.lineJoin = 'round';
     ctx.strokeStyle = '#000';
     const txt = compact(value);
     ctx.strokeText(txt, x + s - 1, y + s - 1);
@@ -379,10 +410,10 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
     const inset = Math.max(1, z * 0.06);
     const x = p.x + inset, y = p.y + inset, w = W - inset * 2, h = H - inset * 2;
 
-    // shadow
-    ctx.fillStyle = 'rgba(0,0,0,0.35)';
-    roundRect(ctx, x + z * 0.08, y + z * 0.1, w, h, z * 0.1);
-    ctx.fill();
+    const cat = catalogEntry(e.name);
+    const wireable = isWireable(e.name);
+    const style = cat?.style;
+    const iconUrl = entityIconUrl(e.name);
 
     let body = '#3a3d44', edge = '#5b606b', label = '', accent = '#a1a1aa';
     switch (e.kind) {
@@ -391,69 +422,220 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
       case 'decider': body = '#27402f'; edge = '#4f8a5f'; accent = '#86efac'; label = (e as any).params.conditions[0]?.comparator ?? '?'; break;
       case 'selector': body = '#3d2a48'; edge = '#82609a'; accent = '#d8b4fe'; label = 'SEL'; break;
       case 'lamp': body = '#2a2a2a'; edge = '#555'; break;
-      case 'chest': body = '#4b3b2a'; edge = '#8a6d4c'; accent = '#e7c79c'; label = 'CHEST'; break;
+      case 'chest': body = '#4b3b2a'; edge = '#8a6d4c'; accent = '#e7c79c'; break;
       case 'pole': body = '#3b3127'; edge = '#6b5640'; label = ''; break;
       case 'display': body = '#1b1d22'; edge = '#4a4f5a'; break;
-      case 'radar': body = '#34383f'; edge = '#6b7280'; accent = '#cbd5e1'; label = 'RADAR'; break;
-      default: body = '#2a2b2f'; edge = '#4a4b50'; accent = '#71717a'; label = e.name.split('-').map((s) => s[0]).join('').toUpperCase(); break;
+      case 'radar': body = '#34383f'; edge = '#6b7280'; accent = '#cbd5e1'; break;
+      default: {
+        const tone = CATEGORY_TONE[cat?.category ?? 'decor'];
+        body = tone.body; edge = tone.edge; accent = tone.accent;
+        if (z > 22 && style !== 'rail' && Math.min(w, h) > z * 1.5) label = cat?.label ?? '';
+      }
     }
     if (e.locked) edge = '#d4a017';
 
-    if (e.kind === 'pole') {
-      const s = Math.min(w, h) * 0.5;
-      ctx.fillStyle = body;
-      roundRect(ctx, x + w / 2 - s / 2, y + h / 2 - s / 2, s, s, 3);
+    const cx0 = x + w / 2, cy0 = y + h / 2;
+    const plate = (r: number, hi = true) => {
+      const g = ctx.createLinearGradient(0, y, 0, y + h);
+      g.addColorStop(0, shade(body, 18));
+      g.addColorStop(1, shade(body, -14));
+      ctx.fillStyle = g;
+      roundRect(ctx, x, y, w, h, r);
       ctx.fill();
       ctx.strokeStyle = edge;
       ctx.lineWidth = 1.5;
       ctx.stroke();
+      if (hi) {
+        ctx.strokeStyle = 'rgba(255,255,255,0.08)';
+        ctx.lineWidth = 1;
+        roundRect(ctx, x + 2, y + 2, w - 4, h - 4, Math.max(1, r - 2));
+        ctx.stroke();
+      }
+    };
+    const icon = (scale: number, alpha = 1, dx = 0, dy = 0) => {
+      const s2 = Math.min(w, h) * scale;
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      const ok = drawIcon(ctx, iconUrl, cx0 - s2 / 2 + dx, cy0 - s2 / 2 + dy, s2);
+      ctx.restore();
+      return ok;
+    };
+    const dv = dirVector(e.direction);
+    const ang = (e.direction / 16) * Math.PI * 2;
+
+    // shadow (not for flat things)
+    if (style !== 'rail' && style !== 'pipe') {
+      ctx.fillStyle = 'rgba(0,0,0,0.35)';
+      roundRect(ctx, x + z * 0.08, y + z * 0.1, w, h, z * 0.1);
+      ctx.fill();
+    }
+
+    if (style === 'rail') {
+      // two steel rails on wooden sleepers, laid along the entity direction
+      ctx.save();
+      ctx.translate(cx0, cy0);
+      ctx.rotate(ang);
+      const L = Math.max(w, h) * (Math.abs(Math.sin(ang * 2)) > 0.5 ? 0.62 : 0.5);
+      ctx.fillStyle = '#4a3a2c';
+      for (let t = -L + z * 0.12; t <= L; t += z * 0.34) ctx.fillRect(-z * 0.34, t, z * 0.68, z * 0.14);
+      ctx.fillStyle = '#9ca3af';
+      ctx.fillRect(-z * 0.22, -L, z * 0.07, L * 2);
+      ctx.fillRect(z * 0.15, -L, z * 0.07, L * 2);
+      ctx.restore();
+    } else if (style === 'pipe') {
+      const r = Math.min(w, h) * (cat?.name === 'pipe' ? 0.22 : 0.3);
+      ctx.fillStyle = '#7b8089';
+      ctx.strokeStyle = '#3a3d44';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(cx0, cy0, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      if (cat?.name !== 'pipe') plate(z * 0.12);
+      if (cat?.name !== 'pipe') icon(0.8);
+    } else if (style === 'belt' || style === 'splitter') {
+      plate(z * 0.06, false);
+      // chevrons pointing along the belt (local frame: north = up, rotated to the entity direction)
+      ctx.save();
+      ctx.translate(cx0, cy0);
+      ctx.rotate(Math.round(ang / (Math.PI / 2)) * (Math.PI / 2));
+      ctx.strokeStyle = 'rgba(234,179,8,0.55)';
+      ctx.lineWidth = Math.max(1.5, z * 0.07);
+      ctx.lineJoin = 'round';
+      const lanes = cat?.w ?? 1;
+      const len = (cat?.h ?? 1) * z;
+      const hw = z * 0.2;
+      for (let l = 0; l < lanes; l++) {
+        const lx = (l - (lanes - 1) / 2) * z;
+        for (const t of [-0.26, 0.26]) {
+          const ay = t * len;
+          ctx.beginPath();
+          ctx.moveTo(lx - hw, ay + hw * 0.5);
+          ctx.lineTo(lx, ay - hw * 0.5);
+          ctx.lineTo(lx + hw, ay + hw * 0.5);
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
+      icon(style === 'splitter' ? 0.62 : 0.5, 0.95);
+    } else if (style === 'inserter') {
+      plate(z * 0.14);
+      icon(0.7);
+      // pickup -> drop arrow along the facing direction (blueprint direction = drop side)
+      ctx.fillStyle = 'rgba(251,191,36,0.9)';
+      const tipx = cx0 + dv.x * w * 0.46, tipy = cy0 + dv.y * h * 0.46;
+      const L = z * 0.2;
+      ctx.beginPath();
+      ctx.moveTo(tipx, tipy);
+      ctx.lineTo(tipx - dv.x * L - dv.y * L * 0.6, tipy - dv.y * L + dv.x * L * 0.6);
+      ctx.lineTo(tipx - dv.x * L + dv.y * L * 0.6, tipy - dv.y * L - dv.x * L * 0.6);
+      ctx.fill();
+    } else if (style === 'wall') {
+      plate(z * 0.05);
+      ctx.fillStyle = 'rgba(0,0,0,0.12)';
+      for (let i = 0; i < 3; i++) ctx.fillRect(x + 2, y + (h / 3) * i + 2, w - 4, h / 3 - 4);
+      icon(0.6, 0.9);
+    } else if (style === 'turret') {
+      ctx.fillStyle = body;
+      ctx.beginPath();
+      ctx.arc(cx0, cy0, Math.min(w, h) * 0.48, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = edge;
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      icon(0.78);
+    } else if (style === 'tank') {
+      plate(Math.min(w, h) * 0.35);
+      icon(0.62);
+    } else if (style === 'machine') {
+      plate(z * 0.14);
+      // corner rivets
+      ctx.fillStyle = 'rgba(255,255,255,0.18)';
+      for (const [rx, ry] of [[0.07, 0.07], [0.93, 0.07], [0.07, 0.93], [0.93, 0.93]]) {
+        ctx.beginPath();
+        ctx.arc(x + w * rx, y + h * ry, Math.max(1.5, z * 0.05), 0, Math.PI * 2);
+        ctx.fill();
+      }
+      if (!icon(0.62)) {
+        /* label fallback below */
+      }
+    } else if (e.kind === 'pole') {
+      const s = Math.min(w, h) * 0.5;
+      ctx.fillStyle = body;
+      roundRect(ctx, cx0 - s / 2, cy0 - s / 2, s, s, 3);
+      ctx.fill();
+      ctx.strokeStyle = edge;
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      icon(Math.max(0.5, (s / Math.min(w, h)) * 1.15), 0.95);
     } else if (e.kind === 'lamp') {
       const lamp = e as SmallLamp;
       const r = Math.min(w, h) * 0.38;
-      const cx = x + w / 2, cy = y + h / 2;
-      ctx.fillStyle = body;
-      roundRect(ctx, x, y, w, h, z * 0.12);
-      ctx.fill();
-      ctx.strokeStyle = edge;
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
+      plate(z * 0.12);
       if (lamp.isActive) {
         ctx.save();
         ctx.shadowColor = lamp.activeColor;
-        ctx.shadowBlur = z * 0.8;
+        ctx.shadowBlur = z * 0.9;
         ctx.fillStyle = lamp.activeColor;
         ctx.beginPath();
-        ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        ctx.arc(cx0, cy0, r, 0, Math.PI * 2);
         ctx.fill();
         ctx.restore();
       } else {
         ctx.fillStyle = '#3f3f46';
         ctx.beginPath();
-        ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        ctx.arc(cx0, cy0, r, 0, Math.PI * 2);
         ctx.fill();
+        icon(0.6, 0.35);
       }
-    } else if (e.kind === 'radar') {
-      ctx.fillStyle = body;
-      roundRect(ctx, x, y, w, h, z * 0.2);
-      ctx.fill();
-      ctx.strokeStyle = edge;
-      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = 'rgba(255,255,255,0.18)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.arc(cx0, cy0, r, Math.PI * 1.1, Math.PI * 1.7);
       ctx.stroke();
-      ctx.strokeStyle = accent;
-      ctx.lineWidth = Math.max(1, z * 0.06);
-      for (let i = 1; i <= 3; i++) {
-        ctx.beginPath();
-        ctx.arc(x + w / 2, y + h * 0.62, i * z * 0.3, Math.PI * 1.15, Math.PI * 1.85);
-        ctx.stroke();
+    } else if (e.kind === 'radar' || e.kind === 'chest') {
+      plate(e.kind === 'chest' ? z * 0.1 : z * 0.2);
+      if (!icon(e.kind === 'chest' ? 0.86 : 0.7)) label = e.kind === 'chest' ? 'CHEST' : 'RADAR';
+      if (e.kind === 'radar') {
+        ctx.strokeStyle = accent;
+        ctx.globalAlpha = 0.35;
+        ctx.lineWidth = Math.max(1, z * 0.05);
+        for (let i = 1; i <= 3; i++) {
+          ctx.beginPath();
+          ctx.arc(cx0, y + h * 0.62, i * z * 0.3, Math.PI * 1.15, Math.PI * 1.85);
+          ctx.stroke();
+        }
+        ctx.globalAlpha = 1;
       }
     } else {
-      ctx.fillStyle = body;
-      roundRect(ctx, x, y, w, h, z * 0.1);
+      plate(z * 0.1);
+      if (e.isCombinator || e.kind === 'constant') {
+        icon(e.isCombinator ? 0.58 : 0.62, 0.22);
+      } else if (e.kind !== 'display') {
+        if (!icon(0.74)) {
+          label = cat?.label.split(' ').map((q) => q[0]).join('').toUpperCase() ?? e.name.split('-').map((q) => q[0]).join('').toUpperCase();
+        }
+      }
+    }
+
+    // rotatable generic entities (rails/pipes excepted): small facing notch
+    if (e.kind === 'generic' && e.rotatable && style !== 'rail' && style !== 'belt' && style !== 'splitter' && style !== 'inserter' && style !== 'pipe') {
+      ctx.fillStyle = accent;
+      const L = z * 0.16;
+      const tipx = cx0 + dv.x * (w / 2 - 2), tipy = cy0 + dv.y * (h / 2 - 2);
+      ctx.beginPath();
+      ctx.moveTo(tipx, tipy);
+      ctx.lineTo(tipx - dv.x * L - dv.y * L * 0.7, tipy - dv.y * L + dv.x * L * 0.7);
+      ctx.lineTo(tipx - dv.x * L + dv.y * L * 0.7, tipy - dv.y * L - dv.x * L * 0.7);
       ctx.fill();
-      ctx.strokeStyle = edge;
+    }
+    if (e.locked) {
+      ctx.strokeStyle = '#d4a017';
       ctx.lineWidth = 1.5;
+      roundRect(ctx, x, y, w, h, z * 0.1);
       ctx.stroke();
     }
+    void wireable;
 
     // combinator direction indicator: lighter output end
     if (e.isCombinator) {
@@ -480,7 +662,16 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
       ctx.font = `bold ${Math.max(9, z * (big ? 0.42 : 0.2))}px ui-monospace, monospace`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(label, x + w / 2, y + h / 2);
+      if (e.kind === 'generic') {
+        // name tag along the bottom edge so it never covers the icon
+        ctx.font = `600 ${Math.max(8, z * 0.17)}px sans-serif`;
+        ctx.textBaseline = 'alphabetic';
+        ctx.lineWidth = 3;
+        ctx.lineJoin = 'round';
+        ctx.strokeStyle = 'rgba(0,0,0,0.85)';
+        ctx.strokeText(label, x + w / 2, y + h - z * 0.14);
+        ctx.fillText(label, x + w / 2, y + h - z * 0.14);
+      } else ctx.fillText(label, x + w / 2, y + h / 2);
     }
 
     if (e instanceof DisplayPanel && z > 14) {
@@ -489,9 +680,11 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
       ctx.textBaseline = 'middle';
       if (icon) {
         const d = signalDisplay(icon);
-        ctx.fillStyle = d.color;
-        ctx.font = `bold ${z * 0.32}px ui-monospace, monospace`;
-        ctx.fillText(d.icon, x + w / 2, y + h * 0.42);
+        if (!drawIcon(ctx, signalIconUrl(icon), x + w / 2 - z * 0.2, y + h * 0.1, z * 0.4)) {
+          ctx.fillStyle = d.color;
+          ctx.font = `bold ${z * 0.32}px ui-monospace, monospace`;
+          ctx.fillText(d.icon, x + w / 2, y + h * 0.42);
+        }
       }
       if (e.shownText || e.shownValue !== undefined) {
         ctx.fillStyle = '#e4e4e7';

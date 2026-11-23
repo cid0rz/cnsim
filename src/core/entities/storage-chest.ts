@@ -7,7 +7,16 @@ export interface InventoryItem {
   count: number;
 }
 
-export const CHEST_NAMES = ['wooden-chest', 'iron-chest', 'steel-chest'];
+export const CHEST_NAMES = [
+  'wooden-chest',
+  'iron-chest',
+  'steel-chest',
+  'storage-chest',
+  'passive-provider-chest',
+  'active-provider-chest',
+  'buffer-chest',
+  'requester-chest'
+];
 
 /**
  * A container whose contents are always read onto connected wires (Factorio 2.0 behaviour).

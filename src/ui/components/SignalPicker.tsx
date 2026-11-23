@@ -3,10 +3,21 @@ import { createPortal } from 'react-dom';
 import { SIGNAL_CATALOG, SignalCatalogEntry, signalDisplay } from '../../core/types/signal-catalog.js';
 import { SignalID, SignalType, signalKey, isSpecialSignal } from '../../core/types/signal.js';
 import { NetworkSelection } from '../../core/entities/base-entity.js';
+import { iconCss, signalIconUrl } from '../../assets/factorio-icons.js';
 
 /** Small coloured badge representing a signal. */
 export const SignalIcon: React.FC<{ signal?: SignalID; size?: number }> = ({ signal, size = 20 }) => {
   const d = signalDisplay(signal);
+  const url = signalIconUrl(signal);
+  if (url) {
+    return (
+      <span
+        title={d.label}
+        className="inline-block shrink-0 rounded-sm"
+        style={{ ...iconCss(url, size), imageRendering: 'auto' }}
+      />
+    );
+  }
   return (
     <span
       title={d.label}

@@ -1,5 +1,6 @@
 import { BaseEntity, Direction } from './entities/base-entity.js';
 import { TerminalKind, WireColor, connectorFor } from './graph/connector.js';
+import { catalogEntry, isWireable } from './entity-catalog.js';
 
 export interface Footprint {
   w: number;
@@ -7,8 +8,6 @@ export interface Footprint {
 }
 
 const COMBINATORS = new Set(['arithmetic-combinator', 'decider-combinator', 'selector-combinator']);
-const SIZE_2x2 = new Set(['big-electric-pole', 'substation']);
-const SIZE_3x3 = new Set(['radar']);
 
 export function isCombinatorName(name: string): boolean {
   return COMBINATORS.has(name);
@@ -37,9 +36,10 @@ export function footprintFor(name: string, dir: Direction): Footprint {
     const c = cardinal(dir);
     return c === 4 || c === 12 ? { w: 2, h: 1 } : { w: 1, h: 2 };
   }
-  if (SIZE_2x2.has(name)) return { w: 2, h: 2 };
-  if (SIZE_3x3.has(name)) return { w: 3, h: 3 };
-  return { w: 1, h: 1 };
+  const c = catalogEntry(name);
+  if (!c) return { w: 1, h: 1 };
+  const turned = cardinal(dir) === 4 || cardinal(dir) === 12;
+  return turned ? { w: c.h, h: c.w } : { w: c.w, h: c.h };
 }
 
 export function footprint(e: BaseEntity): Footprint {
@@ -79,6 +79,7 @@ export function terminals(e: BaseEntity): Terminal[] {
       { kind: 'output', x: e.position.x + d.x * 0.62, y: e.position.y + d.y * 0.62 }
     ];
   }
+  if (!isWireable(e.name)) return [];
   return [{ kind: 'io', x: e.position.x, y: e.position.y - footprint(e).h * 0.18 }];
 }
 
@@ -111,6 +112,7 @@ export function pins(e: BaseEntity): Pin[] {
     }
     return out;
   }
+  if (!isWireable(e.name)) return out;
   const f = footprint(e);
   const y = e.position.y - f.h / 2 + Math.min(0.3, f.h * 0.3);
   const dx = Math.min(0.22, f.w * 0.22);

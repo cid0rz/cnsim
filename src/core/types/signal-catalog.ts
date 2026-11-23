@@ -89,6 +89,33 @@ const FLUIDS: [string, string, string, string][] = [
   ['sulfuric-acid', 'Sulfuric acid', 'Acd', '#facc15']
 ];
 
+/** Remaining virtual signals of the base game: [name, label, fallback glyph]. */
+const EXTRA_VIRTUAL: [string, string, string][] = [
+  ['signal-no-entry', 'No entry', '⛔'], ['signal-heart', 'Heart', '♥'], ['signal-star', 'Star', '★'],
+  ['signal-lightning', 'Lightning', '⚡'], ['signal-fire', 'Fire', '🔥'], ['signal-snowflake', 'Snowflake', '❄'],
+  ['signal-sun', 'Sun', '☀'], ['signal-moon', 'Moon', '☾'], ['signal-hourglass', 'Hourglass', '⌛'],
+  ['signal-clock', 'Clock', '◷'], ['signal-alarm', 'Alarm', '⏰'], ['signal-lock', 'Lock', '🔒'],
+  ['signal-unlock', 'Unlock', '🔓'], ['signal-skull', 'Skull', '☠'], ['signal-ghost', 'Ghost', '👻'],
+  ['signal-battery-full', 'Battery full', '▮'], ['signal-battery-mid-level', 'Battery half', '▯'], ['signal-battery-low', 'Battery low', '▫'],
+  ['signal-thermometer-blue', 'Cold', '🌡'], ['signal-thermometer-red', 'Hot', '🌡'], ['signal-radioactivity', 'Radioactivity', '☢'],
+  ['signal-explosion', 'Explosion', '✸'], ['signal-damage', 'Damage', '✚'], ['signal-weapon', 'Weapon', '⚔'],
+  ['signal-speed', 'Speed', '»'], ['signal-fuel', 'Fuel', '⛽'], ['signal-liquid', 'Liquid', '💧'],
+  ['signal-science-pack', 'Science', '⚗'], ['signal-mining', 'Mining', '⛏'], ['signal-recycle', 'Recycle', '♻'],
+  ['signal-trash-bin', 'Trash bin', '🗑'], ['signal-white-flag', 'White flag', '⚐'], ['signal-map-marker', 'Map marker', '⚑'],
+  ['signal-plus', 'Plus', '+'], ['signal-minus', 'Minus', '−'], ['signal-multiplication', 'Multiply', '×'],
+  ['signal-division', 'Divide', '÷'], ['signal-percent', 'Percent', '%'], ['signal-equal', 'Equal', '='],
+  ['signal-not-equal', 'Not equal', '≠'], ['signal-less-than', 'Less than', '<'], ['signal-greater-than', 'Greater than', '>'],
+  ['signal-less-than-or-equal-to', 'Less or equal', '≤'], ['signal-greater-than-or-equal-to', 'Greater or equal', '≥'],
+  ['signal-exclamation-mark', 'Exclamation', '!'], ['signal-question-mark', 'Question', '?'], ['signal-comma', 'Comma', ','],
+  ['signal-colon', 'Colon', ':'], ['signal-slash', 'Slash', '/'], ['signal-ampersand', 'Ampersand', '&'],
+  ['signal-number-sign', 'Number sign', '#'], ['signal-left-parenthesis', 'Left parenthesis', '('], ['signal-right-parenthesis', 'Right parenthesis', ')'],
+  ['signal-left-square-bracket', 'Left bracket', '['], ['signal-right-square-bracket', 'Right bracket', ']'],
+  ['signal-apostrophe', 'Apostrophe', "'"], ['signal-quotation-mark', 'Quotation mark', '"'], ['signal-circumflex-accent', 'Circumflex', '^'],
+  ['signal-letter-dot', 'Letter dot', '.'], ['signal-input', 'Input', '⇥'], ['signal-output', 'Output', '⇤'],
+  ['signal-item-parameter', 'Item parameter', 'P'], ['signal-fluid-parameter', 'Fluid parameter', 'P'],
+  ['signal-fuel-parameter', 'Fuel parameter', 'P'], ['signal-signal-parameter', 'Signal parameter', 'P']
+];
+
 export const SIGNAL_CATALOG: SignalCatalogEntry[] = [
   { id: { type: 'virtual', name: 'signal-each' }, label: 'Each', category: 'wildcard', colorHex: '#eab308', iconText: '✱' },
   { id: { type: 'virtual', name: 'signal-anything' }, label: 'Anything', category: 'wildcard', colorHex: '#22c55e', iconText: '∃' },
@@ -110,6 +137,7 @@ export const SIGNAL_CATALOG: SignalCatalogEntry[] = [
   v('signal-deny', 'Deny', '#ef4444', '⊘'),
   v('signal-alert', 'Alert', '#f59e0b', '⚠'),
   v('signal-stack-size', 'Stack size', '#a1a1aa', '▤'),
+  ...EXTRA_VIRTUAL.map(([n, l, g]) => v(n, l, '#cbd5e1', g)),
   ...ITEMS.map(([name, label, icon, color]) => ({
     id: { type: 'item' as SignalType, name },
     label,

@@ -1,4 +1,5 @@
 import { BaseEntity, Direction } from './base-entity.js';
+import { catalogEntry } from '../entity-catalog.js';
 
 export const POLE_NAMES = ['small-electric-pole', 'medium-electric-pole', 'big-electric-pole', 'substation'];
 
@@ -32,7 +33,10 @@ export class GenericEntity extends BaseEntity {
   constructor(id: number, name: string, position: { x: number; y: number }, direction: Direction = 0) {
     super(id, name, position, direction);
   }
+  get rotatable(): boolean {
+    return !!catalogEntry(this.name)?.rotatable;
+  }
   public summary(): string {
-    return 'not simulated';
+    return '';
   }
 }

@@ -212,7 +212,7 @@ export function importBlueprint(bp: BlueprintData): ImportResult {
   }
 
   if (unsupported.size) {
-    warnings.push(`Not simulated (kept as wire junctions): ${Array.from(unsupported).join(', ')}`);
+    warnings.push(`Placed but not simulated (settings are preserved, wires are kept): ${Array.from(unsupported).join(', ')}`);
   }
 
   const byNumber = new Map(entities.map((e) => [e.id, e]));
