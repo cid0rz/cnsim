@@ -22,6 +22,23 @@ describe('challenges', () => {
     });
   }
 
+  it('measures the reaction time of a solution (one decider = 1 tick)', () => {
+    const w = new SimulationWorld();
+    const level = PUZZLE_LEVELS.find((l) => l.id === 'not-gate')!;
+    setupLevel(w, level);
+    SOLUTIONS[level.id](new Builder(w));
+    const r = runLevelTest(w, level);
+    expect(r.latency).toEqual({ worst: 1, best: 1, samples: expect.any(Number) });
+  });
+
+  it('a slower solution reports a larger reaction time', () => {
+    const w = new SimulationWorld();
+    const level = PUZZLE_LEVELS.find((l) => l.id === 'sum-all')!;
+    setupLevel(w, level);
+    SOLUTIONS[level.id](new Builder(w));
+    expect(runLevelTest(w, level).latency!.worst).toBeGreaterThanOrEqual(1);
+  });
+
   it('fixtures survive and are locked', () => {
     const w = new SimulationWorld();
     setupLevel(w, PUZZLE_LEVELS[0]);

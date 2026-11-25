@@ -19,6 +19,8 @@ const BEST_KEY = 'cnsim.best';
 interface Best {
   combinators: number;
   entities: number;
+  /** Worst-case reaction time in ticks (undefined when no output reacted). */
+  latency?: number;
 }
 
 function loadBest(): Record<string, Best> {
@@ -66,12 +68,19 @@ export const MinigamePanel: React.FC<Props> = ({ world, onBeforeChange, onLevelL
     setReport(r);
     // what the player built (fixtures are locked and excluded)
     const mine = Array.from(world.entities.values()).filter((e) => !e.locked);
-    const cur: Best = { combinators: mine.filter((e) => e.isCombinator).length, entities: mine.length };
+    const cur: Best = { combinators: mine.filter((e) => e.isCombinator).length, entities: mine.length, latency: r.latency?.worst };
     setStats(r.passed ? cur : null);
     if (r.passed) {
       const prev = best[level.id];
-      if (!prev || cur.combinators < prev.combinators || (cur.combinators === prev.combinators && cur.entities < prev.entities)) {
-        const next = { ...best, [level.id]: cur };
+      const smaller = !prev || cur.combinators < prev.combinators || (cur.combinators === prev.combinators && cur.entities < prev.entities);
+      const lat = [cur.latency, prev?.latency].filter((v): v is number => v !== undefined);
+      const merged: Best = {
+        combinators: smaller ? cur.combinators : prev!.combinators,
+        entities: smaller ? cur.entities : prev!.entities,
+        latency: lat.length ? Math.min(...lat) : undefined
+      };
+      if (!prev || merged.combinators !== prev.combinators || merged.entities !== prev.entities || merged.latency !== prev.latency) {
+        const next = { ...best, [level.id]: merged };
         setBest(next);
         try {
           localStorage.setItem(BEST_KEY, JSON.stringify(next));
@@ -187,6 +196,12 @@ export const MinigamePanel: React.FC<Props> = ({ world, onBeforeChange, onLevelL
                 <div className="text-zinc-300 mb-1">
                   Your solution: <b>{stats.combinators}</b> combinator{stats.combinators === 1 ? '' : 's'}, {stats.entities} entit{stats.entities === 1 ? 'y' : 'ies'}
                   {best[level.id] && <span className="text-zinc-500"> · best {best[level.id].combinators} / {best[level.id].entities}</span>}
+                  {stats.latency !== undefined && (
+                    <div title="Ticks between an input change and the first reaction of an output, worst case over the test">
+                      Reaction time: <b>{stats.latency}</b> tick{stats.latency === 1 ? '' : 's'} ({(stats.latency / 60).toFixed(2)} s)
+                      {best[level.id]?.latency !== undefined && <span className="text-zinc-500"> · best {best[level.id].latency}</span>}
+                    </div>
+                  )}
                 </div>
               )}
               {report.log.map((l, i) => (

@@ -8,6 +8,8 @@ import { GenericEntity } from '../core/entities/passive.js';
 
 export interface TestReport {
   passed: boolean;
+  /** Ticks between an input change and the first visible reaction of an output fixture (worst case). */
+  latency?: { worst: number; best: number; samples: number };
   /** Human-readable log of each check. */
   log: { ok: boolean; text: string }[];
 }
@@ -28,23 +30,66 @@ export interface PuzzleLevel {
 export class Tester {
   public log: { ok: boolean; text: string }[] = [];
   private failed = false;
+  /** Reaction times (ticks) measured between an input change and the first change on an output fixture. */
+  public latencies: number[] = [];
+  private pendingSince: number | null = null;
+  private lastPrint = '';
   constructor(public world: SimulationWorld) {}
+
+  /** Observable state of every locked sink fixture (lamps and what pole/stop-like fixtures receive). */
+  private fingerprint(): string {
+    const parts: string[] = [];
+    for (const e of this.world.entities.values()) {
+      if (!e.locked || e.isStaticSource) continue;
+      if (e instanceof SmallLamp) parts.push(`${e.id}:${e.isActive}:${e.activeColor}`);
+      else parts.push(`${e.id}:${JSON.stringify(this.world.getEntityInput(e.id))}`);
+      if (e instanceof GenericEntity) parts.push(`${e.conditionMet}:${JSON.stringify(e.controlValues)}`);
+    }
+    return parts.join('|');
+  }
+  private beginInputChange() {
+    this.lastPrint = this.fingerprint();
+  }
+  private endInputChange() {
+    const now = this.fingerprint();
+    if (now !== this.lastPrint) {
+      this.latencies.push(0); // reacts in the same tick (direct wire to a sink)
+      this.pendingSince = null;
+    } else {
+      this.pendingSince = this.world.currentTick;
+    }
+    this.lastPrint = now;
+  }
 
   setConstant(id: number, filters: [SignalID, number][]) {
     const c = this.world.getEntity(id);
     if (!(c instanceof ConstantCombinator)) throw new Error(`Fixture #${id} is missing`);
+    this.beginInputChange();
     c.enabled = true;
     c.sections = [{ enabled: true, filters: filters.map(([signal, count]) => ({ signal, count })) }];
     this.world.touch();
+    this.endInputChange();
   }
   setChest(id: number, items: [SignalID, number][]) {
     const c = this.world.getEntity(id);
     if (!(c instanceof StorageChest)) throw new Error(`Fixture #${id} is missing`);
+    this.beginInputChange();
     c.inventory = items.map(([signal, count]) => ({ signal, count }));
     this.world.touch();
+    this.endInputChange();
   }
   run(ticks: number) {
-    for (let i = 0; i < ticks; i++) this.world.step();
+    for (let i = 0; i < ticks; i++) {
+      this.world.step();
+      if (this.pendingSince !== null) {
+        const fp = this.fingerprint();
+        if (fp !== this.lastPrint) {
+          this.latencies.push(this.world.currentTick - this.pendingSince);
+          this.pendingSince = null;
+          this.lastPrint = fp;
+        }
+      }
+    }
   }
   /** Signal value read by a fixture (red + green input). */
   read(id: number, signal: SignalID): number {
@@ -579,5 +624,6 @@ export function runLevelTest(world: SimulationWorld, level: PuzzleLevel): TestRe
   } catch (e: any) {
     t.check(false, e?.message ?? String(e));
   }
-  return { passed: t.passed, log: t.log };
+  const l = t.latencies;
+  return { passed: t.passed, log: t.log, latency: l.length ? { worst: Math.max(...l), best: Math.min(...l), samples: l.length } : undefined };
 }
