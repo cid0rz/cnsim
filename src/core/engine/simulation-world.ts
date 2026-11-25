@@ -123,7 +123,7 @@ export class SimulationWorld {
   public touch(): void {
     this.revision++;
     this.wireGraph.markDirty();
-    for (const e of this.entities.values()) if (e.kind === 'constant' || e.kind === 'chest') e.commitOutputs();
+    for (const e of this.entities.values()) if (e.isStaticSource) e.commitOutputs();
     this.aggregateWireNetworks();
     this.updateSinks();
   }
@@ -283,7 +283,7 @@ export class SimulationWorld {
     for (const [id, e] of this.entities) {
       e.setActiveOutputs(s.outputs.get(id) ?? new Map());
       if (s.states.has(id)) e.loadState(s.states.get(id));
-      if (e.kind === 'constant' || e.kind === 'chest') e.commitOutputs();
+      if (e.isStaticSource) e.commitOutputs();
     }
     this.aggregateWireNetworks();
     this.updateSinks();
@@ -305,7 +305,7 @@ export class SimulationWorld {
       const { entityId: eid, connectorId: cid } = parseNodeKey(nodeKey);
       const e = this.entities.get(eid);
       // live sources reflect their current configuration
-      const sig = e && (e.kind === 'constant' || e.kind === 'chest') ? e.getActiveOutputSignals(cid) : snapshot.outputs.get(eid)?.get(cid);
+      const sig = e && e.isStaticSource ? e.getActiveOutputSignals(cid) : snapshot.outputs.get(eid)?.get(cid);
       if (sig) addSignals(m, sig);
     }
     const inj = this.injections(snapshot.tick);
@@ -319,7 +319,7 @@ export class SimulationWorld {
   /** An entity's own output at a past snapshot. */
   public sampleOutput(snapshot: WorldSnapshot, entityId: number, connectorId: number): SignalMap {
     const e = this.entities.get(entityId);
-    if (e && (e.kind === 'constant' || e.kind === 'chest')) return e.getActiveOutputSignals(connectorId);
+    if (e && e.isStaticSource) return e.getActiveOutputSignals(connectorId);
     return snapshot.outputs.get(entityId)?.get(connectorId) ?? EMPTY;
   }
 
@@ -389,7 +389,11 @@ export class SimulationWorld {
     return JSON.stringify(data);
   }
 
-  public deserialize(json: string): void {
+  /**
+   * Restores a board saved with serialize(). With `replayToTick`, the simulation is replayed
+   * from tick 0 to that tick (the engine is deterministic), so undo/redo keep the running state.
+   */
+  public deserialize(json: string, replayToTick = 0): void {
     const data = JSON.parse(json) as BlueprintData;
     if (!data.entities || data.entities.length === 0) {
       this.clear();
@@ -398,6 +402,12 @@ export class SimulationWorld {
     }
     this.bench = data.cnsim_bench ? JSON.parse(JSON.stringify(data.cnsim_bench)) : createBench();
     this.resetSimulation();
+    if (replayToTick > 0) this.replayTo(Math.min(replayToTick, MAX_REPLAY_TICKS));
+  }
+
+  /** Runs silently (breakpoints ignored) until the given tick. */
+  public replayTo(tick: number): void {
+    while (this.currentTick < tick) this.step();
   }
 
   /** Independent copy of the circuit (used to run challenge tests without touching the board). */
@@ -407,6 +417,9 @@ export class SimulationWorld {
     return w;
   }
 }
+
+/** Upper bound for replay-on-restore so a huge tick count cannot freeze the UI. */
+export const MAX_REPLAY_TICKS = 50000;
 
 const EMPTY: SignalMap = Object.freeze({}) as SignalMap;
 export { cloneSignalMap };

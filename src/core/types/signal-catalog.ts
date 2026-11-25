@@ -76,6 +76,25 @@ const ITEMS: [string, string, string, string, number][] = [
   ['satellite', 'Satellite', 'Sat', '#e5e7eb', 1]
 ];
 
+/**
+ * Item weights in game units (1 kg = 1000, a rocket lifts 1 000 000), read from the base game's
+ * item prototypes. Items without an explicit weight use the default; crafted items whose weight
+ * the game derives from their recipe are approximated here.
+ */
+export const DEFAULT_ITEM_WEIGHT = 100;
+export const ROCKET_LIFT_WEIGHT = 1_000_000;
+export const ITEM_WEIGHTS: Record<string, number> = {
+  wood: 2000, coal: 2000, stone: 2000, 'iron-ore': 2000, 'copper-ore': 2000, 'uranium-ore': 5000,
+  'iron-plate': 1000, 'copper-plate': 1000, 'stone-brick': 2000, 'steel-plate': 2500,
+  'copper-cable': 250, 'iron-stick': 500, pipe: 5000, 'engine-unit': 2500, 'solid-fuel': 1000, 'rocket-fuel': 10000,
+  grenade: 10000, sulfur: 1000, 'plastic-bar': 500, explosives: 2000, 'low-density-structure': 5000,
+  'uranium-235': 50000, 'uranium-238': 50000, 'uranium-fuel-cell': 100000, 'firearm-magazine': 10000,
+  'piercing-rounds-magazine': 20000, 'automation-science-pack': 1000, 'logistic-science-pack': 1000,
+  'military-science-pack': 1000, 'chemical-science-pack': 1000, 'production-science-pack': 1000,
+  'utility-science-pack': 1000, 'space-science-pack': 1000, satellite: 1_000_000, roboport: 100000,
+  'selector-combinator': 20000, 'electric-furnace': 20000, 'bulk-inserter': 20000, 'express-transport-belt': 10000
+};
+
 export const ITEM_STACK_SIZES: Record<string, number> = Object.fromEntries(ITEMS.map((i) => [i[0], i[4]]));
 
 const FLUIDS: [string, string, string, string][] = [

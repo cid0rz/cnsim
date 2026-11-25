@@ -5,7 +5,8 @@ import { DeciderCombinator, DeciderParameters } from '../core/entities/decider-c
 import { SelectorCombinator, SelectorParameters } from '../core/entities/selector-combinator.js';
 import { SmallLamp } from '../core/entities/small-lamp.js';
 import { StorageChest } from '../core/entities/storage-chest.js';
-import { PowerPole, Radar } from '../core/entities/passive.js';
+import { PowerPole, Radar, GenericEntity } from '../core/entities/passive.js';
+import { footprintFor } from '../core/geometry.js';
 import { DisplayPanel } from '../core/entities/display-panel.js';
 import { BaseEntity } from '../core/entities/base-entity.js';
 import { CircuitCondition } from '../core/math/conditions.js';
@@ -63,6 +64,13 @@ export class Builder {
   }
   radar(x: number, y: number, o: { name?: string; id?: number } = {}) {
     return this.add(new Radar(this.id(o.id), { x: x + 1.5, y: y + 1.5 }), o.name);
+  }
+  /** Any catalogue entity (inserter, train stop...) with optional circuit setup. */
+  generic(x: number, y: number, name: string, o: { name?: string; locked?: boolean; id?: number; dir?: number; setup?: (g: GenericEntity) => void } = {}) {
+    const f = footprintFor(name, o.dir ?? 0);
+    const g = new GenericEntity(this.id(o.id), name, { x: x + f.w / 2, y: y + f.h / 2 }, o.dir ?? 0);
+    o.setup?.(g);
+    return this.add(g, o.name, o.locked);
   }
   display(x: number, y: number, o: { name?: string; id?: number } = {}) {
     return this.add(new DisplayPanel(this.id(o.id), { x: x + 0.5, y: y + 0.5 }), o.name);

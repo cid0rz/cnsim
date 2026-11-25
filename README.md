@@ -11,7 +11,7 @@ npm run build
 
 ## Features
 
-- **Board:** place constant/arithmetic/decider/selector combinators, lamps, display panels, chests, poles and radars. Wire them with red and green wires (click one terminal, then another). Rotate, move, delete, undo/redo, and autosave to localStorage.
+- **Board:** place constant/arithmetic/decider/selector combinators, lamps, display panels, chests, poles and radars. Wire them with red and green wires (click one terminal, then another). Rotate, move, delete, undo/redo (the simulation tick is kept), and autosave to localStorage. Shift+drag box-selects, Ctrl+click toggles, Ctrl+C/X/V copy, cut and paste (also Factorio blueprint strings, both ways), Ctrl+A selects all, and a minimap appears on large boards. **Share** copies a link that contains the whole board.
 - **Simulation:** run at 1–3000 UPS, step forward, step backward (3600 ticks of history), or reset to tick 0. The random number generator is seeded, so time travel is exact.
 - **Debugger:**
   - The inspector shows the red/green network for every terminal and the combinator's own output.
@@ -34,7 +34,7 @@ npm run build
 | Latency | Arithmetic, decider and selector combinators take exactly 1 tick. Constant combinators and chests act immediately. Lamps and displays react in the same tick. |
 | Arithmetic | `* / + - % ^ << >> AND OR XOR`. Division truncates toward zero, `%` takes the dividend's sign, and x/0 = x%0 = 0. **Each** may be either operand, but only one of them. With **Each**, an Each output passes each result separately and a specific output receives their sum. You can select red/green per operand. |
 | Decider | Conditions combine as an OR of AND-groups (`compare_type` defaults to `or`). Wildcards: **Anything**, **Everything** (vacuously true on an empty network) and **Each**, which may appear on either side. There can be several outputs. "Copy count" reads from the selected input networks. Outputs **Everything**, **Anything** and **Each** are supported. |
-| Selector | `select` (0-based index, descending by default, a single input always passes), `count`, `random` (seeded), `stack-size`, `quality-transfer` (static). |
+| Selector | `select` (0-based index, descending by default, a single input always passes), `count`, `random` (seeded), `stack-size`, `rocket-capacity`, `quality-filter`, `quality-transfer` (static or from a signal), `time` (game tick, day tick, day length). |
 | Lamp | Circuit condition plus colour modes: mapping (red > green > blue > yellow > pink > cyan > white > grey > black), RGB components, packed RGB. An unwired lamp is always on. |
 | Display panel | Shows the first message whose condition holds, or the static text/icon when unwired. |
 | Radar | All radars share one red and one green channel (FFF #402). |
@@ -78,8 +78,10 @@ src/minigame/*                 Builder helper, examples, challenge levels
 
 ## Known gaps / ideas
 
-- Not simulated yet: inserters, belts, train stops, assemblers, and other machines that read or control the network.
-- Quality-filter, rocket-capacity and time selector modes are not implemented.
-- The stack-size table covers common items only.
-- Undo resets the simulation to tick 0, because it restores a serialized board.
-- Copy/paste and multi-select on the board are not implemented.
+- Physical behaviour of inserters, belts, trains, machines and turrets is not simulated. Their circuit side is: enable / close / open conditions, "set from circuit" controls (train limit, priority, inserter stack size) and editable stand-in readings that drive the wires.
+- Selector: the field names used for the `time` mode and for `quality_source_signal` in blueprints are unverified against the game, and `quality-select` is not implemented. Rocket capacity uses the game's item weights where they are explicit, and approximates crafted items (iron plate, steel...).
+- Item stack-size and weight tables cover common items only; there is no Space Age content.
+- Undo/redo replay the simulation to the saved tick (capped at 50 000 ticks), so they only differ from the real run if you edited something that changes history.
+- Group rotation (R with several selected) rotates 90° about the selection centre; there is no mirror.
+- Curved rails are drawn as straight rails.
+- No browser end-to-end tests yet; the UI is verified by hand and the engine by vitest.

@@ -1,7 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { SimulationWorld } from '../../core/engine/simulation-world.js';
 import { PUZZLE_LEVELS, setupLevel, runLevelTest, TestReport } from '../../minigame/puzzle-definitions.js';
-import { CheckCircle2, XCircle, Lightbulb, Play, RotateCcw, Trophy } from 'lucide-react';
+import { SOLUTIONS } from '../../minigame/solutions.js';
+import { Builder } from '../../minigame/builder.js';
+import { CheckCircle2, XCircle, Lightbulb, Play, RotateCcw, Trophy, Eye } from 'lucide-react';
 
 interface Props {
   world: SimulationWorld;
@@ -12,6 +14,20 @@ interface Props {
 }
 
 const STORAGE_KEY = 'cnsim.solved';
+const BEST_KEY = 'cnsim.best';
+
+interface Best {
+  combinators: number;
+  entities: number;
+}
+
+function loadBest(): Record<string, Best> {
+  try {
+    return JSON.parse(localStorage.getItem(BEST_KEY) ?? '{}');
+  } catch {
+    return {};
+  }
+}
 
 function loadSolved(): string[] {
   try {
@@ -25,11 +41,14 @@ export const MinigamePanel: React.FC<Props> = ({ world, onBeforeChange, onLevelL
   const [solved, setSolved] = useState<string[]>(loadSolved);
   const [hintsShown, setHintsShown] = useState(0);
   const [report, setReport] = useState<TestReport | null>(null);
+  const [best, setBest] = useState<Record<string, Best>>(loadBest);
+  const [stats, setStats] = useState<Best | null>(null);
   const level = PUZZLE_LEVELS.find((l) => l.id === activeLevel) ?? null;
 
   useEffect(() => {
     setHintsShown(0);
     setReport(null);
+    setStats(null);
   }, [activeLevel]);
 
   const start = (id: string) => {
@@ -45,6 +64,22 @@ export const MinigamePanel: React.FC<Props> = ({ world, onBeforeChange, onLevelL
     if (!level) return;
     const r = runLevelTest(world, level);
     setReport(r);
+    // what the player built (fixtures are locked and excluded)
+    const mine = Array.from(world.entities.values()).filter((e) => !e.locked);
+    const cur: Best = { combinators: mine.filter((e) => e.isCombinator).length, entities: mine.length };
+    setStats(r.passed ? cur : null);
+    if (r.passed) {
+      const prev = best[level.id];
+      if (!prev || cur.combinators < prev.combinators || (cur.combinators === prev.combinators && cur.entities < prev.entities)) {
+        const next = { ...best, [level.id]: cur };
+        setBest(next);
+        try {
+          localStorage.setItem(BEST_KEY, JSON.stringify(next));
+        } catch {
+          /* ignore */
+        }
+      }
+    }
     if (r.passed && !solved.includes(level.id)) {
       const next = [...solved, level.id];
       setSolved(next);
@@ -105,6 +140,22 @@ export const MinigamePanel: React.FC<Props> = ({ world, onBeforeChange, onLevelL
                 💡 {h}
               </div>
             ))}
+            {hintsShown >= level.hints.length && SOLUTIONS[level.id] && (
+              <button
+                onClick={() => {
+                  if (!confirm('Show the reference solution? It replaces your board (Ctrl+Z restores it) and the challenge will not count as solved by you.')) return;
+                  onBeforeChange();
+                  setupLevel(world, level);
+                  SOLUTIONS[level.id](new Builder(world));
+                  world.resetSimulation();
+                  setReport(null);
+                  onLevelLoaded();
+                }}
+                className="text-[11px] text-fuchsia-300 hover:text-fuchsia-200 flex items-center gap-1"
+              >
+                <Eye className="w-3 h-3" /> Show a reference solution
+              </button>
+            )}
             {hintsShown < level.hints.length && (
               <button onClick={() => setHintsShown(hintsShown + 1)} className="text-[11px] text-sky-300 hover:text-sky-200 flex items-center gap-1">
                 <Lightbulb className="w-3 h-3" /> Show hint ({hintsShown + 1}/{level.hints.length})
@@ -132,6 +183,12 @@ export const MinigamePanel: React.FC<Props> = ({ world, onBeforeChange, onLevelL
           {report && (
             <div className={`rounded border p-2 text-[11px] space-y-0.5 ${report.passed ? 'bg-emerald-900/20 border-emerald-700/50' : 'bg-red-900/20 border-red-800/50'}`}>
               <div className="font-semibold mb-1">{report.passed ? '✅ All tests passed!' : '❌ Not yet'}</div>
+              {report.passed && stats && (
+                <div className="text-zinc-300 mb-1">
+                  Your solution: <b>{stats.combinators}</b> combinator{stats.combinators === 1 ? '' : 's'}, {stats.entities} entit{stats.entities === 1 ? 'y' : 'ies'}
+                  {best[level.id] && <span className="text-zinc-500"> · best {best[level.id].combinators} / {best[level.id].entities}</span>}
+                </div>
+              )}
               {report.log.map((l, i) => (
                 <div key={i} className="flex gap-1.5">
                   {l.ok ? <CheckCircle2 className="w-3 h-3 text-emerald-400 shrink-0 mt-0.5" /> : <XCircle className="w-3 h-3 text-red-400 shrink-0 mt-0.5" />}

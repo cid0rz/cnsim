@@ -30,6 +30,9 @@ export class ConstantCombinator extends BaseEntity {
     this.commitOutputs();
   }
 
+  get isStaticSource(): boolean {
+    return true;
+  }
   get rotatable(): boolean {
     return true;
   }

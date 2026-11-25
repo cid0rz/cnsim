@@ -13,7 +13,9 @@ import { isActiveAt } from '../core/engine/test-bench.js';
 import { SignalID, SignalMap, sortedKeys, parseSignalKey, signalMapEntries } from '../core/types/signal.js';
 import { Comparator } from '../core/math/conditions.js';
 import { signalDisplay } from '../core/types/signal-catalog.js';
-import { catalogEntry, isWireable, EntityCategory } from '../core/entity-catalog.js';
+import { Clip, ClipContent, instantiate, groupBounds, collides, pasteClip } from '../core/engine/clipboard.js';
+import { GenericEntity } from '../core/entities/passive.js';
+import { catalogEntry, isWireable, enableBehavior, EntityCategory } from '../core/entity-catalog.js';
 import { drawIcon, entityIconUrl, signalIconUrl } from '../assets/factorio-icons.js';
 
 const CATEGORY_TONE: Record<EntityCategory, { body: string; edge: string; accent: string }> = {
@@ -38,7 +40,8 @@ export type Tool =
   | { mode: 'select' }
   | { mode: 'wire'; color: WireColor }
   | { mode: 'cutter' }
-  | { mode: 'place'; name: string };
+  | { mode: 'place'; name: string }
+  | { mode: 'paste' };
 
 /** normal: all wires; dim: faded unless highlighted; focus: only wires of the selected/hovered entity. */
 export type WireView = 'normal' | 'dim' | 'focus';
@@ -59,6 +62,11 @@ interface CircuitCanvasProps {
   tool: Tool;
   placeDirection: Direction;
   selectedId: number | null;
+  /** All selected entity ids (includes selectedId when set). */
+  selection: number[];
+  onSelectMany: (ids: number[]) => void;
+  /** Clipboard content shown as a ghost in paste mode. */
+  clip: Clip | null;
   altMode: boolean;
   wireView: WireView;
   probes: Probe[];
@@ -112,8 +120,12 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
   const drag = useRef<
     | { type: 'pan'; sx: number; sy: number; cx: number; cy: number; button: number; moved: boolean }
     | { type: 'move'; entity: BaseEntity; ox: number; oy: number; moved: boolean; started: boolean }
+    | { type: 'group'; ids: number[]; start: { x: number; y: number }; orig: Map<number, { x: number; y: number }>; dx: number; dy: number; started: boolean; moved: boolean }
+    | { type: 'box'; x0: number; y0: number; x1: number; y1: number; additive: boolean }
+    | { type: 'mini' }
     | null
   >(null);
+  const pasteGhost = useRef<{ clip: Clip; content: ClipContent } | null>(null);
   const [hover, setHover] = useState<Hover>(null);
   const [tipPos, setTipPos] = useState({ x: 0, y: 0 });
   const [zoomPct, setZoomPct] = useState(100);
@@ -234,8 +246,66 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
     return () => cancelAnimationFrame(raf);
   }, []);
 
+  // ---------------------------------------------------------------- minimap
+  const MINI = { w: 170, h: 116, margin: 10 };
+  const miniLayout = () => {
+    const ents = Array.from(propsRef.current.world.entities.values());
+    if (ents.length < 2) return null;
+    const gb = groupBounds(ents);
+    const { w, h } = size.current;
+    const tl = toWorld(0, 0), br = toWorld(w, h);
+    const fits = gb.x0 >= tl.x && gb.x1 <= br.x && gb.y0 >= tl.y && gb.y1 <= br.y;
+    if (fits && ents.length < 60) return null; // everything is visible anyway
+    // fixed to the content (not the viewport) so dragging the frame does not rescale the map
+    const x0 = gb.x0, y0 = gb.y0, x1 = gb.x1, y1 = gb.y1;
+    const pad = 2;
+    const scale = Math.min((MINI.w - 8) / (x1 - x0 + pad), (MINI.h - 8) / (y1 - y0 + pad));
+    const ox = MINI.margin + 4 + ((MINI.w - 8) - (x1 - x0) * scale) / 2 - x0 * scale;
+    const oy = size.current.h - MINI.h - MINI.margin + 4 + ((MINI.h - 8) - (y1 - y0) * scale) / 2 - y0 * scale;
+    return { scale, ox, oy, tl, br };
+  };
+  const inMini = (sx: number, sy: number) =>
+    sx >= MINI.margin && sx <= MINI.margin + MINI.w && sy >= size.current.h - MINI.h - MINI.margin && sy <= size.current.h - MINI.margin && miniLayout() !== null;
+  const panToMini = (sx: number, sy: number) => {
+    const L = miniLayout();
+    if (!L) return;
+    const wx = (sx - L.ox) / L.scale, wy = (sy - L.oy) / L.scale;
+    cam.current.x = size.current.w / 2 - wx * cam.current.zoom;
+    cam.current.y = size.current.h / 2 - wy * cam.current.zoom;
+  };
+  const drawMinimap = (ctx: CanvasRenderingContext2D) => {
+    const L = miniLayout();
+    if (!L) return;
+    const top = size.current.h - MINI.h - MINI.margin;
+    ctx.fillStyle = 'rgba(10,10,12,0.82)';
+    ctx.strokeStyle = '#3f3f46';
+    ctx.lineWidth = 1;
+    roundRect(ctx, MINI.margin, top, MINI.w, MINI.h, 4);
+    ctx.fill();
+    ctx.stroke();
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(MINI.margin, top, MINI.w, MINI.h);
+    ctx.clip();
+    for (const e of propsRef.current.world.entities.values()) {
+      const b = bounds(e);
+      const cat = catalogEntry(e.name);
+      ctx.fillStyle =
+        e.kind === 'lamp' ? (((e as SmallLamp).isActive ? '#fde68a' : '#52525b')) :
+        e.isCombinator ? '#7aa2d6' :
+        e.kind === 'constant' ? '#7dd3fc' :
+        CATEGORY_TONE[cat?.category ?? 'decor'].edge;
+      ctx.fillRect(b.x0 * L.scale + L.ox, b.y0 * L.scale + L.oy, Math.max(1.5, (b.x1 - b.x0) * L.scale), Math.max(1.5, (b.y1 - b.y0) * L.scale));
+    }
+    ctx.strokeStyle = '#f59e0b';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(L.tl.x * L.scale + L.ox, L.tl.y * L.scale + L.oy, (L.br.x - L.tl.x) * L.scale, (L.br.y - L.tl.y) * L.scale);
+    ctx.restore();
+  };
+
   const render = (ctx: CanvasRenderingContext2D) => {
-    const { world, tool, selectedId, altMode, probes, placeDirection, wireView } = propsRef.current;
+    const { world, tool, selectedId, selection, altMode, probes, placeDirection, wireView } = propsRef.current;
+    const selSet = new Set(selection);
     const { w, h } = size.current;
     const z = cam.current.zoom;
     ctx.fillStyle = '#16171a';
@@ -264,8 +334,17 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
       }
     }
 
+    // only entities in (or near) the viewport are drawn: large blueprints stay smooth
+    const m2 = 3;
+    const inView = (e: BaseEntity) => {
+      const b = bounds(e);
+      return b.x1 >= tl.x - m2 && b.x0 <= br.x + m2 && b.y1 >= tl.y - m2 && b.y0 <= br.y + m2;
+    };
+    const visibleEnts = Array.from(world.entities.values()).filter(inView);
+    const visibleIds = new Set(visibleEnts.map((e) => e.id));
+
     // 1. entity bodies
-    for (const e of world.entities.values()) drawEntity(ctx, e, e.id === selectedId, altMode);
+    for (const e of visibleEnts) drawEntity(ctx, e, e.id === selectedId || selSet.has(e.id), altMode);
 
     // 2. wires
     const hv = hoverRef.current;
@@ -277,6 +356,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
           : null;
     const focusId = hv?.type === 'entity' ? hv.entity.id : hv?.type === 'pin' ? hv.hit.entity.id : selectedId;
     for (const wire of world.getAllWires()) {
+      if (!visibleIds.has(wire.fromEntityId) && !visibleIds.has(wire.toEntityId)) continue;
       const ep = wireEndpoints(wire);
       if (!ep) continue;
       const net = world.wireGraph.getNetworkForNode(wire.fromEntityId, wire.fromConnectorId);
@@ -300,10 +380,10 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
     }
 
     // 3. pins
-    for (const e of world.entities.values()) drawPins(ctx, e, tool, hv);
+    for (const e of visibleEnts) drawPins(ctx, e, tool, hv);
 
     // 4. overlays above wires so information is never hidden
-    for (const e of world.entities.values()) drawOverlay(ctx, e, altMode);
+    for (const e of visibleEnts) drawOverlay(ctx, e, altMode);
 
     // 5. test bench markers (active case)
     drawBenchMarkers(ctx);
@@ -321,6 +401,45 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
       ctx.arc(s.x, s.y, Math.max(6, 0.17 * z), 0, Math.PI * 2);
       ctx.stroke();
     });
+
+    drawMinimap(ctx);
+
+    // box selection rectangle
+    const dg = drag.current;
+    if (dg?.type === 'box') {
+      const a = toScreen(Math.min(dg.x0, dg.x1), Math.min(dg.y0, dg.y1));
+      const b = toScreen(Math.max(dg.x0, dg.x1), Math.max(dg.y0, dg.y1));
+      ctx.fillStyle = 'rgba(56,189,248,0.12)';
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 1;
+      ctx.setLineDash([4, 3]);
+      ctx.fillRect(a.x, a.y, b.x - a.x, b.y - a.y);
+      ctx.strokeRect(a.x, a.y, b.x - a.x, b.y - a.y);
+      ctx.setLineDash([]);
+    }
+
+    // paste ghost
+    if (tool.mode === 'paste' && mouse.current.inside && pasteGhost.current) {
+      const { content } = pasteGhost.current;
+      const gb = groupBounds(content.entities);
+      const m = toWorld(mouse.current.x, mouse.current.y);
+      const dx = Math.round(m.x - gb.cx), dy = Math.round(m.y - gb.cy);
+      const bad = collides(world, content.entities, dx, dy);
+      ctx.globalAlpha = 0.55;
+      for (const e of content.entities) {
+        const ox = e.position.x, oy = e.position.y;
+        e.position = { x: ox + dx, y: oy + dy };
+        drawEntity(ctx, e, false, false);
+        e.position = { x: ox, y: oy };
+      }
+      ctx.globalAlpha = 1;
+      const a = toScreen(gb.x0 + dx, gb.y0 + dy);
+      ctx.strokeStyle = bad ? '#ef4444' : '#38bdf8';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([5, 4]);
+      ctx.strokeRect(a.x, a.y, (gb.x1 - gb.x0) * z, (gb.y1 - gb.y0) * z);
+      ctx.setLineDash([]);
+    }
 
     // placement ghost
     if (tool.mode === 'place' && mouse.current.inside) {
@@ -629,6 +748,26 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
       ctx.lineTo(tipx - dv.x * L + dv.y * L * 0.7, tipy - dv.y * L - dv.x * L * 0.7);
       ctx.fill();
     }
+    if (e instanceof GenericEntity) {
+      const eb = enableBehavior(e.name);
+      if (eb && e.useCondition && e.id >= 0) {
+        // status LED: green = working / open / on, red = disabled / closed
+        const good = eb.kind === 'close' ? !e.conditionMet : e.conditionMet;
+        if (!good && eb.kind !== 'close') {
+          ctx.fillStyle = 'rgba(0,0,0,0.4)';
+          roundRect(ctx, x, y, w, h, z * 0.1);
+          ctx.fill();
+        }
+        const r = Math.max(3, z * 0.1);
+        ctx.fillStyle = good ? '#22c55e' : '#ef4444';
+        ctx.strokeStyle = '#000';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(x + w - r * 1.6, y + h - r * 1.6, r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+    }
     if (e.locked) {
       ctx.strokeStyle = '#d4a017';
       ctx.lineWidth = 1.5;
@@ -905,9 +1044,19 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
   const onMouseDown = (ev: React.MouseEvent) => {
     const { world, tool, placeDirection, onSelect, onBeforeChange, onChange } = propsRef.current;
     const p = pointer(ev);
+    if (ev.button === 0 && inMini(p.x, p.y)) {
+      drag.current = { type: 'mini' };
+      panToMini(p.x, p.y);
+      return;
+    }
     const hit = hitTest(p.x, p.y);
 
-    if (ev.button === 1 || ev.button === 2 || (ev.button === 0 && ev.shiftKey && tool.mode === 'select' && !hit)) {
+    if (ev.button === 0 && ev.shiftKey && tool.mode === 'select' && !hit) {
+      const m0 = toWorld(p.x, p.y);
+      drag.current = { type: 'box', x0: m0.x, y0: m0.y, x1: m0.x, y1: m0.y, additive: ev.ctrlKey || ev.metaKey };
+      return;
+    }
+    if (ev.button === 1 || ev.button === 2) {
       drag.current = { type: 'pan', sx: p.x, sy: p.y, cx: cam.current.x, cy: cam.current.y, button: ev.button, moved: false };
       return;
     }
@@ -922,6 +1071,21 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
       world.addEntity(ent);
       onSelect(ent.id);
       onChange();
+      return;
+    }
+
+    if (tool.mode === 'paste') {
+      const clip = propsRef.current.clip;
+      if (!clip || !pasteGhost.current) return;
+      const gb = groupBounds(pasteGhost.current.content.entities);
+      const m = toWorld(p.x, p.y);
+      const dx = Math.round(m.x - gb.cx), dy = Math.round(m.y - gb.cy);
+      if (collides(world, pasteGhost.current.content.entities, dx, dy)) return;
+      onBeforeChange();
+      const ids = pasteClip(world, instantiate(clip), dx, dy);
+      propsRef.current.onSelectMany(ids);
+      onChange();
+      // keep the ghost: pasting can be repeated; Esc / right click ends it
       return;
     }
 
@@ -962,6 +1126,24 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
 
     // select tool
     const ent = hit?.type === 'entity' ? hit.entity : hit?.type === 'pin' ? hit.hit.entity : null;
+    const sel = propsRef.current.selection;
+    if (ent && (ev.ctrlKey || ev.metaKey)) {
+      // toggle membership
+      const next = sel.includes(ent.id) ? sel.filter((i) => i !== ent.id) : [...sel, ent.id];
+      propsRef.current.onSelectMany(next);
+      return;
+    }
+    if (ent && sel.length > 1 && sel.includes(ent.id)) {
+      // drag the whole selection
+      const m = toWorld(p.x, p.y);
+      const orig = new Map<number, { x: number; y: number }>();
+      for (const id of sel) {
+        const e = world.getEntity(id);
+        if (e && !e.locked) orig.set(id, { ...e.position });
+      }
+      drag.current = { type: 'group', ids: Array.from(orig.keys()), start: m, orig, dx: 0, dy: 0, started: false, moved: false };
+      return;
+    }
     if (ent) {
       onSelect(ent.id);
       const m = toWorld(p.x, p.y);
@@ -980,6 +1162,39 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
       if (Math.hypot(p.x - d.sx, p.y - d.sy) > 3) d.moved = true;
       cam.current.x = d.cx + (p.x - d.sx);
       cam.current.y = d.cy + (p.y - d.sy);
+      return;
+    }
+    if (d?.type === 'mini') {
+      panToMini(p.x, p.y);
+      return;
+    }
+    if (d?.type === 'box') {
+      const m = toWorld(p.x, p.y);
+      d.x1 = m.x;
+      d.y1 = m.y;
+      return;
+    }
+    if (d?.type === 'group') {
+      const m = toWorld(p.x, p.y);
+      const dx = Math.round(m.x - d.start.x), dy = Math.round(m.y - d.start.y);
+      if (dx === d.dx && dy === d.dy) return;
+      const world = propsRef.current.world;
+      const ents = d.ids.map((id) => world.getEntity(id)!).filter(Boolean);
+      // test the target offset relative to the original positions
+      const moved = ents.map((e) => ({ e, o: d.orig.get(e.id)! }));
+      const saved = moved.map(({ e }) => e.position);
+      moved.forEach(({ e, o }) => (e.position = o));
+      const blocked = collides(world, ents, dx, dy, new Set(d.ids));
+      moved.forEach(({ e }, i) => (e.position = saved[i]));
+      if (blocked) return;
+      if (!d.started) {
+        propsRef.current.onBeforeChange();
+        d.started = true;
+      }
+      moved.forEach(({ e, o }) => (e.position = { x: o.x + dx, y: o.y + dy }));
+      d.dx = dx;
+      d.dy = dy;
+      d.moved = true;
       return;
     }
     if (d?.type === 'move') {
@@ -1009,6 +1224,22 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
     if (d?.type === 'move' && d.moved) {
       world.revision++;
       onChange();
+      return;
+    }
+    if (d?.type === 'group' && d.moved) {
+      world.revision++;
+      onChange();
+      return;
+    }
+    if (d?.type === 'box') {
+      const x0 = Math.min(d.x0, d.x1), x1 = Math.max(d.x0, d.x1), y0 = Math.min(d.y0, d.y1), y1 = Math.max(d.y0, d.y1);
+      const ids = Array.from(world.entities.values())
+        .filter((e) => {
+          const b = bounds(e);
+          return b.x0 < x1 && b.x1 > x0 && b.y0 < y1 && b.y1 > y0;
+        })
+        .map((e) => e.id);
+      propsRef.current.onSelectMany(d.additive ? Array.from(new Set([...propsRef.current.selection, ...ids])) : ids);
       return;
     }
     if (d?.type === 'pan' && d.button === 2 && !d.moved) {
@@ -1062,8 +1293,13 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
     wireStart.current = null;
   }, [props.tool]);
 
+  // build the paste ghost when entering paste mode
+  useEffect(() => {
+    pasteGhost.current = props.tool.mode === 'paste' && props.clip ? { clip: props.clip, content: instantiate(props.clip) } : null;
+  }, [props.tool, props.clip]);
+
   const cursor =
-    props.tool.mode === 'place' ? 'copy' : props.tool.mode === 'wire' ? 'crosshair' : props.tool.mode === 'cutter' ? 'not-allowed' : hover?.type === 'entity' ? 'move' : 'default';
+    props.tool.mode === 'place' || props.tool.mode === 'paste' ? 'copy' : props.tool.mode === 'wire' ? 'crosshair' : props.tool.mode === 'cutter' ? 'not-allowed' : hover?.type === 'entity' ? 'move' : 'default';
 
   return (
     <div ref={containerRef} className="relative w-full h-full overflow-hidden" onContextMenu={(e) => e.preventDefault()}>

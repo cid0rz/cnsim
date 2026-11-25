@@ -32,6 +32,10 @@ export class StorageChest extends BaseEntity {
     this.commitOutputs();
   }
 
+  get isStaticSource(): boolean {
+    return true;
+  }
+
   public getEmittedSignals(): SignalMap {
     const map = createSignalMap();
     for (const item of this.inventory) {

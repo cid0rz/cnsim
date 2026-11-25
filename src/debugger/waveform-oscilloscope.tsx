@@ -5,7 +5,7 @@ import { signalDisplay } from '../core/types/signal-catalog.js';
 import { COMPARATORS, Comparator } from '../core/math/conditions.js';
 import { Probe, prettyName } from '../renderer/circuit-canvas.js';
 import { SignalIcon, NumberInput } from '../ui/components/SignalPicker.js';
-import { Activity, ChevronDown, ChevronUp, Trash2, OctagonPause } from 'lucide-react';
+import { Activity, ChevronDown, ChevronUp, Trash2, OctagonPause, Download, Ruler } from 'lucide-react';
 
 export const TRACE_COLORS = ['#38bdf8', '#fbbf24', '#f472b6', '#34d399', '#a78bfa', '#fb7185', '#22d3ee', '#facc15'];
 
@@ -33,6 +33,8 @@ export const WaveformOscilloscope: React.FC<Props> = ({ world, tick, probes, set
   const [width, setWidth] = useState(600);
   const [windowTicks, setWindowTicks] = useState(120);
   const [cursor, setCursor] = useState<number | null>(null); // x in px
+  /** Measurement marker A (tick), placed with Shift+click; hover gives B. */
+  const [markA, setMarkA] = useState<number | null>(null);
 
   useEffect(() => {
     if (!boxRef.current) return;
@@ -142,6 +144,21 @@ export const WaveformOscilloscope: React.FC<Props> = ({ world, tick, probes, set
       }
     });
 
+    if (markIndex >= 0) {
+      const x = x0 + markIndex * step + step / 2;
+      ctx.strokeStyle = '#f59e0b';
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, height);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      if (cursor !== null && cursorSnap) {
+        const x2 = x0 + cursorIndex! * step + step / 2;
+        ctx.fillStyle = 'rgba(245,158,11,0.08)';
+        ctx.fillRect(Math.min(x, x2), 0, Math.abs(x2 - x), height);
+      }
+    }
     if (cursor !== null && cursorSnap) {
       const x = x0 + cursorIndex! * step + step / 2;
       ctx.strokeStyle = '#e4e4e7';
@@ -154,6 +171,22 @@ export const WaveformOscilloscope: React.FC<Props> = ({ world, tick, probes, set
     }
   });
 
+  const exportCsv = () => {
+    const header = ['tick', ...probes.map((p) => `${signalDisplay(p.signal).label} [${p.mode === 'output' ? 'out' : 'net'} #${p.entityId}.${p.connectorId}]`)];
+    const rows = history.map((s) => [s.tick, ...probes.map((p) => sampleProbe(world, p, s))]);
+    const esc = (v: string | number) => (/[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v));
+    const csv = [header, ...rows].map((r) => r.map(esc).join(',')).join('\n');
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'cnsim-trace.csv';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  const markSnap = markA === null ? null : visible.find((s) => s.tick === markA) ?? null;
+  const markIndex = markA === null ? -1 : visible.findIndex((s) => s.tick === markA);
+
   const update = (id: string, patch: Partial<Probe>) => setProbes(probes.map((p) => (p.id === id ? { ...p, ...patch } : p)));
 
   return (
@@ -165,8 +198,14 @@ export const WaveformOscilloscope: React.FC<Props> = ({ world, tick, probes, set
         {cursorSnap && (
           <span className="text-[11px] font-mono text-zinc-300">
             tick {cursorSnap.tick}
-            {cursorSnap.tick < tick && <span className="text-zinc-500"> · click to rewind</span>}
+            {markA !== null && <span className="text-amber-400"> · Δ {cursorSnap.tick - markA} ticks ({((cursorSnap.tick - markA) / 60).toFixed(2)} s)</span>}
+            {markA === null && cursorSnap.tick < tick && <span className="text-zinc-500"> · click rewinds · Shift+click measures</span>}
           </span>
+        )}
+        {markA !== null && (
+          <button onClick={() => setMarkA(null)} className="text-[11px] text-amber-400 hover:text-amber-300 flex items-center gap-1">
+            <Ruler className="w-3 h-3" /> A = {markA} ✕
+          </button>
         )}
         <div className="flex-1" />
         {expanded && (
@@ -180,6 +219,11 @@ export const WaveformOscilloscope: React.FC<Props> = ({ world, tick, probes, set
               ))}
             </select>
           </label>
+        )}
+        {expanded && probes.length > 0 && (
+          <button onClick={exportCsv} title="Download all recorded ticks of the probes as CSV" className="flex items-center gap-1 text-[11px] text-zinc-400 hover:text-zinc-100">
+            <Download className="w-3.5 h-3.5" /> CSV
+          </button>
         )}
         <button onClick={onToggle} className="flex items-center gap-1 text-[11px] text-zinc-400 hover:text-zinc-100">
           {expanded ? <ChevronDown className="w-4 h-4" /> : <ChevronUp className="w-4 h-4" />}
@@ -206,6 +250,12 @@ export const WaveformOscilloscope: React.FC<Props> = ({ world, tick, probes, set
                       {signalDisplay(p.signal).label}
                     </span>
                     <span className="font-mono tabular-nums text-zinc-100">{cur}</span>
+                    {markSnap && cursorSnap && (
+                      <span className="font-mono tabular-nums text-amber-400" title="Change between marker A and the cursor">
+                        Δ{cur - (series[idx][markIndex] ?? 0) >= 0 ? '+' : ''}
+                        {cur - (series[idx][markIndex] ?? 0)}
+                      </span>
+                    )}
                     <button onClick={() => setProbes(probes.filter((q) => q.id !== p.id))} className="text-zinc-600 hover:text-red-400">
                       <Trash2 className="w-3 h-3" />
                     </button>
@@ -246,8 +296,10 @@ export const WaveformOscilloscope: React.FC<Props> = ({ world, tick, probes, set
               className="block cursor-pointer"
               onMouseMove={(e) => setCursor(e.nativeEvent.offsetX)}
               onMouseLeave={() => setCursor(null)}
-              onClick={() => {
-                if (cursorSnap && cursorSnap.tick < tick) onRewind(cursorSnap.tick);
+              onClick={(e) => {
+                if (!cursorSnap) return;
+                if (e.shiftKey) setMarkA(cursorSnap.tick);
+                else if (cursorSnap.tick < tick) onRewind(cursorSnap.tick);
               }}
             />
           </div>

@@ -1,4 +1,6 @@
 import React, { useEffect, useReducer } from 'react';
+import { GenericEntity } from '../../core/entities/passive.js';
+import { catalogEntry, enableBehavior, controlsFor, canRead, readLabel, isWireable } from '../../core/entity-catalog.js';
 import { BaseEntity } from '../../core/entities/base-entity.js';
 import { ConstantCombinator } from '../../core/entities/constant-combinator.js';
 import { ArithmeticCombinator } from '../../core/entities/arithmetic-combinator.js';
@@ -66,13 +68,14 @@ export const EntityConfigModal: React.FC<Props> = ({ entity, onClose, onUpdate }
           {entity instanceof SmallLamp && <LampConfig lamp={entity} edit={edit} />}
           {entity instanceof StorageChest && <ChestConfig chest={entity} edit={edit} />}
           {entity instanceof DisplayPanel && <DisplayConfig d={entity} edit={edit} />}
-          {['pole', 'radar', 'generic'].includes(entity.kind) && (
+          {entity instanceof GenericEntity && <GenericConfig e={entity} edit={edit} />}
+          {['pole', 'radar'].includes(entity.kind) && (
             <p className="text-zinc-400">
               {entity.kind === 'radar'
                 ? 'Radars share one red and one green wireless channel with every other radar (Factorio 2.0). Wire signals into one radar and read them from any other.'
                 : entity.kind === 'pole'
                   ? 'Electric poles are passive junctions: they join wires of the same colour into one network.'
-                  : 'This entity is not simulated. It is kept so blueprints round-trip, and it still joins the wires attached to it.'}
+                  : ''}
             </p>
           )}
         </div>
@@ -346,7 +349,10 @@ const SelectorConfig: React.FC<{ c: SelectorCombinator; edit: Edit }> = ({ c, ed
     { v: 'count', l: 'Count inputs' },
     { v: 'random', l: 'Random input' },
     { v: 'stack-size', l: 'Stack size' },
-    { v: 'quality-transfer', l: 'Quality transfer' }
+    { v: 'rocket-capacity', l: 'Rocket capacity' },
+    { v: 'quality-filter', l: 'Quality filter' },
+    { v: 'quality-transfer', l: 'Quality transfer' },
+    { v: 'time', l: 'Time' }
   ];
   return (
     <>
@@ -398,6 +404,41 @@ const SelectorConfig: React.FC<{ c: SelectorCombinator; edit: Edit }> = ({ c, ed
           <p className="text-zinc-500">Outputs the stack size of every item on the input (values ignored). Fluids and virtual signals are skipped.</p>
         </Box>
       )}
+      {p.operation === 'rocket-capacity' && (
+        <Box title="Rocket capacity">
+          <p className="text-zinc-500">Outputs how many of each input item fit in one rocket (1 000 kg). Weights of crafted items are approximated.</p>
+        </Box>
+      )}
+      {p.operation === 'quality-filter' && (
+        <Box title="Quality filter">
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="text-zinc-400">Pass signals whose quality is</span>
+            <CompSelect
+              value={p.quality_filter?.comparator ?? '='}
+              onChange={(v) => edit(() => (p.quality_filter = { quality: p.quality_filter?.quality ?? 'normal', comparator: v }))}
+            />
+            <Select
+              value={(p.quality_filter?.quality ?? 'normal') as any}
+              options={['normal', 'uncommon', 'rare', 'epic', 'legendary'].map((q) => ({ v: q, l: q }))}
+              onChange={(q: string) => edit(() => (p.quality_filter = { quality: q, comparator: p.quality_filter?.comparator ?? '=' }))}
+            />
+          </div>
+        </Box>
+      )}
+      {p.operation === 'time' && (
+        <Box title="Time">
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="text-zinc-400">Game tick</span>
+            <SignalPicker value={p.time_game_tick_signal} onChange={(s) => edit(() => (p.time_game_tick_signal = s))} />
+            <span className="text-zinc-400">day tick</span>
+            <SignalPicker value={p.time_day_tick_signal} onChange={(s) => edit(() => (p.time_day_tick_signal = s))} />
+            <span className="text-zinc-400">day length</span>
+            <SignalPicker value={p.time_day_length_signal} onChange={(s) => edit(() => (p.time_day_length_signal = s))} />
+            <NumberInput value={p.day_length ?? 25000} onChange={(n) => edit(() => (p.day_length = Math.max(1, n)))} className="w-24" />
+            <span className="text-zinc-400">ticks / day</span>
+          </div>
+        </Box>
+      )}
       {p.operation === 'quality-transfer' && (
         <Box title="Quality transfer">
           <div className="flex items-center gap-2 flex-wrap">
@@ -409,6 +450,8 @@ const SelectorConfig: React.FC<{ c: SelectorCombinator; edit: Edit }> = ({ c, ed
               options={['normal', 'uncommon', 'rare', 'epic', 'legendary'].map((q) => ({ v: q, l: q }))}
               onChange={(q: string) => edit(() => (p.quality_source_static = q === 'normal' ? undefined : q))}
             />
+            <span className="text-zinc-400">or from</span>
+            <SignalPicker value={p.quality_source_signal} onChange={(s) => edit(() => (p.quality_source_signal = s))} />
           </div>
         </Box>
       )}
@@ -507,6 +550,84 @@ const ChestConfig: React.FC<{ chest: StorageChest; edit: Edit }> = ({ chest, edi
     <p className="text-zinc-500">Contents are simulator-only (blueprints do not store chest contents).</p>
   </Box>
 );
+
+const GenericConfig: React.FC<{ e: GenericEntity; edit: Edit }> = ({ e, edit }) => {
+  const cat = catalogEntry(e.name);
+  const eb = enableBehavior(e.name);
+  const controls = controlsFor(e.name);
+  const readable = canRead(e.name);
+  const wireable = isWireable(e.name);
+  return (
+    <>
+      <p className="text-zinc-400">
+        {wireable ? (
+          <>
+            {cat?.cn ? `Circuit network: ${cat.cn}. ` : ''}
+            <span className="text-amber-400">Physical behaviour is not simulated</span>; the circuit side below is. Unlisted blueprint settings are kept on export.
+          </>
+        ) : (
+          'This entity has no circuit connection. It is decoration and is kept so blueprints round-trip.'
+        )}
+      </p>
+      {eb && wireable && (
+        <Box
+          title={eb.label + ' on condition'}
+          right={
+            <label className="flex items-center gap-1 text-zinc-400">
+              <input type="checkbox" checked={e.useCondition} onChange={(ev) => edit(() => (e.useCondition = ev.target.checked))} /> use condition
+            </label>
+          }
+        >
+          <ConditionEditor cond={e.condition} edit={edit} />
+          <p className="text-zinc-500">
+            Now: <b className={e.conditionMet ? 'text-emerald-400' : 'text-red-400'}>{e.conditionMet ? 'condition true' : 'condition false'}</b>
+            {eb.kind === 'enable' && ' — the entity works only while it is true.'}
+            {eb.kind === 'close' && ' — the signal is closed (red) while it is true.'}
+            {eb.kind === 'open' && ' — the gate opens while it is true.'}
+            {eb.kind === 'switch' && ' — the switch is on while it is true.'}
+          </p>
+        </Box>
+      )}
+      {controls.length > 0 && wireable && (
+        <Box title="Set from the circuit network">
+          {controls.map((c) => (
+            <div key={c.field} className="flex items-center gap-2">
+              <label className="flex items-center gap-1 text-zinc-300 w-28">
+                <input type="checkbox" checked={!!e.controlFlags[c.field]} onChange={(ev) => edit(() => (e.controlFlags[c.field] = ev.target.checked))} /> {c.label}
+              </label>
+              <SignalPicker value={e.controlSignals[c.field]} onChange={(s) => edit(() => (e.controlSignals[c.field] = s))} />
+              <span className="font-mono text-zinc-300">{c.field in e.controlValues ? `= ${e.controlValues[c.field]}` : ''}</span>
+            </div>
+          ))}
+        </Box>
+      )}
+      {readable && wireable && (
+        <Box
+          title={readLabel(e.name)}
+          right={
+            <SmallBtn onClick={() => edit(() => e.readings.push({ signal: { type: 'item', name: 'iron-plate' }, count: 100 }))}>
+              <Plus className="w-3 h-3" /> Add value
+            </SmallBtn>
+          }
+        >
+          {e.readings.length === 0 && <p className="text-zinc-500 italic">Nothing reported. Add values to use this entity as a test input (the real game would read them from the world).</p>}
+          <div className="grid grid-cols-2 gap-2">
+            {e.readings.map((it, i) => (
+              <div key={i} className="flex items-center gap-1.5 bg-zinc-900 rounded p-1">
+                <SignalPicker value={it.signal} allowEmpty={false} onChange={(s) => s && edit(() => (it.signal = s))} />
+                <NumberInput value={it.count} onChange={(n) => edit(() => (it.count = n))} className="flex-1 min-w-0" />
+                <button onClick={() => edit(() => e.readings.splice(i, 1))} className="text-zinc-500 hover:text-red-400 p-1">
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            ))}
+          </div>
+          <p className="text-zinc-500">Stand-in values are simulator-only (not stored in blueprints).</p>
+        </Box>
+      )}
+    </>
+  );
+};
 
 const DisplayConfig: React.FC<{ d: DisplayPanel; edit: Edit }> = ({ d, edit }) => (
   <>

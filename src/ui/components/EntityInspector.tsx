@@ -108,7 +108,7 @@ export const EntityInspector: React.FC<Props> = ({ world, entityId, tick, onProb
         {entity.kind === 'generic' && (
           <div className="mt-2 text-[11px] bg-zinc-950 border border-zinc-800 rounded px-2 py-1 text-zinc-400">
             {catalogEntry(entity.name)?.cn
-              ? <>Circuit network: {catalogEntry(entity.name)!.cn}. <span className="text-amber-400">Behaviour not simulated</span> — kept as a wireable placeholder; blueprint settings are preserved on export.</>
+              ? <>Circuit network: {catalogEntry(entity.name)!.cn}. <span className="text-amber-400">Physical behaviour not simulated</span> — its enable condition, controls and stand-in readings are (double-click to edit); other settings are preserved on export.</>
               : catalogEntry(entity.name)
                 ? 'Decoration — no circuit connection.'
                 : <><span className="text-amber-400">Not simulated</span> — unknown entity kept as a wire junction.</>}
@@ -157,6 +157,15 @@ export const EntityInspector: React.FC<Props> = ({ world, entityId, tick, onProb
                   </span>
                   <span className="flex items-center gap-1.5 normal-case">
                     <span className="text-zinc-500 font-mono">{net ? `net #${net.id} · ${net.nodes.size} pin${net.nodes.size === 1 ? '' : 's'}` : 'not connected'}</span>
+                    {net && Object.keys(net.signals).length > 1 && (
+                      <button
+                        onClick={() => signalMapEntries(net.signals).slice(0, 8).forEach((e) => onProbe(entity.id, conn, e.signal, 'network'))}
+                        title="Add every signal on this wire to the logic analyzer (up to 8)"
+                        className="px-1 rounded bg-zinc-800 hover:bg-zinc-700 text-amber-300"
+                      >
+                        <LineChart className="w-3 h-3 inline" /> all
+                      </button>
+                    )}
                     <button onClick={() => onStimulus(entity.id, conn)} title="Inject signals into this pin (test bench stimulus)" className="px-1 rounded bg-zinc-800 hover:bg-zinc-700 text-amber-300">
                       ⚡
                     </button>

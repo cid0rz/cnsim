@@ -4,6 +4,7 @@ import { StorageChest } from '../core/entities/storage-chest.js';
 import { SmallLamp } from '../core/entities/small-lamp.js';
 import { SignalID, getSignal } from '../core/types/signal.js';
 import { Builder, V, I } from './builder.js';
+import { GenericEntity } from '../core/entities/passive.js';
 
 export interface TestReport {
   passed: boolean;
@@ -53,6 +54,18 @@ export class Tester {
     const l = this.world.getEntity(id);
     if (!(l instanceof SmallLamp)) throw new Error(`Fixture #${id} is missing`);
     return l.isActive;
+  }
+  /** Whether the enable / close / open condition of a placeholder entity currently holds. */
+  conditionMet(id: number): boolean {
+    const g = this.world.getEntity(id);
+    if (!(g instanceof GenericEntity)) throw new Error(`Fixture #${id} is missing`);
+    return g.conditionMet;
+  }
+  /** Value a placeholder entity reads for a "set from circuit" control (e.g. the train limit). */
+  control(id: number, field: string): number | undefined {
+    const g = this.world.getEntity(id);
+    if (!(g instanceof GenericEntity)) throw new Error(`Fixture #${id} is missing`);
+    return g.controlValues[field];
   }
   check(ok: boolean, text: string) {
     if (this.failed) return;
@@ -449,13 +462,103 @@ const MORE_LEVELS: PuzzleLevel[] = [
         t.check(got === i + 1, `press #${i + 1} held for ${len} tick(s) → C = ${i + 1} (got ${got})`);
       });
     }
+  },
+  {
+    id: 'rocket-full',
+    title: 'Rocket ready',
+    difficulty: 'Intermediate',
+    description: 'A rocket silo lifts 1 000 kg. Rocket fuel weighs 10 kg per item, so a rocket holds 100 of them. A lamp should tell the loaders when a full rocket of fuel is waiting in the chest.',
+    objective: "The lamp (condition: check > 0) must be ON exactly while the chest holds at least one rocket's worth of rocket fuel, as computed by a selector combinator (not a hard-coded 100).",
+    hints: [
+      'The selector combinator has a "Rocket capacity" mode: for every item on its input it outputs how many fit into one rocket.',
+      'Chest → selector gives you the capacity; the chest itself still gives the stock. A decider can compare a signal on the red wire with the same signal on the green wire (use the red/green buttons on each side of the condition).',
+      'Wire the chest to the decider with red and the selector output to the decider with green: condition "Rocket fuel (red) ≥ Rocket fuel (green)" → output Check = 1. Careful: with an empty chest both sides are 0, so also require Rocket fuel (red) > 0 (AND).'
+    ],
+    setup: (b) => {
+      b.chest(0, 2, [], { name: 'Fuel chest', locked: true, id: F });
+      b.lamp(12, 2, { first_signal: V('check'), comparator: '>', constant: 0 }, { name: 'Rocket ready', locked: true, id: F + 1 });
+    },
+    test: (t) => {
+      const cases: [number, boolean][] = [[0, false], [99, false], [100, true], [250, true], [40, false], [100, true]];
+      for (const [n, on] of cases) {
+        t.setChest(F, n ? [[I('rocket-fuel'), n]] : []);
+        t.run(6);
+        t.check(t.lampOn(F + 1) === on, `${n} rocket fuel → lamp ${on ? 'ON' : 'OFF'}`);
+      }
+    }
+  },
+  {
+    id: 'restock',
+    title: 'Smart restocking',
+    difficulty: 'Advanced',
+    description: 'An inserter refills a chest from a buffer. It must not flip on and off around a single threshold: start refilling when the chest drops below 100 iron plates, and keep going until it reaches 500.',
+    objective: "The inserter's enable condition is \"Check > 0\". Produce Check = 1 to run it: ON below 100, stays ON until the stock reaches 500, then OFF (hysteresis).",
+    hints: [
+      'This is a latch with two thresholds: the output feeds back on itself.',
+      'One decider: (iron < 100) OR (iron < 500 AND Check > 0) → Check = 1, with its output wired back to its own input.',
+      'Use separate wires: chest → decider input on green, decider output → decider input and → inserter on red.'
+    ],
+    setup: (b) => {
+      b.chest(0, 2, [], { name: 'Stock chest', locked: true, id: F });
+      b.generic(12, 2, 'inserter', {
+        name: 'Refill inserter',
+        locked: true,
+        id: F + 1,
+        dir: 4,
+        setup: (g) => {
+          g.useCondition = true;
+          g.condition = { first_signal: V('check'), comparator: '>', constant: 0 };
+        }
+      });
+    },
+    test: (t) => {
+      const seq: [number, boolean][] = [[600, false], [300, false], [90, true], [300, true], [499, true], [500, false], [450, false], [99, true], [100, true], [500, false]];
+      for (const [n, on] of seq) {
+        t.setChest(F, n ? [[I('iron-plate'), n]] : []);
+        t.run(5);
+        t.check(t.conditionMet(F + 1) === on, `stock ${n} → inserter ${on ? 'ON' : 'OFF'}`);
+      }
+    }
+  },
+  {
+    id: 'train-limit',
+    title: 'Train limit controller',
+    difficulty: 'Advanced',
+    description: 'A loading station should accept one train per 1 000 iron ore in the depot, but never more than 4 at the same time, so the queue cannot block the junction.',
+    objective: 'The train stop reads its limit from signal L. Output L = floor(ore / 1000), capped at 4.',
+    hints: [
+      'Divide with an arithmetic combinator: Iron ore / 1000 → L.',
+      'To cap at 4 use two deciders on the result: "L ≤ 4 → copy L" and "L > 4 → output L = 4 (constant)". Only one of them is active, so their outputs can share a wire.',
+      "Wire: chest → arithmetic; arithmetic output → both deciders' inputs; both deciders' outputs → the train stop."
+    ],
+    setup: (b) => {
+      b.chest(0, 2, [], { name: 'Ore depot', locked: true, id: F });
+      b.generic(14, 2, 'train-stop', {
+        name: 'Loading station',
+        locked: true,
+        id: F + 1,
+        setup: (g) => {
+          g.controlFlags.trains_limit_signal = true;
+          g.controlSignals.trains_limit_signal = V('L');
+        }
+      });
+    },
+    test: (t) => {
+      const cases: [number, number][] = [[0, 0], [999, 0], [1000, 1], [3500, 3], [4000, 4], [9000, 4], [250000, 4], [2000, 2]];
+      for (const [ore, want] of cases) {
+        t.setChest(F, ore ? [[I('iron-ore'), ore]] : []);
+        t.run(8);
+        const got = t.control(F + 1, 'trains_limit_signal') ?? 0;
+        t.check(got === want, `${ore} ore → train limit ${want} (got ${got})`);
+      }
+    }
   }
 ];
 
 const ORDER = [
   'not-gate', 'window', 'sum-all', 'item-types',
-  'clock-60', 'each-filter', 'mux', 'blinker',
-  'edge-detector', 'sr-latch', 'register',
+  'clock-60', 'each-filter', 'mux', 'blinker', 'rocket-full',
+  'edge-detector', 'sr-latch', 'register', 'restock', 'train-limit',
   'selector-max', 'pulse-counter'
 ];
 

@@ -157,3 +157,73 @@ export const CATEGORY_LABELS: Record<EntityCategory, string> = {
   defense: 'Defence',
   decor: 'Other'
 };
+
+// ---------------------------------------------------------------------------------------------
+// Circuit behaviours of the placeholder entities
+// ---------------------------------------------------------------------------------------------
+
+export type EnableKind = 'enable' | 'close' | 'open' | 'switch';
+
+export interface ControlDef {
+  /** control_behavior field holding the signal. */
+  field: string;
+  /** control_behavior flag that turns the control on. */
+  flag: string;
+  label: string;
+}
+
+/** What the circuit condition of an entity means. */
+const ENABLE: Record<string, { kind: EnableKind; flag: string; label: string }> = {};
+const setEnable = (names: string[], kind: EnableKind, label: string, flag = 'circuit_enable_disable') =>
+  names.forEach((n) => (ENABLE[n] = { kind, flag, label }));
+
+setEnable(
+  [
+    'transport-belt', 'fast-transport-belt', 'express-transport-belt', 'loader',
+    'inserter', 'long-handed-inserter', 'fast-inserter', 'bulk-inserter',
+    'pump', 'offshore-pump', 'lab', 'stone-furnace', 'steel-furnace', 'electric-furnace',
+    'assembling-machine-1', 'assembling-machine-2', 'assembling-machine-3', 'chemical-plant', 'oil-refinery', 'centrifuge',
+    'electric-mining-drill', 'pumpjack', 'gun-turret', 'laser-turret', 'flamethrower-turret', 'artillery-turret', 'train-stop'
+  ],
+  'enable',
+  'Enabled'
+);
+setEnable(['rail-signal', 'rail-chain-signal'], 'close', 'Signal closed', 'circuit_close_signal');
+setEnable(['stone-wall', 'gate'], 'open', 'Gate open', 'circuit_open_gate');
+setEnable(['power-switch'], 'switch', 'Switch on');
+
+export function enableBehavior(name: string) {
+  return ENABLE[name];
+}
+
+const INSERTER_CONTROLS: ControlDef[] = [{ field: 'stack_control_input_signal', flag: 'circuit_set_stack_size', label: 'Stack size' }];
+const CONTROLS: Record<string, ControlDef[]> = {
+  inserter: INSERTER_CONTROLS,
+  'long-handed-inserter': INSERTER_CONTROLS,
+  'fast-inserter': INSERTER_CONTROLS,
+  'bulk-inserter': INSERTER_CONTROLS,
+  'train-stop': [
+    { field: 'trains_limit_signal', flag: 'set_trains_limit', label: 'Train limit' },
+    { field: 'priority_signal', flag: 'set_priority', label: 'Priority' }
+  ]
+};
+
+/** Values that the entity reads from the network (signal chosen by the player). */
+export function controlsFor(name: string): ControlDef[] {
+  return CONTROLS[name] ?? [];
+}
+
+/** Whether the entity can report values onto the wires (hand / belt / train / tank contents...). */
+export function canRead(name: string): boolean {
+  const c = catalogEntry(name);
+  return !!c && !c.simulated && /read/i.test(c.cn ?? '');
+}
+
+export function readLabel(name: string): string {
+  if (name === 'train-stop') return 'Stopped train contents / counts (stand-in values)';
+  if (/inserter/.test(name)) return 'Hand contents (stand-in values)';
+  if (/belt/.test(name)) return 'Belt contents (stand-in values)';
+  if (name === 'storage-tank') return 'Fluid level (stand-in values)';
+  if (name === 'accumulator') return 'Charge (stand-in values)';
+  return 'Reported values (stand-in values)';
+}

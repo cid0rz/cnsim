@@ -1,5 +1,9 @@
 import { BaseEntity, Direction } from './base-entity.js';
-import { catalogEntry } from '../entity-catalog.js';
+import { catalogEntry, controlsFor, enableBehavior } from '../entity-catalog.js';
+import { SimulationContext } from './base-entity.js';
+import { WireConnectorId } from '../graph/connector.js';
+import { SignalID, SignalMap, createSignalMap, addKey, signalKey, getSignal } from '../types/signal.js';
+import { CircuitCondition, evaluateCircuitCondition } from '../math/conditions.js';
 
 export const POLE_NAMES = ['small-electric-pole', 'medium-electric-pole', 'big-electric-pole', 'substation'];
 
@@ -25,18 +29,80 @@ export class Radar extends BaseEntity {
   }
 }
 
-/** Any blueprint entity the simulator does not model: kept (and re-exported) as an inert junction. */
+/**
+ * Any other blueprint entity (inserters, belts, train stops, machines...). Its physical behaviour is
+ * not simulated, but its circuit interface is: the enable/close/open condition is evaluated against
+ * the network, "set" controls (train limit, stack size...) read their signal, and values the real
+ * entity would report (hand contents, train contents...) can be given as editable stand-ins that
+ * drive the wires like a constant combinator.
+ */
 export class GenericEntity extends BaseEntity {
   readonly kind = 'generic' as const;
   /** Raw blueprint fields preserved for export. */
   public raw: Record<string, any> = {};
+
+  /** Whether the circuit condition is used (circuit_enable_disable / close / open). */
+  public useCondition = false;
+  public condition: CircuitCondition = { first_signal: undefined, comparator: '>', constant: 0 };
+  /** Signals of the "set from circuit" controls, by control_behavior field. */
+  public controlSignals: Record<string, SignalID | undefined> = {};
+  public controlFlags: Record<string, boolean> = {};
+  /** Stand-in values the entity reports onto the wires. */
+  public readings: { signal: SignalID; count: number }[] = [];
+
+  /** Evaluated every tick: is the condition currently true (always true when unused / unwired). */
+  public conditionMet = true;
+  /** Current value of each active control, by field. */
+  public controlValues: Record<string, number> = {};
+
   constructor(id: number, name: string, position: { x: number; y: number }, direction: Direction = 0) {
     super(id, name, position, direction);
   }
   get rotatable(): boolean {
     return !!catalogEntry(this.name)?.rotatable;
   }
+  get isStaticSource(): boolean {
+    return this.readings.length > 0;
+  }
+
+  public getEmittedSignals(): SignalMap {
+    const map = createSignalMap();
+    for (const r of this.readings) if (r.signal && r.count !== 0) addKey(map, signalKey(r.signal), r.count);
+    return map;
+  }
+
+  public commitOutputs(): void {
+    const emitted = this.getEmittedSignals();
+    this.activeOutputs.set(WireConnectorId.CircuitRed, emitted);
+    this.activeOutputs.set(WireConnectorId.CircuitGreen, emitted);
+  }
+
+  public updateSink(ctx: SimulationContext): void {
+    const ids = this.inputConnectorIds();
+    const wired = ctx.isWired(this.id, ids.red) || ctx.isWired(this.id, ids.green);
+    const inputs = this.readMerged(ctx);
+    this.conditionMet = !this.useCondition || !wired ? true : evaluateCircuitCondition(this.condition, inputs);
+    this.controlValues = {};
+    for (const c of controlsFor(this.name)) {
+      const sig = this.controlSignals[c.field];
+      if (this.controlFlags[c.field] && sig) this.controlValues[c.field] = getSignal(inputs, sig);
+    }
+  }
+
+  public resetSimulationState(): void {
+    super.resetSimulationState();
+    this.conditionMet = true;
+    this.controlValues = {};
+    if (this.readings.length) this.commitOutputs();
+  }
+
   public summary(): string {
-    return '';
+    const eb = enableBehavior(this.name);
+    const parts: string[] = [];
+    if (eb && this.useCondition) parts.push(`${eb.label}: ${this.conditionMet ? 'yes' : 'no'}`);
+    for (const c of controlsFor(this.name)) {
+      if (c.field in this.controlValues) parts.push(`${c.label} ${this.controlValues[c.field]}`);
+    }
+    return parts.join(' · ');
   }
 }

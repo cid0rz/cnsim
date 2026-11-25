@@ -15,6 +15,7 @@ import { SmallLamp, LampColorMode } from '../entities/small-lamp.js';
 import { StorageChest } from '../entities/storage-chest.js';
 import { DisplayPanel, DisplayMessage } from '../entities/display-panel.js';
 import { GenericEntity } from '../entities/passive.js';
+import { enableBehavior, controlsFor } from '../entity-catalog.js';
 import { createEntity } from '../entities/factory.js';
 import { CircuitCondition, normalizeComparator } from '../math/conditions.js';
 import { normalizeArithmeticOp } from '../math/int32.js';
@@ -176,9 +177,17 @@ export function importBlueprint(bp: BlueprintData): ImportResult {
         count_signal: normalizeSignal(s.count_signal),
         random_update_interval: s.random_update_interval ?? 0,
         quality_destination_signal: normalizeSignal(s.quality_destination_signal),
-        quality_source_static: typeof s.quality_source_static === 'string' ? s.quality_source_static : s.quality_source_static?.name
+        quality_source_static: typeof s.quality_source_static === 'string' ? s.quality_source_static : s.quality_source_static?.name,
+        quality_source_signal: normalizeSignal(s.quality_source_signal),
+        quality_filter: s.quality_filter
+          ? { quality: typeof s.quality_filter.quality === 'string' ? s.quality_filter.quality : s.quality_filter.quality?.name ?? 'normal', comparator: normalizeComparator(s.quality_filter.comparator) }
+          : undefined,
+        time_game_tick_signal: normalizeSignal(s.game_tick_signal ?? s.time_game_tick_signal),
+        time_day_tick_signal: normalizeSignal(s.day_tick_signal ?? s.time_day_tick_signal),
+        time_day_length_signal: normalizeSignal(s.day_length_signal ?? s.time_day_length_signal),
+        day_length: s.day_length
       };
-      if (!['select', 'count', 'random', 'stack-size', 'quality-transfer'].includes(entity.params.operation)) {
+      if (!['select', 'count', 'random', 'stack-size', 'rocket-capacity', 'quality-filter', 'quality-transfer', 'time'].includes(entity.params.operation)) {
         warnings.push(`Selector #${bpe.entity_number}: mode "${entity.params.operation}" is not simulated.`);
       }
     } else if (entity instanceof SmallLamp) {
@@ -207,6 +216,21 @@ export function importBlueprint(bp: BlueprintData): ImportResult {
       const { entity_number, name, position, direction, connections, ...rest } = bpe;
       entity.raw = rest;
       unsupported.add(bpe.name);
+      const eb = enableBehavior(bpe.name);
+      if (eb) {
+        // 2.0 uses explicit flags; 1.1 used circuit_mode_of_operation (1 = enable/disable, 3 = set filters...)
+        entity.useCondition = cb[eb.flag] ?? (legacy && cb.circuit_mode_of_operation === 1) ?? false;
+        entity.useCondition = !!entity.useCondition;
+        entity.condition = cond(cb.circuit_condition);
+      }
+      for (const c of controlsFor(bpe.name)) {
+        entity.controlSignals[c.field] = normalizeSignal(cb[c.field]);
+        entity.controlFlags[c.field] = !!cb[c.flag];
+      }
+      if (bpe.cnsim?.readings) {
+        entity.readings = bpe.cnsim.readings.map((r: any) => ({ signal: normalizeSignal(r.signal)!, count: r.count })).filter((r: any) => r.signal);
+        entity.commitOutputs();
+      }
     }
     entities.push(entity);
   }
@@ -363,7 +387,16 @@ export function exportEntityControl(entity: BaseEntity, bpe: BlueprintEntity): v
       o.random_update_interval = p.random_update_interval ?? 0;
     } else if (p.operation === 'quality-transfer') {
       o.quality_destination_signal = sig(p.quality_destination_signal);
-      o.quality_source_static = p.quality_source_static ?? 'normal';
+      if (p.quality_source_signal) o.quality_source_signal = sig(p.quality_source_signal);
+      else o.quality_source_static = p.quality_source_static ?? 'normal';
+    } else if (p.operation === 'quality-filter') {
+      o.quality_filter = { quality: p.quality_filter?.quality ?? 'normal', comparator: p.quality_filter?.comparator ?? '=' };
+    } else if (p.operation === 'time') {
+      // field names for the time mode are unverified against the game
+      o.game_tick_signal = p.time_game_tick_signal ? sig(p.time_game_tick_signal) : undefined;
+      o.day_tick_signal = p.time_day_tick_signal ? sig(p.time_day_tick_signal) : undefined;
+      o.day_length_signal = p.time_day_length_signal ? sig(p.time_day_length_signal) : undefined;
+      o.day_length = p.day_length;
     }
     bpe.control_behavior = clean(o);
   } else if (entity instanceof SmallLamp) {
@@ -383,6 +416,33 @@ export function exportEntityControl(entity: BaseEntity, bpe: BlueprintEntity): v
     }
   } else if (entity instanceof GenericEntity) {
     Object.assign(bpe, entity.raw);
+    const eb = enableBehavior(entity.name);
+    const ctl = controlsFor(entity.name);
+    if (eb || ctl.length) {
+      const cb: any = { ...(entity.raw.control_behavior ?? {}) };
+      if (eb) {
+        if (entity.useCondition) {
+          cb[eb.flag] = true;
+          cb.circuit_condition = condOut(entity.condition);
+        } else {
+          delete cb[eb.flag];
+          delete cb.circuit_condition;
+          delete cb.circuit_mode_of_operation;
+        }
+      }
+      for (const c of ctl) {
+        const s = entity.controlSignals[c.field];
+        if (entity.controlFlags[c.field] && s) {
+          cb[c.flag] = true;
+          cb[c.field] = sig(s);
+        } else {
+          delete cb[c.flag];
+          delete cb[c.field];
+        }
+      }
+      if (Object.keys(cb).length) bpe.control_behavior = cb;
+      else delete bpe.control_behavior;
+    }
   }
 }
 
@@ -415,6 +475,7 @@ export function exportBlueprint(
     if (opts.includeSimState) {
       const sim: any = {};
       if (e.locked) sim.locked = true;
+      if (e instanceof GenericEntity && e.readings.length) sim.readings = e.readings.map((r) => ({ signal: r.signal, count: r.count }));
       if (e instanceof StorageChest && e.inventory.length) {
         sim.inventory = e.inventory.map((i) => ({ signal: i.signal, count: i.count }));
       }

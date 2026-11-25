@@ -11,6 +11,8 @@ import { PALETTE } from './core/entities/factory.js';
 import { EntityIcon } from './ui/components/EntityIcon.js';
 import { EntityPalette } from './ui/components/EntityPalette.js';
 import { catalogEntry } from './core/entity-catalog.js';
+import { encodeShare, shareFromHash, SHARE_PREFIX } from './core/share.js';
+import { Clip, copySelection, clipToString, clipFromText, rotateGroup } from './core/engine/clipboard.js';
 import { EXAMPLES, loadExample } from './minigame/examples.js';
 import { SignalID, signalKey } from './core/types/signal.js';
 import { Direction } from './core/entities/base-entity.js';
@@ -27,7 +29,17 @@ export const App: React.FC = () => {
     const w = new SimulationWorld();
     let loaded = false;
     try {
-      const saved = localStorage.getItem(BOARD_KEY);
+      // a shared link wins over the autosave
+      const shared = shareFromHash(window.location.hash);
+      if (shared) {
+        w.deserialize(shared);
+        loaded = true;
+      }
+    } catch {
+      /* invalid share link: ignore */
+    }
+    try {
+      const saved = loaded ? null : localStorage.getItem(BOARD_KEY);
       if (saved) {
         w.deserialize(saved);
         loaded = true;
@@ -47,7 +59,18 @@ export const App: React.FC = () => {
   const [tool, setTool] = useState<Tool>({ mode: 'select' });
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [placeDir, setPlaceDir] = useState<Direction>(4);
-  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [selectedId, setSelectedIdRaw] = useState<number | null>(null);
+  const [selection, setSelection] = useState<number[]>([]);
+  const [clip, setClip] = useState<Clip | null>(null);
+  const setSelectedId = (id: number | null) => {
+    setSelectedIdRaw(id);
+    setSelection(id === null ? [] : [id]);
+  };
+  const selectMany = (ids: number[]) => {
+    setSelection(ids);
+    setSelectedIdRaw(ids.length === 1 ? ids[0] : null);
+    if (ids.length === 1) setSideTab('inspect');
+  };
   const [editingId, setEditingId] = useState<number | null>(null);
   const [altMode, setAltMode] = useState(true);
   const [wireView, setWireView] = useState<WireView>('normal');
@@ -60,9 +83,14 @@ export const App: React.FC = () => {
   const [focusReq, setFocusReq] = useState(0);
   const [helpOpen, setHelpOpen] = useState(false);
 
-  const undoStack = useRef<string[]>([]);
-  const redoStack = useRef<string[]>([]);
-  const editSnapshot = useRef<string | null>(null);
+  interface UndoEntry {
+    s: string;
+    tick: number;
+  }
+  const undoStack = useRef<UndoEntry[]>([]);
+  const redoStack = useRef<UndoEntry[]>([]);
+  const editSnapshot = useRef<UndoEntry | null>(null);
+  const snap = (): UndoEntry => ({ s: world.serialize(), tick: world.currentTick });
 
   const showToast = (text: string, kind: 'info' | 'warn' | 'bp' = 'info') => {
     setToast({ text, kind });
@@ -72,28 +100,29 @@ export const App: React.FC = () => {
 
   // ---------------------------------------------------------------- undo / redo
   const pushUndo = useCallback(() => {
-    undoStack.current.push(world.serialize());
+    undoStack.current.push(snap());
     if (undoStack.current.length > 100) undoStack.current.shift();
     redoStack.current = [];
   }, [world]);
 
-  const restore = (json: string) => {
-    world.deserialize(json);
+  const restore = (e: UndoEntry) => {
+    world.deserialize(e.s, e.tick);
     if (selectedId !== null && !world.getEntity(selectedId)) setSelectedId(null);
+    setSelection((sel) => sel.filter((id) => world.getEntity(id)));
     setProbes((ps) => ps.filter((p) => world.getEntity(p.entityId)));
     rerender();
   };
   const undo = () => {
     const s = undoStack.current.pop();
     if (!s) return showToast('Nothing to undo');
-    redoStack.current.push(world.serialize());
+    redoStack.current.push(snap());
     restore(s);
-    showToast('Undone (simulation reset to tick 0)');
+    showToast('Undone');
   };
   const redo = () => {
     const s = redoStack.current.pop();
     if (!s) return;
-    undoStack.current.push(world.serialize());
+    undoStack.current.push(snap());
     restore(s);
   };
 
@@ -202,12 +231,42 @@ export const App: React.FC = () => {
     if (selectedId === id) setSelectedId(null);
     changed();
   };
+  const removeSelection = () => {
+    const ids = selection.filter((id) => world.getEntity(id) && !world.getEntity(id)!.locked);
+    if (!ids.length) return;
+    pushUndo();
+    ids.forEach((id) => world.removeEntity(id));
+    setProbes((ps) => ps.filter((p) => !ids.includes(p.entityId)));
+    setSelectedId(null);
+    changed();
+    showToast(`Removed ${ids.length} entit${ids.length === 1 ? 'y' : 'ies'}`);
+  };
+  const copySel = (cut = false) => {
+    const c = copySelection(world, selection);
+    if (!c) return showToast('Nothing selected');
+    setClip(c);
+    navigator.clipboard?.writeText(clipToString(c)).catch(() => {});
+    showToast(`Copied ${c.bp.entities!.length} entit${c.bp.entities!.length === 1 ? 'y' : 'ies'} (also as a Factorio blueprint string)`);
+    if (cut) removeSelection();
+  };
+  const startPaste = (c: Clip | null) => {
+    if (!c) return showToast('Clipboard is empty — select entities and press Ctrl+C');
+    setClip(c);
+    setTool({ mode: 'paste' });
+  };
+  const rotateSelection = (ccw: boolean) => {
+    const ents = selection.map((id) => world.getEntity(id)).filter((e): e is NonNullable<typeof e> => !!e);
+    if (!ents.length) return;
+    pushUndo();
+    rotateGroup(ents, ccw);
+    changed();
+  };
   const openEditor = (id: number) => {
-    editSnapshot.current = world.serialize();
+    editSnapshot.current = snap();
     setEditingId(id);
   };
   const closeEditor = () => {
-    if (editSnapshot.current && editSnapshot.current !== world.serialize()) {
+    if (editSnapshot.current && editSnapshot.current.s !== world.serialize()) {
       undoStack.current.push(editSnapshot.current);
       redoStack.current = [];
     }
@@ -269,22 +328,34 @@ export const App: React.FC = () => {
         redo();
         return;
       }
+      if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+        const lk = k.toLowerCase();
+        if (lk === 'c') { e.preventDefault(); copySel(false); }
+        else if (lk === 'x') { e.preventDefault(); copySel(true); }
+        else if (lk === 'a') { e.preventDefault(); selectMany(Array.from(world.entities.keys())); }
+        return;
+      }
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (k === ' ') {
         e.preventDefault();
         setPlaying((p) => !p);
       } else if (k === '.' || k === 'ArrowRight') step(e.shiftKey ? 10 : 1);
       else if (k === ',' || k === 'ArrowLeft') stepBack();
-      else if (k === 'Escape' || k === 'q' || k === 'Q') setTool({ mode: 'select' });
+      else if (k === 'Escape' || k === 'q' || k === 'Q') {
+        if (tool.mode === 'select' && selection.length) setSelectedId(null);
+        setTool({ mode: 'select' });
+      }
       else if (k === 'v' || k === 'V') setTool({ mode: 'select' });
       else if (k === '1') setTool({ mode: 'wire', color: 'red' });
       else if (k === '2') setTool({ mode: 'wire', color: 'green' });
       else if (k === 'x' || k === 'X') setTool({ mode: 'cutter' });
       else if (k === 'r' || k === 'R') {
         if (tool.mode === 'place') setPlaceDir((d) => (d + (e.shiftKey ? 12 : 4)) % 16);
+        else if (selection.length > 1) rotateSelection(e.shiftKey);
         else if (selectedId !== null) rotate(selectedId, e.shiftKey);
       } else if (k === 'Delete' || k === 'Backspace') {
-        if (selectedId !== null) remove(selectedId);
+        if (selection.length > 1) removeSelection();
+        else if (selectedId !== null) remove(selectedId);
       } else if (k === 'e' || k === 'E' || k === 'Enter') {
         if (selectedId !== null) openEditor(selectedId);
       } else if (k === 'Tab') {
@@ -300,6 +371,21 @@ export const App: React.FC = () => {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
+  });
+
+  // Ctrl+V: a blueprint string from the system clipboard (e.g. copied in Factorio) or the board clipboard
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      const t = e.target as HTMLElement;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+      if (editingId !== null || bpOpen) return;
+      const text = e.clipboardData?.getData('text') ?? '';
+      const fromText = text ? clipFromText(text) : null;
+      e.preventDefault();
+      startPaste(fromText ?? clip);
+    };
+    window.addEventListener('paste', onPaste);
+    return () => window.removeEventListener('paste', onPaste);
   });
 
   const editing = editingId !== null ? world.getEntity(editingId) ?? null : null;
@@ -376,6 +462,19 @@ export const App: React.FC = () => {
         <button onClick={() => setBpOpen('import')} className="flex items-center gap-1.5 px-3 py-1.5 rounded text-xs bg-zinc-800 hover:bg-zinc-700 border border-zinc-700">
           <FileCode className="w-3.5 h-3.5 text-amber-400" /> Blueprint
         </button>
+        <button
+          onClick={() => {
+            const url = `${window.location.origin}${window.location.pathname}${SHARE_PREFIX}${encodeShare(world.serialize())}`;
+            navigator.clipboard?.writeText(url).then(
+              () => showToast(url.length > 8000 ? `Link copied (${url.length} chars — very long, some apps may cut it)` : 'Share link copied: it contains the whole board'),
+              () => showToast('Could not access the clipboard', 'warn')
+            );
+          }}
+          title="Copy a link that opens this exact board (circuit, test bench and chest contents)"
+          className="px-3 py-1.5 rounded text-xs bg-zinc-800 hover:bg-zinc-700 border border-zinc-700"
+        >
+          Share
+        </button>
         <HBtn onClick={clearBoard} title="Clear board">
           <Trash2 className="w-4 h-4" />
         </HBtn>
@@ -435,6 +534,9 @@ export const App: React.FC = () => {
               tool={tool}
               placeDirection={placeDir}
               selectedId={selectedId}
+              selection={selection}
+              onSelectMany={selectMany}
+              clip={clip}
               altMode={altMode}
               wireView={wireView}
               probes={probes}
@@ -449,7 +551,8 @@ export const App: React.FC = () => {
               onToolDone={() => setTool({ mode: 'select' })}
             />
             <div className="absolute top-2 left-2 text-[11px] text-zinc-400 bg-zinc-900/85 border border-zinc-800 rounded px-2 py-1 pointer-events-none">
-              {tool.mode === 'select' && 'Drag to move · double-click to configure · right-click removes · drag empty space to pan'}
+              {tool.mode === 'select' && (selection.length > 1 ? `${selection.length} selected · drag to move · R rotates · Ctrl+C / X copy / cut · Del removes · Esc clears` : 'Drag to move · Shift+drag box-selects · Ctrl+click adds · Ctrl+C/V copy & paste · double-click configures · right-click removes')}
+              {tool.mode === 'paste' && 'Click to paste (repeat as often as you like) · right-click / Esc to stop'}
               {tool.mode === 'wire' && `${tool.color} wire: click a terminal, then another (again on an existing pair removes it) · right-click to cancel`}
               {tool.mode === 'cutter' && 'Click a wire to cut it, or a terminal to cut all its wires'}
               {tool.mode === 'place' && `Click to place ${PALETTE.find((p) => p.name === tool.name)?.label ?? catalogEntry(tool.name)?.label ?? tool.name} · R rotates · right-click / Esc to stop`}
@@ -569,6 +672,8 @@ const HelpOverlay: React.FC<{ onClose: () => void }> = ({ onClose }) => {
     ['W', 'Cycle wire display: all / dimmed / focus on selection'],
     ['F', 'Fit view to circuit'],
     ['Ctrl+Z / Ctrl+Shift+Z', 'Undo / redo'],
+    ['Shift+drag · Ctrl+click · Ctrl+A', 'Box select · toggle · select all'],
+    ['Ctrl+C / X / V', 'Copy / cut / paste (also blueprint strings from Factorio)'],
     ['Esc / Q', 'Back to select tool'],
     ['Wheel / drag empty / middle drag', 'Zoom / pan']
   ];

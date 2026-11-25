@@ -71,6 +71,11 @@ export abstract class BaseEntity {
     return false;
   }
 
+  /** Emits fixed signals regardless of the tick (constant combinators, chests, stand-in readings). */
+  get isStaticSource(): boolean {
+    return false;
+  }
+
   /** Whether the entity can be rotated (affects footprint / terminals). */
   get rotatable(): boolean {
     return false;

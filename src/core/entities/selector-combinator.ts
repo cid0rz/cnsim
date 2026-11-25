@@ -1,9 +1,13 @@
 import { CombinatorBase, Direction, SimulationContext, sigLabel } from './base-entity.js';
-import { SignalID, SignalMap, createSignalMap, setKey, signalKey, sortedKeys, compareSignalKeys } from '../types/signal.js';
-import { ITEM_STACK_SIZES } from '../types/signal-catalog.js';
+import { SignalID, SignalMap, createSignalMap, setKey, signalKey, sortedKeys, compareSignalKeys, parseSignalKey } from '../types/signal.js';
+import { ITEM_STACK_SIZES, ITEM_WEIGHTS, DEFAULT_ITEM_WEIGHT, ROCKET_LIFT_WEIGHT } from '../types/signal-catalog.js';
+import { Comparator, evaluateComparator } from '../math/conditions.js';
+
+export const QUALITIES = ['normal', 'uncommon', 'rare', 'epic', 'legendary'];
+export const qualityRank = (q?: string) => Math.max(0, QUALITIES.indexOf(q ?? 'normal'));
 
 /** Selector operations supported by the simulator (names match Factorio blueprints). */
-export type SelectorMode = 'select' | 'count' | 'random' | 'stack-size' | 'quality-transfer';
+export type SelectorMode = 'select' | 'count' | 'random' | 'stack-size' | 'rocket-capacity' | 'quality-filter' | 'quality-transfer' | 'time';
 
 /** Mirrors Factorio's SelectorCombinatorParameters (subset). */
 export interface SelectorParameters {
@@ -20,6 +24,16 @@ export interface SelectorParameters {
   /** quality-transfer (static): output this signal with the given quality. */
   quality_destination_signal?: SignalID;
   quality_source_static?: string;
+  /** quality-transfer: take the quality from the highest-quality input of this signal instead. */
+  quality_source_signal?: SignalID;
+  /** quality-filter: pass inputs whose quality compares true against `quality`. */
+  quality_filter?: { quality: string; comparator: Comparator };
+  /** time: output signals for the game tick, the tick within the day and the day length. */
+  time_game_tick_signal?: SignalID;
+  time_day_tick_signal?: SignalID;
+  time_day_length_signal?: SignalID;
+  /** time: day length in ticks (Nauvis: 25 000). */
+  day_length?: number;
 }
 
 /**
@@ -89,11 +103,47 @@ export class SelectorCombinator extends CombinatorBase {
         }
         break;
       }
+      case 'rocket-capacity': {
+        for (const k of keys) {
+          const [type, name] = k.split(':');
+          if (type !== 'item') continue;
+          const w = ITEM_WEIGHTS[name] ?? DEFAULT_ITEM_WEIGHT;
+          setKey(out, k, Math.max(1, Math.floor(ROCKET_LIFT_WEIGHT / w)));
+        }
+        break;
+      }
+      case 'quality-filter': {
+        const f = p.quality_filter ?? { quality: 'normal', comparator: '=' as Comparator };
+        for (const k of keys) {
+          if (evaluateComparator(qualityRank(parseSignalKey(k).quality), f.comparator, qualityRank(f.quality))) setKey(out, k, inputs[k]);
+        }
+        break;
+      }
       case 'quality-transfer': {
         const dst = p.quality_destination_signal;
         if (!dst) break;
+        let quality = p.quality_source_static;
+        if (p.quality_source_signal) {
+          // highest quality present among the inputs for the source signal
+          let best = -1;
+          for (const k of keys) {
+            const id = parseSignalKey(k);
+            if (id.type === p.quality_source_signal.type && id.name === p.quality_source_signal.name && qualityRank(id.quality) > best) {
+              best = qualityRank(id.quality);
+              quality = QUALITIES[best];
+            }
+          }
+          if (best < 0) break;
+        }
         const v = inputs[signalKey({ ...dst, quality: undefined })];
-        if (v !== undefined) setKey(out, signalKey({ ...dst, quality: p.quality_source_static }), v);
+        if (v !== undefined) setKey(out, signalKey({ ...dst, quality }), v);
+        break;
+      }
+      case 'time': {
+        const len = Math.max(1, p.day_length ?? 25000);
+        if (p.time_game_tick_signal) setKey(out, signalKey(p.time_game_tick_signal), ctx.tick);
+        if (p.time_day_tick_signal) setKey(out, signalKey(p.time_day_tick_signal), ctx.tick % len);
+        if (p.time_day_length_signal) setKey(out, signalKey(p.time_day_length_signal), len);
         break;
       }
     }
@@ -127,6 +177,12 @@ export class SelectorCombinator extends CombinatorBase {
         return `random/${p.random_update_interval ?? 1}t`;
       case 'stack-size':
         return 'stack size';
+      case 'rocket-capacity':
+        return 'rocket capacity';
+      case 'quality-filter':
+        return `quality ${p.quality_filter?.comparator ?? '='} ${p.quality_filter?.quality ?? 'normal'}`;
+      case 'time':
+        return `time (day ${p.day_length ?? 25000}t)`;
       case 'quality-transfer':
         return `quality → ${p.quality_source_static ?? 'normal'}`;
     }
