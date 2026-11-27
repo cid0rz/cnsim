@@ -3,6 +3,12 @@
 A browser sandbox and puzzle game for Factorio 2.0 circuit networks. You can build circuits or paste a blueprint, then step tick by tick, inspect every network, plot signals and rewind time.
 
 ```bash
+./start.sh       # install if needed, start the app and open the browser (--prod, --port N, --no-open)
+```
+
+Or run the steps yourself:
+
+```bash
 npm install
 npm run dev      # http://localhost:3000
 npm test         # engine + challenge tests (vitest)
