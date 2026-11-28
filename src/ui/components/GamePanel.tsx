@@ -13,6 +13,7 @@ interface Props {
   onStop: () => void;
   onSpeed: (speed: number) => void;
   onPause: () => void;
+  onResume: () => void;
 }
 
 const SPEEDS = [
@@ -32,7 +33,7 @@ const Section: React.FC<{ title: string; children: React.ReactNode }> = ({ title
 const Button: React.FC<React.ButtonHTMLAttributes<HTMLButtonElement> & { primary?: boolean }> = ({ primary, className, ...props }) => (
   <button
     {...props}
-    className={`px-2.5 py-1 rounded text-xs border disabled:opacity-40 disabled:cursor-default ${
+    className={`px-2.5 py-1 rounded text-xs whitespace-nowrap border disabled:opacity-40 disabled:cursor-default ${
       primary ? 'bg-amber-600 hover:bg-amber-500 border-amber-500 text-zinc-950 font-semibold' : 'bg-zinc-800 hover:bg-zinc-700 border-zinc-700'
     } ${className ?? ''}`}
   />
@@ -42,9 +43,10 @@ const Code: React.FC<{ children: React.ReactNode }> = ({ children }) => (
   <code className="font-mono text-[11px] bg-zinc-950 border border-zinc-800 rounded px-1 select-text">{children}</code>
 );
 
-export const GamePanel: React.FC<Props> = ({ bridge, watching, tick, pauseOnBreakpoint, setPauseOnBreakpoint, onSendBoard, onLoad, onStop, onSpeed, onPause }) => {
-  const { available, paused, status, capture, gamePort } = bridge;
-  const online = bridge.online && !paused;
+export const GamePanel: React.FC<Props> = ({ bridge, watching, tick, pauseOnBreakpoint, setPauseOnBreakpoint, onSendBoard, onLoad, onStop, onSpeed, onPause, onResume }) => {
+  const { available, paused, canResume, status, capture, gamePort } = bridge;
+  // whether the game hears the app: an old mod does not while paused
+  const online = bridge.online && (!paused || canResume);
   if (available === false) {
     return (
       <p className="p-4 text-xs text-zinc-400">
@@ -56,7 +58,7 @@ export const GamePanel: React.FC<Props> = ({ bridge, watching, tick, pauseOnBrea
     <div className="text-xs text-zinc-300">
       <Section title="Factorio">
         <div className="flex items-center gap-2">
-          <span className={`w-2.5 h-2.5 rounded-full ${online ? 'bg-emerald-500' : paused ? 'bg-amber-400' : 'bg-zinc-600'}`} />
+          <span className={`w-2.5 h-2.5 rounded-full ${paused ? 'bg-amber-400' : online ? 'bg-emerald-500' : 'bg-zinc-600'}`} />
           {paused ? (
             <span className="text-amber-300">Paused in the game</span>
           ) : online && status ? (
@@ -67,9 +69,10 @@ export const GamePanel: React.FC<Props> = ({ bridge, watching, tick, pauseOnBrea
             <span className="text-zinc-400">Waiting for the game…</span>
           )}
         </div>
-        {paused && (
+        {paused && !canResume && (
           <p className="text-zinc-400 leading-relaxed">
-            Continue there: <Code>Ctrl+Alt+P</Code> or <Code>/cnsim-resume</Code>; step with <Code>Ctrl+Alt+O</Code> or <Code>/cnsim-step 10</Code>.
+            This mod version cannot hear the app while paused. Continue in the game with <Code>/cnsim-resume</Code>, then quit Factorio and run{' '}
+            <Code>npm run install-mod</Code>.
           </p>
         )}
         {!online && !paused && (
@@ -140,16 +143,19 @@ export const GamePanel: React.FC<Props> = ({ bridge, watching, tick, pauseOnBrea
         </div>
         <div className="flex items-center gap-2">
           <span className="text-zinc-500 w-16">Ticks</span>
-          <Button disabled={!online} onClick={onPause}>
-            Pause the game
+          <Button disabled={!online || paused} onClick={onPause}>
+            Pause game
+          </Button>
+          <Button primary={paused && canResume} disabled={!bridge.online || !paused || !canResume} onClick={onResume}>
+            Resume game
           </Button>
         </div>
         <label className="flex items-center gap-2">
           <input type="checkbox" checked={pauseOnBreakpoint} onChange={(e) => setPauseOnBreakpoint(e.target.checked)} /> Pause the game when a breakpoint hits
         </label>
         <p className="text-zinc-500 leading-relaxed">
-          A paused game cannot hear the app, so continue from the game: <Code>Ctrl+Alt+O</Code> or <Code>/cnsim-step 10</Code> to step,{' '}
-          <Code>Ctrl+Alt+P</Code> or <Code>/cnsim-resume</Code> to run. Every stepped tick shows up here.
+          Step a paused game from inside it with <Code>Ctrl+Alt+O</Code> or <Code>/cnsim-step 10</Code>; every stepped tick shows up here.{' '}
+          <Code>Ctrl+Alt+P</Code> pauses and resumes there too.
         </p>
       </Section>
     </div>

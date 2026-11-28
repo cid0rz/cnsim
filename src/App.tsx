@@ -154,7 +154,7 @@ export const App: React.FC = () => {
   // ---------------------------------------------------------------- breakpoints follow probes
   useEffect(() => {
     world.breakpoints = probes
-      .filter((p) => p.breakpoint?.enabled)
+      .filter((p): p is Probe & { signal: SignalID } => !!p.breakpoint?.enabled && !!p.signal)
       .map((p) => ({
         id: p.id,
         entityId: p.entityId,
@@ -297,9 +297,11 @@ export const App: React.FC = () => {
     editSnapshot.current = null;
     setEditingId(null);
   };
-  const addProbe = (entityId: number, connectorId: number, signal: SignalID, mode: 'network' | 'output') => {
+  /** Without a signal the whole pin is plotted. */
+  const addProbe = (entityId: number, connectorId: number, signal: SignalID | undefined, mode: 'network' | 'output') => {
+    const key = (s?: SignalID) => (s ? signalKey(s) : '');
     setProbes((ps) => {
-      if (ps.some((p) => p.entityId === entityId && p.connectorId === connectorId && p.mode === mode && signalKey(p.signal) === signalKey(signal))) return ps;
+      if (ps.some((p) => p.entityId === entityId && p.connectorId === connectorId && p.mode === mode && key(p.signal) === key(signal))) return ps;
       const color = TRACE_COLORS[ps.length % TRACE_COLORS.length];
       return [...ps, { id: `p${Date.now()}${Math.random()}`, entityId, connectorId, signal, mode, color }];
     });
@@ -696,6 +698,7 @@ export const App: React.FC = () => {
                 onStop={stopWatching}
                 onSpeed={(speed) => askGame({ t: 'speed', speed })}
                 onPause={() => askGame({ t: 'pause' })}
+                onResume={() => askGame({ t: 'resume' })}
               />
             ) : sideTab === 'inspect' ? (
               <EntityInspector

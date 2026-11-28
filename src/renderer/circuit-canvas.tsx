@@ -50,7 +50,8 @@ export interface Probe {
   id: string;
   entityId: number;
   connectorId: number;
-  signal: SignalID;
+  /** Unset: the whole pin, every signal it carries. */
+  signal?: SignalID;
   /** 'network': value on the wire network at that connector; 'output': the entity's own output. */
   mode: 'network' | 'output';
   color: string;

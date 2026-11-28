@@ -3,11 +3,12 @@
 --
 -- Packets, both ways:  "CNS1 <message id> <part> <parts> <bytes of a JSON message>"
 --
--- From the app:   hello, blueprint {bp}, watch {capture, every}, unwatch, speed {speed}, pause
+-- From the app:   hello, blueprint {bp}, watch {capture, every}, unwatch, speed {speed}, pause, resume
 -- To the app:     status, capture {id?, bp}, frame {capture, tick, entities}, done, error
 --
--- While ticks are paused the game does not read UDP, so stepping and resuming are done in the game
--- (hotkeys or /cnsim-resume, /cnsim-step).
+-- No ticks run while paused, so on_tick cannot read UDP then. Clearing a surface still raises an
+-- event on the next update, so the mod keeps clearing a tiny surface of its own and reads there.
+-- Stepping and resuming also work in the game (hotkeys or /cnsim-step, /cnsim-resume).
 
 local common = require("common")
 
@@ -15,6 +16,7 @@ local live = {}
 local PART = 32000 -- bytes of JSON per outgoing packet
 local MAX_PARTS = 2000
 local WATCH_LIMIT = 200 -- entities reported every tick; more are reported less often
+local LISTENER = "cnsim-listener" -- the surface cleared over and over while paused
 
 local function state()
   storage.live = storage.live or { sent = 0, captures = 0, incoming = {} }
@@ -56,6 +58,7 @@ local function status()
     game = script.active_mods.base,
     tick = game.tick,
     speed = game.speed,
+    paused = game.tick_paused,
     players = #game.connected_players,
     capture = s.capture and s.capture.id,
     watching = s.watch and s.watch.capture
@@ -178,6 +181,30 @@ local function resume()
   state().countdown = nil
   game.ticks_to_run = 0
   game.tick_paused = false
+  status()
+end
+
+--- Starts (or keeps) reading UDP while paused; see the top of this file. Calling it again is
+--- harmless: a surface is only cleared once per update.
+local function listen()
+  local surface = game.surfaces[LISTENER]
+  if not surface then
+    surface = game.create_surface(LISTENER, { width = 1, height = 1 })
+    for _, force in pairs(game.forces) do force.set_surface_hidden(surface, true) end
+  end
+  surface.clear()
+end
+
+local function on_listener_cleared(event)
+  local surface = game.surfaces[LISTENER]
+  if not (surface and surface.index == event.surface_index) then return end
+  local stepping = storage.live and storage.live.countdown
+  if not (game.tick_paused or stepping) then
+    game.delete_surface(surface) -- running again: on_tick reads UDP from here on
+    return
+  end
+  if game.tick_paused then pcall(helpers.recv_udp) end
+  surface.clear()
 end
 
 -- in a multiplayer game only admins may slow or pause it (an empty server has nobody to disturb)
@@ -246,8 +273,17 @@ end
 function requests.pause()
   local player = target_player()
   if not allowed(player) then return send({ t = "error", re = "pause", message = "only an admin can pause the game" }) end
+  if game.tick_paused then return status() end
   pause_after(0)
-  notify(player, "Paused by the app. /cnsim-resume continues, /cnsim-step runs one tick.")
+  notify(player, "Paused by the app. Resume there, or with /cnsim-resume; /cnsim-step runs one tick.")
+end
+
+function requests.resume()
+  local player = target_player()
+  if not allowed(player) then return send({ t = "error", re = "resume", message = "only an admin can resume the game" }) end
+  if not game.tick_paused then return status() end
+  resume()
+  notify(player, "Resumed by the app.")
 end
 
 local function receive(event)
@@ -289,6 +325,8 @@ function live.on_tick()
     if s.countdown <= 0 then
       s.countdown = nil
       game.tick_paused = true
+      listen()
+      status()
     end
     send_frame() -- every stepped tick is reported
     return
@@ -306,6 +344,7 @@ function live.on_tick()
 end
 
 script.on_event(defines.events.on_udp_packet_received, receive)
+script.on_event(defines.events.on_surface_cleared, on_listener_cleared)
 
 local function on_selected(event)
   if event.item ~= "cnsim-select" then return end

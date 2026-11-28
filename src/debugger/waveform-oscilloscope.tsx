@@ -1,10 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { SimulationWorld, WorldSnapshot } from '../core/engine/simulation-world.js';
-import { getSignal } from '../core/types/signal.js';
+import { SimulationWorld } from '../core/engine/simulation-world.js';
+import { probeRows, sampleRow, ProbeRow } from './probe-rows.js';
 import { signalDisplay } from '../core/types/signal-catalog.js';
 import { COMPARATORS, Comparator } from '../core/math/conditions.js';
 import { Probe, prettyName } from '../renderer/circuit-canvas.js';
-import { SignalIcon, NumberInput } from '../ui/components/SignalPicker.js';
+import { SignalIcon, SignalPicker, NumberInput } from '../ui/components/SignalPicker.js';
 import { Activity, ChevronDown, ChevronUp, Trash2, OctagonPause, Download, Ruler } from 'lucide-react';
 
 export const TRACE_COLORS = ['#38bdf8', '#fbbf24', '#f472b6', '#34d399', '#a78bfa', '#fb7185', '#22d3ee', '#facc15'];
@@ -21,11 +21,6 @@ interface Props {
 
 const ROW = 46;
 const WINDOWS = [60, 120, 300, 600, 1800];
-
-export function sampleProbe(world: SimulationWorld, p: Probe, s: WorldSnapshot): number {
-  const sig = p.mode === 'output' ? world.sampleOutput(s, p.entityId, p.connectorId) : world.sampleNetwork(s, p.entityId, p.connectorId);
-  return getSignal(sig, p.signal);
-}
 
 export const WaveformOscilloscope: React.FC<Props> = ({ world, tick, probes, setProbes, expanded, onToggle, onRewind }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -45,8 +40,11 @@ export const WaveformOscilloscope: React.FC<Props> = ({ world, tick, probes, set
 
   const history = world.getHistory();
   const visible = history.slice(Math.max(0, history.length - windowTicks));
-  const series = probes.map((p) => visible.map((s) => sampleProbe(world, p, s)));
-  const height = Math.max(ROW, probes.length * ROW);
+  const rows = probeRows(world, probes, visible);
+  const series = rows.map((r) => visible.map((s) => sampleRow(world, r, s)));
+  const height = Math.max(ROW, rows.length * ROW);
+  /** A watched pin's traces take successive colours, starting with its own. */
+  const colorOf = (r: ProbeRow) => TRACE_COLORS[(Math.max(0, TRACE_COLORS.indexOf(r.probe.color)) + r.index) % TRACE_COLORS.length];
   const step = width / windowTicks;
   const x0 = width - visible.length * step; // left edge of data
 
@@ -87,7 +85,9 @@ export const WaveformOscilloscope: React.FC<Props> = ({ world, tick, probes, set
       void firstTick;
     }
 
-    probes.forEach((p, idx) => {
+    rows.forEach((row, idx) => {
+      const p = row.probe;
+      const color = colorOf(row);
       const vals = series[idx];
       const top = idx * ROW;
       ctx.strokeStyle = '#1f2125';
@@ -109,7 +109,7 @@ export const WaveformOscilloscope: React.FC<Props> = ({ world, tick, probes, set
       ctx.stroke();
       ctx.setLineDash([]);
       // fill + stepped trace
-      ctx.strokeStyle = p.color;
+      ctx.strokeStyle = color;
       ctx.lineWidth = 1.5;
       ctx.beginPath();
       vals.forEach((v, i) => {
@@ -121,7 +121,7 @@ export const WaveformOscilloscope: React.FC<Props> = ({ world, tick, probes, set
       });
       ctx.stroke();
       // value labels at changes when there is room
-      ctx.fillStyle = p.color;
+      ctx.fillStyle = color;
       ctx.font = '9px ui-monospace, monospace';
       let lastLabelX = -Infinity;
       vals.forEach((v, i) => {
@@ -172,10 +172,14 @@ export const WaveformOscilloscope: React.FC<Props> = ({ world, tick, probes, set
   });
 
   const exportCsv = () => {
-    const header = ['tick', ...probes.map((p) => `${signalDisplay(p.signal).label} [${p.mode === 'output' ? 'out' : 'net'} #${p.entityId}.${p.connectorId}]`)];
-    const rows = history.map((s) => [s.tick, ...probes.map((p) => sampleProbe(world, p, s))]);
+    const all = probeRows(world, probes, history);
+    const header = [
+      'tick',
+      ...all.map((r) => `${r.signal ? signalDisplay(r.signal).label : 'no signal'} [${r.probe.mode === 'output' ? 'out' : 'net'} #${r.probe.entityId}.${r.probe.connectorId}]`)
+    ];
+    const lines = history.map((s) => [s.tick, ...all.map((r) => sampleRow(world, r, s))]);
     const esc = (v: string | number) => (/[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v));
-    const csv = [header, ...rows].map((r) => r.map(esc).join(',')).join('\n');
+    const csv = [header, ...lines].map((r) => r.map(esc).join(',')).join('\n');
     const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
     const a = document.createElement('a');
     a.href = url;
@@ -235,42 +239,67 @@ export const WaveformOscilloscope: React.FC<Props> = ({ world, tick, probes, set
           <div className="w-72 shrink-0 border-r border-zinc-800 bg-zinc-900/50">
             {probes.length === 0 && (
               <div className="p-3 text-[11px] text-zinc-500 leading-relaxed" style={{ height: ROW * 2 }}>
-                No probes yet. Select an entity and click the chart icon next to any signal in the inspector.
+                No probes yet. Select an entity and click a chart icon in the inspector: next to a pin to plot whatever it carries, or next to one signal.
               </div>
             )}
-            {probes.map((p, idx) => {
+            {rows.map((row, idx) => {
+              const p = row.probe;
               const ent = world.getEntity(p.entityId);
+              const wholePin = !p.signal;
               const cur = cursorSnap ? series[idx][cursorIndex!] : series[idx][series[idx].length - 1] ?? 0;
+              const where = p.mode === 'output' ? 'own output' : `${p.connectorId % 2 ? 'red' : 'green'} ${p.connectorId >= 3 ? 'out' : 'in'} net`;
               return (
-                <div key={p.id} className="px-2 flex flex-col justify-center border-b border-zinc-800/80" style={{ height: ROW }}>
+                <div key={row.id} className="px-2 flex flex-col justify-center border-b border-zinc-800/80" style={{ height: ROW }}>
                   <div className="flex items-center gap-1.5 text-[11px]">
-                    <span className="w-2 h-2 rounded-full shrink-0" style={{ background: p.color }} />
-                    <SignalIcon signal={p.signal} size={16} />
-                    <span className="truncate flex-1" title={signalDisplay(p.signal).label}>
-                      {signalDisplay(p.signal).label}
-                    </span>
-                    <span className="font-mono tabular-nums text-zinc-100">{cur}</span>
-                    {markSnap && cursorSnap && (
+                    <span className="w-2 h-2 rounded-full shrink-0" style={{ background: colorOf(row) }} />
+                    {row.signal ? (
+                      <>
+                        <SignalIcon signal={row.signal} size={16} />
+                        <span className="truncate flex-1" title={signalDisplay(row.signal).label}>
+                          {signalDisplay(row.signal).label}
+                        </span>
+                        <span className="font-mono tabular-nums text-zinc-100">{cur}</span>
+                      </>
+                    ) : (
+                      <>
+                        {/* naming a signal narrows the probe to it, before it ever appears */}
+                        <SignalPicker size={20} allowEmpty={false} onChange={(signal) => signal && update(p.id, { signal })} />
+                        <span className="truncate flex-1 text-zinc-500 italic">waiting for signals</span>
+                      </>
+                    )}
+                    {markSnap && cursorSnap && row.signal && (
                       <span className="font-mono tabular-nums text-amber-400" title="Change between marker A and the cursor">
                         Δ{cur - (series[idx][markIndex] ?? 0) >= 0 ? '+' : ''}
                         {cur - (series[idx][markIndex] ?? 0)}
                       </span>
                     )}
-                    <button onClick={() => setProbes(probes.filter((q) => q.id !== p.id))} className="text-zinc-600 hover:text-red-400">
+                    <button
+                      title={wholePin ? 'Stop plotting this pin' : 'Remove this trace'}
+                      onClick={() => setProbes(probes.filter((q) => q.id !== p.id))}
+                      className="text-zinc-600 hover:text-red-400"
+                    >
                       <Trash2 className="w-3 h-3" />
                     </button>
                   </div>
                   <div className="flex items-center gap-1 text-[10px] text-zinc-500">
                     <span className="truncate flex-1">
-                      {ent ? prettyName(ent) : 'deleted'} · {p.mode === 'output' ? 'own output' : `${p.connectorId % 2 ? 'red' : 'green'} ${p.connectorId >= 3 ? 'out' : 'in'} net`}
+                      {ent ? prettyName(ent) : 'deleted'} · {where}
+                      {wholePin && ' · whole pin'}
+                      {row.hidden > 0 && ` · +${row.hidden} more`}
                     </span>
-                    <button
-                      title="Pause when condition is met"
-                      onClick={() => update(p.id, { breakpoint: { comparator: p.breakpoint?.comparator ?? '≠', value: p.breakpoint?.value ?? 0, enabled: !p.breakpoint?.enabled } })}
-                      className={p.breakpoint?.enabled ? 'text-red-400' : 'text-zinc-600 hover:text-zinc-300'}
-                    >
-                      <OctagonPause className="w-3 h-3" />
-                    </button>
+                    {row.signal && (
+                      <button
+                        title={wholePin ? 'Pause on a value of this signal (adds its own trace)' : 'Pause when condition is met'}
+                        onClick={() => {
+                          const breakpoint = { comparator: p.breakpoint?.comparator ?? ('≠' as Comparator), value: p.breakpoint?.value ?? 0, enabled: !p.breakpoint?.enabled };
+                          if (!wholePin) update(p.id, { breakpoint });
+                          else setProbes([...probes, { ...p, id: `${row.id}:break:${Date.now()}`, signal: row.signal, color: colorOf(row), breakpoint }]);
+                        }}
+                        className={p.breakpoint?.enabled ? 'text-red-400' : 'text-zinc-600 hover:text-zinc-300'}
+                      >
+                        <OctagonPause className="w-3 h-3" />
+                      </button>
+                    )}
                     {p.breakpoint?.enabled && (
                       <>
                         <select

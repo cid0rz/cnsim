@@ -1,4 +1,4 @@
-import React, { useEffect, useReducer } from 'react';
+import React, { useEffect, useReducer, useRef, useState } from 'react';
 import { GenericEntity } from '../../core/entities/passive.js';
 import { catalogEntry, enableBehavior, controlsFor, canRead, readLabel, isWireable, wireSelection } from '../../core/entity-catalog.js';
 import { BaseEntity } from '../../core/entities/base-entity.js';
@@ -23,6 +23,37 @@ interface Props {
   onUpdate: () => void;
 }
 
+/** How much of the window must stay on screen, so that it can always be grabbed again. */
+const KEEP_VISIBLE = 80;
+
+/** Moves a window by its title bar. The place is remembered while the app is open. */
+function useDragToMove() {
+  const [offset, setOffset] = useState({ x: 0, y: 0 });
+  const start = useRef<{ x: number; y: number; ox: number; oy: number; box: DOMRect } | null>(null);
+  const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v));
+  const handle = {
+    onPointerDown: (e: React.PointerEvent<HTMLElement>) => {
+      // the title bar also holds the label field and the close button
+      if (e.button !== 0 || (e.target as HTMLElement).closest('input, button')) return;
+      e.currentTarget.setPointerCapture(e.pointerId);
+      start.current = { x: e.clientX, y: e.clientY, ox: offset.x, oy: offset.y, box: e.currentTarget.parentElement!.getBoundingClientRect() };
+    },
+    onPointerMove: (e: React.PointerEvent) => {
+      const s = start.current;
+      if (!s) return;
+      const dx = clamp(e.clientX - s.x, KEEP_VISIBLE - s.box.right, window.innerWidth - KEEP_VISIBLE - s.box.left);
+      const dy = clamp(e.clientY - s.y, -s.box.top, window.innerHeight - KEEP_VISIBLE / 2 - s.box.top);
+      setOffset({ x: s.ox + dx, y: s.oy + dy });
+    },
+    onPointerUp: () => (start.current = null),
+    onPointerCancel: () => (start.current = null),
+    onDoubleClick: (e: React.MouseEvent) => {
+      if (!(e.target as HTMLElement).closest('input, button')) setOffset({ x: 0, y: 0 });
+    }
+  };
+  return { offset, handle };
+}
+
 /** Edits mutate the entity in place; a local counter forces a re-render. */
 function useEdit(onUpdate: () => void) {
   const [, force] = useReducer((x) => x + 1, 0);
@@ -43,12 +74,21 @@ export const EntityConfigModal: React.FC<Props> = ({ entity, onClose, onUpdate }
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [entity, onClose]);
+  const drag = useDragToMove();
   if (!entity) return null;
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="bg-zinc-900 border border-zinc-600 rounded-lg shadow-2xl w-full max-w-2xl max-h-[88vh] flex flex-col text-zinc-100">
-        <div className="px-4 py-2.5 border-b border-zinc-700 flex items-center gap-3 bg-zinc-800/70 rounded-t-lg">
+    // no dimming: the point of moving the window is to watch the board beside it
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div
+        className="bg-zinc-900 border border-zinc-600 rounded-lg shadow-2xl w-full max-w-2xl max-h-[88vh] flex flex-col text-zinc-100"
+        style={{ transform: `translate(${drag.offset.x}px, ${drag.offset.y}px)` }}
+      >
+        <div
+          {...drag.handle}
+          title="Drag to move · double-click to centre"
+          className="px-4 py-2.5 border-b border-zinc-700 flex items-center gap-3 bg-zinc-800/70 rounded-t-lg cursor-move touch-none select-none"
+        >
           <h3 className="font-semibold text-sm flex-1">{prettyName(entity)}</h3>
           <input
             value={entity.customName ?? ''}

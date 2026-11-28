@@ -11,8 +11,10 @@ export interface GameBridge {
   available: boolean | null;
   /** The game is answering. */
   online: boolean;
-  /** Ticks are paused: the game reads nothing until it is resumed from inside the game. */
+  /** Ticks are paused in the game. */
   paused: boolean;
+  /** The mod hears the app while paused, so it can be resumed from here. */
+  canResume: boolean;
   gamePort: number;
   status?: GameStatus;
   capture?: ReceivedCapture;
@@ -51,8 +53,8 @@ export function useGameBridge(enabled: boolean, handlers: BridgeHandlers): GameB
       }
       const m = data.message;
       if (m.t === 'status') {
-        // only a running game answers
-        setPaused(false);
+        // older mods only answer while running
+        setPaused(m.paused ?? false);
         setStatus(m);
       } else if (m.t === 'frame') {
         setPaused(m.paused);
@@ -81,5 +83,5 @@ export function useGameBridge(enabled: boolean, handlers: BridgeHandlers): GameB
     }
   }, []);
 
-  return { available, online, paused, gamePort, status, capture, send };
+  return { available, online, paused, canResume: status?.paused !== undefined, gamePort, status, capture, send };
 }

@@ -11,9 +11,10 @@ export type ToGame =
   | { t: 'watch'; capture: number; every?: number }
   | { t: 'unwatch' }
   | { t: 'speed'; speed: number }
-  | { t: 'pause' };
+  | { t: 'pause' }
+  | { t: 'resume' };
 
-export const TO_GAME_TYPES: ToGame['t'][] = ['blueprint', 'watch', 'unwatch', 'speed', 'pause'];
+export const TO_GAME_TYPES: ToGame['t'][] = ['blueprint', 'watch', 'unwatch', 'speed', 'pause', 'resume'];
 
 export interface GameStatus {
   t: 'status';
@@ -21,6 +22,8 @@ export interface GameStatus {
   game: string;
   tick: number;
   speed: number;
+  /** Ticks are paused. Absent in mods older than 0.3.0, which hear nothing while paused. */
+  paused?: boolean;
   players: number;
   capture?: number;
   watching?: number;

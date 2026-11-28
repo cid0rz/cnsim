@@ -18,7 +18,8 @@ interface Props {
   world: SimulationWorld;
   entityId: number | null;
   tick: number;
-  onProbe: (entityId: number, connectorId: number, signal: SignalID, mode: 'network' | 'output') => void;
+  /** Without a signal the whole pin is plotted. */
+  onProbe: (entityId: number, connectorId: number, signal: SignalID | undefined, mode: 'network' | 'output') => void;
   /** Add a ⚡ stimulus / ✓ check for a pin (or the lamp) to the active test case. */
   onStimulus: (entityId: number, connectorId: number) => void;
   onCheck: (entityId: number, connectorId: number, mode: 'network' | 'lamp') => void;
@@ -64,8 +65,8 @@ export const EntityInspector: React.FC<Props> = ({ world, entityId, tick, onProb
         <p>Click an entity to inspect the live signals on each of its red/green connections.</p>
         <p>Hover a wire or terminal on the board for a quick look at its network.</p>
         <p>
-          Click <LineChart className="inline w-3 h-3 text-amber-400" /> next to a signal to plot it in the logic analyzer, where you can also set
-          breakpoints.
+          Click <LineChart className="inline w-3 h-3 text-amber-400" /> next to a pin (all it carries) or next to one signal to plot it in the logic
+          analyzer, where you can also set breakpoints.
         </p>
       </div>
     );
@@ -139,12 +140,12 @@ export const EntityInspector: React.FC<Props> = ({ world, entityId, tick, onProb
       </div>
 
       {entity instanceof CombinatorBase && (
-        <Section title="Own output (on the wire now)">
+        <Section title="Own output (on the wire now)" action={<PlotButton title="Plot this output in the logic analyzer" onClick={() => onProbe(entity.id, 3, undefined, 'output')} />}>
           <SignalTable signals={entity.currentOutput()} empty="outputs nothing" onProbe={(s) => onProbe(entity.id, 3, s, 'output')} />
         </Section>
       )}
       {(entity instanceof ConstantCombinator || entity instanceof StorageChest) && (
-        <Section title="Emitting">
+        <Section title="Emitting" action={<PlotButton title="Plot this output in the logic analyzer" onClick={() => onProbe(entity.id, 1, undefined, 'output')} />}>
           <SignalTable signals={entity.ownSignals()} empty="emits nothing" onProbe={(s) => onProbe(entity.id, 1, s, 'output')} />
         </Section>
       )}
@@ -164,15 +165,7 @@ export const EntityInspector: React.FC<Props> = ({ world, entityId, tick, onProb
                   </span>
                   <span className="flex items-center gap-1.5 normal-case">
                     <span className="text-zinc-500 font-mono">{net ? `net #${net.id} · ${net.nodes.size} pin${net.nodes.size === 1 ? '' : 's'}` : 'not connected'}</span>
-                    {net && Object.keys(net.signals).length > 1 && (
-                      <button
-                        onClick={() => signalMapEntries(net.signals).slice(0, 8).forEach((e) => onProbe(entity.id, conn, e.signal, 'network'))}
-                        title="Add every signal on this wire to the logic analyzer (up to 8)"
-                        className="px-1 rounded bg-zinc-800 hover:bg-zinc-700 text-amber-300"
-                      >
-                        <LineChart className="w-3 h-3 inline" /> all
-                      </button>
-                    )}
+                    <PlotButton title="Plot this pin in the logic analyzer (every signal it carries)" onClick={() => onProbe(entity.id, conn, undefined, 'network')} />
                     <button onClick={() => onStimulus(entity.id, conn)} title="Inject signals into this pin (test bench stimulus)" className="px-1 rounded bg-zinc-800 hover:bg-zinc-700 text-amber-300">
                       ⚡
                     </button>
@@ -192,9 +185,18 @@ export const EntityInspector: React.FC<Props> = ({ world, entityId, tick, onProb
   );
 };
 
-const Section: React.FC<{ title: string; children: React.ReactNode }> = ({ title, children }) => (
+const PlotButton: React.FC<{ title: string; onClick: () => void }> = ({ title, onClick }) => (
+  <button onClick={onClick} title={title} className="px-1 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 text-amber-300 normal-case">
+    <LineChart className="w-3 h-3 inline" />
+  </button>
+);
+
+const Section: React.FC<{ title: string; children: React.ReactNode; action?: React.ReactNode }> = ({ title, children, action }) => (
   <div className="border-b border-zinc-800 py-1.5">
-    <div className="px-3 pb-1 text-[10px] uppercase tracking-wider text-zinc-500 font-semibold">{title}</div>
+    <div className="px-3 pb-1 flex items-center justify-between gap-2 text-[10px] uppercase tracking-wider text-zinc-500 font-semibold">
+      {title}
+      {action}
+    </div>
     {children}
   </div>
 );

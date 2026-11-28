@@ -29,15 +29,15 @@ To use another port, change the launch option and start the app with `CNSIM_GAME
 | Bring a blueprint into the app | Hold it (item or library) and press `Ctrl+Alt+V` or type `/cnsim-send` |
 | Watch it run | **Load and watch live**: board, inspector and logic analyzer show the game |
 | Slow the game down | Speed buttons in the app |
-| Pause | **Pause the game** in the app, a probe breakpoint, `Ctrl+Alt+P` or `/cnsim-pause` |
+| Pause | **Pause game** in the app, a probe breakpoint, `Ctrl+Alt+P` or `/cnsim-pause` |
 | Step | `Ctrl+Alt+O` (one tick) or `/cnsim-step 10` |
-| Resume | `Ctrl+Alt+P` or `/cnsim-resume` |
+| Resume | **Resume game** in the app, `Ctrl+Alt+P` or `/cnsim-resume` |
 
 Hotkeys can be changed under Settings → Controls.
 
 ## Good to know
 
-- **A paused game cannot hear the app.** Factorio only reads these messages while ticks run, so stepping and resuming are done in the game. Messages sent meanwhile arrive on resume.
+- **While paused** the mod keeps listening by clearing a tiny hidden surface of its own, `cnsim-listener`, which it removes when the game runs again. If you save and load while paused, resume once from the game. Stepping is done in the game.
 - Watched selections report every tick up to 200 entities; larger ones less often.
 - Ghosts in a selection are drawn washed out in blue and carry no signals; they switch to live values as soon as they are built. Removed entities show in red.
 - Constant combinators and chests show what they hold in the game, even if you change them after selecting. Their settings on the board stay as loaded, and wires or other settings changed in game need a new selection.
@@ -48,7 +48,7 @@ Hotkeys can be changed under Settings → Controls.
 
 ## Check with a real player
 
-The automated test (`npm run game-test`) covers the relay, area capture, live frames, ghosts being built, settings changed in game, pausing, exact stepping and slow motion against a headless game. It has no player, so these are **untested**:
+The automated test (`npm run game-test`) covers the relay, area capture, live frames, ghosts being built, settings changed in game, pausing, resuming from the app, exact stepping and slow motion against a headless game. It has no player, so these are **untested**:
 
 - [ ] The mod loads in your game, and the shortcut button and `Ctrl+Alt+C` give the selection tool.
 - [ ] Selecting an area prints "Sent N entities to the app" and the app offers to load it.
@@ -56,3 +56,4 @@ The automated test (`npm run game-test`) covers the relay, area capture, live fr
 - [ ] **Send board to my cursor** puts a blueprint in your cursor without adding an item.
 - [ ] `Ctrl+Alt+P` and `Ctrl+Alt+O` work, **including while paused**. If they do not, `/cnsim-resume` and `/cnsim-step` do the same.
 - [ ] The speed buttons slow your game.
+- [ ] **Resume game** in the app continues your paused game.

@@ -18,13 +18,13 @@ npm run game-test   # compare the simulator with your installed game (see below)
 
 ## Features
 
-- **Board:** place constant/arithmetic/decider/selector combinators, lamps, display panels, chests, poles and radars. Wire them with red and green wires (click one terminal, then another). Rotate, move, delete, undo/redo (the simulation tick is kept), and autosave to localStorage. Shift+drag box-selects, Ctrl+click toggles, Ctrl+C/X/V copy, cut and paste (also Factorio blueprint strings, both ways), Ctrl+A selects all, and a minimap appears on large boards. **Share** copies a link that contains the whole board.
+- **Board:** place constant/arithmetic/decider/selector combinators, lamps, display panels, chests, poles and radars. Wire them with red and green wires (click one terminal, then another). Rotate, move, delete, undo/redo (the simulation tick is kept), and autosave to localStorage. Shift+drag box-selects, Ctrl+click toggles, Ctrl+C/X/V copy, cut and paste (also Factorio blueprint strings, both ways), Ctrl+A selects all, and a minimap appears on large boards. **Share** copies a link that contains the whole board. An entity's settings window can be dragged by its title bar.
 - **Simulation:** run at 1–3000 UPS, step forward, step backward (3600 ticks of history), or reset to tick 0. The random number generator is seeded, so time travel is exact.
 - **Debugger:**
   - The inspector shows the red/green network for every terminal and the combinator's own output.
   - Hovering a wire or terminal shows a tooltip for that network.
   - Alt mode (Tab) shows each entity's settings and outputs on the board.
-  - The logic analyzer plots the signals you probe. You can set a breakpoint per probe and click the plot to rewind to that tick.
+  - The logic analyzer plots the signals you probe: one signal, or a whole pin (every signal it carries, even if it carries none yet). You can set a breakpoint per probe and click the plot to rewind to that tick.
 - **Test bench:** test cases with ⚡ stimuli (inject signals into any red/green pin, wired or not, from tick A to B or as a repeating pulse) and ✓ checks (a pin's wire value, an entity's own output, or a lamp's state, at a tick or over a tick range). Run cases headlessly with a pass/fail report showing the first failing tick, or watch them live on the board with the debugger. Test cases are saved with the board but are not exported to Factorio.
 - **Display:** separate red and green pins on every terminal; labels and badges are drawn above the wires; wire display modes (W): all, dimmed, or focus on the selected/hovered entity.
 - **Space Age:** quality on any signal (pick it in the signal picker), all selector quality modes, and the expansion's items, signals and entities.

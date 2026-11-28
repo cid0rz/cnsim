@@ -72,6 +72,7 @@ function ops.info()
     version = script.active_mods.base,
     quality = script.feature_flags.quality == true,
     space_age = script.active_mods["space-age"] ~= nil,
+    listening = game.surfaces["cnsim-listener"] ~= nil,
     tick = game.tick,
     speed = game.speed
   }

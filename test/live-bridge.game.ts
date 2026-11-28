@@ -124,6 +124,37 @@ export function liveBridgeTests(context: () => { game: GameServer; gamePort: num
     await next<GameFrame>('frame', from, (f) => !f.paused && clockValue(f) > value);
   }, 30000);
 
+  it('keeps hearing the app while paused, and resumes from it', async () => {
+    const real = async () => (await game.call('peek')).entities.find((e: any) => e.n === 2).connectors['3'][0][3] as number;
+    // twice, then after a step from the console: listening must start again every time
+    for (const step of [false, false, true]) {
+      let from = received.length;
+      await link.send({ t: 'pause' });
+      await next<GameStatus>('status', from, (s) => s.paused === true);
+      if (step) {
+        from = received.length;
+        await game.command('/cnsim-step 3');
+        await next<GameStatus>('status', from, (s) => s.paused === true);
+      }
+      // heartbeats are answered although no tick runs, and the circuit stands still
+      const held = await real();
+      from = received.length;
+      await wait(700);
+      const answers = received.slice(from).filter((m): m is GameStatus => m.t === 'status');
+      expect(answers.length).toBeGreaterThan(1);
+      expect(answers.every((s) => s.paused)).toBe(true);
+      expect(link.online).toBe(true);
+      expect(await real()).toBe(held);
+
+      from = received.length;
+      await link.send({ t: 'resume' });
+      await next<GameFrame>('frame', from, (f) => !f.paused && clockValue(f) > held);
+      await wait(200);
+      // nothing is left behind in the save once the game runs again
+      expect((await game.call('info')).listening).toBe(false);
+    }
+  }, 30000);
+
   it('follows ghosts once they are built, and the settings changed in game', async () => {
     const w = new SimulationWorld();
     const b = new Builder(w);
