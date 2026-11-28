@@ -75,6 +75,8 @@ interface CircuitCanvasProps {
   /** Called before a user mutation (for undo). */
   onBeforeChange: () => void;
   onChange: () => void;
+  /** The user tried to move or remove a locked fixture. */
+  onLocked?: () => void;
   onToolDone?: () => void;
   focusRequest?: number;
 }
@@ -123,10 +125,13 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
     | { type: 'group'; ids: number[]; start: { x: number; y: number }; orig: Map<number, { x: number; y: number }>; dx: number; dy: number; started: boolean; moved: boolean }
     | { type: 'box'; x0: number; y0: number; x1: number; y1: number; additive: boolean }
     | { type: 'mini' }
+    | { type: 'locked'; sx: number; sy: number }
     | null
   >(null);
   const pasteGhost = useRef<{ clip: Clip; content: ClipContent } | null>(null);
   const [hover, setHover] = useState<Hover>(null);
+  /** The pointer is on a wire that crosses an entity: dragging there moves the entity. */
+  const [overEntity, setOverEntity] = useState(false);
   const [tipPos, setTipPos] = useState({ x: 0, y: 0 });
   const [zoomPct, setZoomPct] = useState(100);
 
@@ -210,14 +215,24 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
         if (Math.hypot(p.x - x, p.y - y) < wr) return { type: 'wire', wire: w };
       }
     }
-    // entities (topmost = last)
-    const ents = Array.from(world.entities.values());
+    const entity = entityAt(sx, sy);
+    return entity ? { type: 'entity', entity } : null;
+  };
+
+  /** The topmost entity (the last one) whose body is under the screen point, wires aside. */
+  const entityAt = (sx: number, sy: number): BaseEntity | null => {
+    const p = toWorld(sx, sy);
+    const ents = Array.from(propsRef.current.world.entities.values());
     for (let i = ents.length - 1; i >= 0; i--) {
       const b = bounds(ents[i]);
-      if (p.x >= b.x0 && p.x <= b.x1 && p.y >= b.y0 && p.y <= b.y1) return { type: 'entity', entity: ents[i] };
+      if (p.x >= b.x0 && p.x <= b.x1 && p.y >= b.y0 && p.y <= b.y1) return ents[i];
     }
     return null;
   };
+
+  /** What the select tool grabs: a wire lying across an entity does not get in the way. */
+  const grabbed = (hit: Hover, sx: number, sy: number): BaseEntity | null =>
+    hit?.type === 'entity' ? hit.entity : hit?.type === 'pin' ? hit.hit.entity : entityAt(sx, sy);
 
   const overlaps = (name: string, dir: Direction, cx: number, cy: number, ignoreId?: number) => {
     const f = footprintFor(name, dir);
@@ -775,6 +790,24 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
         ctx.stroke();
       }
     }
+    if (e.unbuilt) {
+      // like the game's ghosts: washed out in blue
+      ctx.fillStyle = e.unbuilt === 'ghost' ? 'rgba(56,138,214,0.45)' : 'rgba(214,72,56,0.45)';
+      roundRect(ctx, x, y, w, h, z * 0.1);
+      ctx.fill();
+      ctx.setLineDash([4, 3]);
+      ctx.strokeStyle = e.unbuilt === 'ghost' ? '#7dd3fc' : '#f87171';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      ctx.setLineDash([]);
+      if (z > 22) {
+        ctx.fillStyle = '#fff';
+        ctx.font = `bold ${Math.max(8, z * 0.17)}px sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(e.unbuilt === 'ghost' ? 'ghost' : 'gone', x + w / 2, y + h / 2);
+      }
+    }
     if (e.locked) {
       ctx.strokeStyle = '#d4a017';
       ctx.lineWidth = 1.5;
@@ -797,11 +830,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
     }
 
     // label (hidden in alt mode when output badges cover the body)
-    const badgesShown =
-      alt && z > 16 && e.id >= 0 &&
-      Object.keys(
-        e instanceof CombinatorBase ? e.currentOutput() : e instanceof ConstantCombinator || e instanceof StorageChest ? e.getEmittedSignals() : {}
-      ).length > 0;
+    const badgesShown = alt && z > 16 && e.id >= 0 && Object.keys(e.ownSignals()).length > 0;
     if (label && z > 18 && !badgesShown) {
       ctx.fillStyle = accent;
       const big = e.isCombinator && label.length <= 3;
@@ -884,10 +913,8 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
         ctx.fillStyle = '#d4d4d8';
         ctx.fillText(summary, p.x + W / 2, ty + 1);
       }
-      let sig: SignalMap | null = null;
-      if (e instanceof CombinatorBase) sig = e.currentOutput();
-      else if (e instanceof ConstantCombinator || e instanceof StorageChest) sig = e.getEmittedSignals();
-      if (sig && Object.keys(sig).length) {
+      const sig = e.ownSignals();
+      if (Object.keys(sig).length) {
         const s = Math.max(14, z * 0.42);
         drawSignalRow(ctx, sig, p.x + W / 2, p.y + H / 2 - s / 2 + (e.isCombinator ? 0 : 0), e.isCombinator ? 3 : 2);
       }
@@ -1132,7 +1159,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
     }
 
     // select tool
-    const ent = hit?.type === 'entity' ? hit.entity : hit?.type === 'pin' ? hit.hit.entity : null;
+    const ent = grabbed(hit, p.x, p.y);
     const sel = propsRef.current.selection;
     if (ent && (ev.ctrlKey || ev.metaKey)) {
       // toggle membership
@@ -1148,13 +1175,18 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
         const e = world.getEntity(id);
         if (e && !e.locked) orig.set(id, { ...e.position });
       }
-      drag.current = { type: 'group', ids: Array.from(orig.keys()), start: m, orig, dx: 0, dy: 0, started: false, moved: false };
+      // locked pieces stay behind; say so when the one being dragged is among them
+      drag.current = ent.locked
+        ? { type: 'locked', sx: p.x, sy: p.y }
+        : { type: 'group', ids: Array.from(orig.keys()), start: m, orig, dx: 0, dy: 0, started: false, moved: false };
       return;
     }
     if (ent) {
       onSelect(ent.id);
       const m = toWorld(p.x, p.y);
-      if (!ent.locked) drag.current = { type: 'move', entity: ent, ox: m.x - ent.position.x, oy: m.y - ent.position.y, moved: false, started: false };
+      drag.current = ent.locked
+        ? { type: 'locked', sx: p.x, sy: p.y }
+        : { type: 'move', entity: ent, ox: m.x - ent.position.x, oy: m.y - ent.position.y, moved: false, started: false };
     } else {
       onSelect(null);
       drag.current = { type: 'pan', sx: p.x, sy: p.y, cx: cam.current.x, cy: cam.current.y, button: 0, moved: false };
@@ -1173,6 +1205,14 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
     }
     if (d?.type === 'mini') {
       panToMini(p.x, p.y);
+      return;
+    }
+    if (d?.type === 'locked') {
+      // a click only selects: the message is for an attempt to drag
+      if (Math.hypot(p.x - d.sx, p.y - d.sy) > 6) {
+        drag.current = null;
+        propsRef.current.onLocked?.();
+      }
       return;
     }
     if (d?.type === 'box') {
@@ -1220,6 +1260,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
     }
     const h = hitTest(p.x, p.y);
     updateHover(h);
+    setOverEntity(h?.type === 'wire' && !!entityAt(p.x, p.y));
     setTipPos(p);
   };
 
@@ -1264,7 +1305,9 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
         onBeforeChange();
         world.removeWire(hit.wire.id);
         onChange();
-      } else if (hit?.type === 'entity' && !hit.entity.locked) {
+      } else if (hit?.type === 'entity' && hit.entity.locked) {
+        propsRef.current.onLocked?.();
+      } else if (hit?.type === 'entity') {
         onBeforeChange();
         world.removeEntity(hit.entity.id);
         if (propsRef.current.selectedId === hit.entity.id) propsRef.current.onSelect(null);
@@ -1290,8 +1333,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
 
   const onDoubleClick = (ev: React.MouseEvent) => {
     const p = pointer(ev);
-    const hit = hitTest(p.x, p.y);
-    const ent = hit?.type === 'entity' ? hit.entity : hit?.type === 'pin' ? hit.hit.entity : null;
+    const ent = grabbed(hitTest(p.x, p.y), p.x, p.y);
     if (ent) propsRef.current.onEdit(ent.id);
   };
 
@@ -1306,7 +1348,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
   }, [props.tool, props.clip]);
 
   const cursor =
-    props.tool.mode === 'place' || props.tool.mode === 'paste' ? 'copy' : props.tool.mode === 'wire' ? 'crosshair' : props.tool.mode === 'cutter' ? 'not-allowed' : hover?.type === 'entity' ? 'move' : 'default';
+    props.tool.mode === 'place' || props.tool.mode === 'paste' ? 'copy' : props.tool.mode === 'wire' ? 'crosshair' : props.tool.mode === 'cutter' ? 'not-allowed' : hover?.type === 'entity' || (hover?.type === 'wire' && overEntity) ? 'move' : 'default';
 
   return (
     <div ref={containerRef} className="relative w-full h-full overflow-hidden" onContextMenu={(e) => e.preventDefault()}>

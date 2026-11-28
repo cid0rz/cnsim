@@ -1,14 +1,15 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import net from 'node:net';
+import dgram from 'node:dgram';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { ChildProcess, execFileSync, spawn } from 'node:child_process';
 import { Rcon } from './rcon.js';
 
 const PROJECT = path.resolve(import.meta.dirname, '..', '..');
-/** Everything the test server reads or writes lives here: the player's saves and mods are never touched. */
-const WORK = path.join(PROJECT, '.game-test');
+// Everything the test server reads or writes lives in its working folder inside the project:
+// the player's saves and mods are never touched.
 const MOD = path.join(PROJECT, 'factorio-mod', 'cnsim-bridge');
 
 export function findFactorio(): { root: string; binary: string } {
@@ -41,14 +42,35 @@ const freeTcpPort = () =>
     });
   });
 
+/** A UDP port nobody on this computer is using right now. */
+export const freeUdpPort = () =>
+  new Promise<number>((resolve, reject) => {
+    const s = dgram.createSocket('udp4');
+    s.once('error', reject);
+    s.bind(0, '127.0.0.1', () => {
+      const { port } = s.address();
+      s.close(() => resolve(port));
+    });
+  });
+
 export interface GameServer {
   /** Runs one operation of the cnsim-bridge mod and returns its JSON reply. */
   call<T = any>(op: string, args?: Record<string, unknown>): Promise<T>;
+  /** Types a command on the server console. */
+  command(text: string): Promise<string>;
   stop(): Promise<void>;
 }
 
-/** Starts a private headless Factorio server (localhost only, base game + cnsim-bridge). */
-export async function startServer(): Promise<GameServer> {
+export interface ServerOptions {
+  /** Local UDP port the game listens on for the mod (`--enable-lua-udp`), as in a player's game. */
+  udpPort?: number;
+  /** Working folder, so that two servers do not share one. */
+  folder?: string;
+}
+
+/** Starts a private headless Factorio server (localhost only, installed expansions + cnsim-bridge). */
+export async function startServer(options: ServerOptions = {}): Promise<GameServer> {
+  const WORK = path.join(PROJECT, options.folder ?? '.game-test');
   const { root, binary } = findFactorio();
   const data = fs.existsSync(path.join(root, 'data')) ? path.join(root, 'data') : path.join(root, 'Resources', 'data');
 
@@ -82,7 +104,7 @@ export async function startServer(): Promise<GameServer> {
   const gamePort = await freeTcpPort();
   const child: ChildProcess = spawn(
     binary,
-    [...common, '--start-server', save, '--server-settings', settings, '--bind', `127.0.0.1:${gamePort}`, '--rcon-bind', `127.0.0.1:${rconPort}`, '--rcon-password', password],
+    [...common, '--start-server', save, '--server-settings', settings, '--bind', `127.0.0.1:${gamePort}`, '--rcon-bind', `127.0.0.1:${rconPort}`, '--rcon-password', password, ...(options.udpPort ? ['--enable-lua-udp', String(options.udpPort)] : [])],
     { cwd: WORK, stdio: ['ignore', 'pipe', 'pipe'] }
   );
   const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()));
@@ -113,6 +135,7 @@ export async function startServer(): Promise<GameServer> {
   const rcon = await Rcon.connect(rconPort, password);
 
   return {
+    command: (text) => rcon.command(text),
     async call(op, args = {}) {
       const raw = await rcon.command(`/cnsim ${JSON.stringify({ op, ...args })}`);
       let reply: any;

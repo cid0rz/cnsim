@@ -1,9 +1,9 @@
 {
   "name": "cnsim-bridge",
-  "version": "0.1.0",
+  "version": "0.2.1",
   "title": "CNSim bridge",
   "author": "cid0rz",
   "factorio_version": "2.1",
-  "description": "Lets CNSim build a circuit on its own surface, run it for an exact number of ticks and record every circuit connector. Used by `npm run game-test`.",
+  "description": "Links the CNSim circuit simulator with your game: send circuits both ways, watch live signals, slow down, pause and step. Also used by the automated tests. Talks only to this computer.",
   "dependencies": ["base"]
 }

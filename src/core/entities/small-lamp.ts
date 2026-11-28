@@ -1,5 +1,6 @@
 import { BaseEntity, Direction, SimulationContext, sigLabel } from './base-entity.js';
 import { SignalID, SignalMap, getSignal } from '../types/signal.js';
+import type { LiveEntity } from '../live.js';
 import { CircuitCondition, evaluateCircuitCondition } from '../math/conditions.js';
 
 export type LampColorMode = 'color_mapping' | 'components' | 'packed_rgb';
@@ -59,6 +60,13 @@ export class SmallLamp extends BaseEntity {
 
   public updateView(ctx: SimulationContext): void {
     this.activeColor = this.isActive && this.useColors ? this.resolveColor(this.readMerged(ctx)) : DEFAULT_LAMP_COLOR;
+  }
+
+  public showLive(sample: LiveEntity, ctx: SimulationContext): void {
+    const ids = this.inputConnectorIds();
+    this.connected = ctx.isWired(this.id, ids.red) || ctx.isWired(this.id, ids.green);
+    this.isActive = !sample.unbuilt && sample.disabled !== true;
+    this.activeColor = this.isActive && this.useColors && sample.color ? sample.color : DEFAULT_LAMP_COLOR;
   }
 
   private resolveColor(inputs: SignalMap): string {

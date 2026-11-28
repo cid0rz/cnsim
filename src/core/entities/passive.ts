@@ -2,6 +2,7 @@ import { BaseEntity, Direction } from './base-entity.js';
 import { catalogEntry, controlsFor, enableBehavior } from '../entity-catalog.js';
 import { SimulationContext } from './base-entity.js';
 import { SignalID, SignalMap, createSignalMap, addKey, signalKey, getSignal } from '../types/signal.js';
+import type { LiveEntity } from '../live.js';
 import { CircuitCondition, evaluateCircuitCondition } from '../math/conditions.js';
 
 export const POLE_NAMES = ['small-electric-pole', 'medium-electric-pole', 'big-electric-pole', 'substation'];
@@ -85,6 +86,12 @@ export class GenericEntity extends BaseEntity {
       const sig = this.controlSignals[c.field];
       if (this.controlFlags[c.field] && sig) this.controlValues[c.field] = getSignal(inputs, sig);
     }
+  }
+
+  public showLive(sample: LiveEntity, ctx: SimulationContext): void {
+    this.updateSink(ctx); // control values come from the live networks
+    if (this.useCondition && sample.disabled !== undefined) this.conditionMet = !sample.disabled;
+    if (sample.unbuilt) this.conditionMet = false;
   }
 
   public saveState(): unknown {

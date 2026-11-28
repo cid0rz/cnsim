@@ -63,9 +63,13 @@ export class ConstantCombinator extends BaseEntity {
     this.commitOutputs();
   }
 
+  public ownSignals(): SignalMap {
+    return this.liveOutput ?? this.getEmittedSignals();
+  }
+
   public summary(): string {
-    if (!this.enabled) return 'OFF';
-    const sigs = this.getEmittedSignals();
+    if (!this.liveOutput && !this.enabled) return 'OFF';
+    const sigs = this.ownSignals();
     const parts = Object.keys(sigs)
       .slice(0, 3)
       .map((k) => `${sigLabel({ name: k.split(':')[1] })}=${sigs[k]}`);

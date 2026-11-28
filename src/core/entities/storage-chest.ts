@@ -55,8 +55,12 @@ export class StorageChest extends BaseEntity {
     this.commitOutputs();
   }
 
+  public ownSignals(): SignalMap {
+    return this.liveOutput ?? this.getEmittedSignals();
+  }
+
   public summary(): string {
-    const total = this.inventory.reduce((a, i) => a + Math.max(0, i.count), 0);
+    const total = Object.values(this.ownSignals()).reduce((a, n) => a + n, 0);
     return total > 0 ? `${total} items` : 'empty';
   }
 }

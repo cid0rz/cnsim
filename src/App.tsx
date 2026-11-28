@@ -7,6 +7,10 @@ import { EntityConfigModal } from './ui/components/EntityConfigModal.js';
 import { EntityInspector } from './ui/components/EntityInspector.js';
 import { BlueprintModal } from './ui/components/BlueprintModal.js';
 import { MinigamePanel } from './ui/components/MinigamePanel.js';
+import { GamePanel } from './ui/components/GamePanel.js';
+import { ChallengeBanner } from './ui/components/ChallengeBanner.js';
+import { useGameBridge, ReceivedCapture } from './bridge/use-game-bridge.js';
+import { GameFrame, frameFromGame } from './core/live.js';
 import { PALETTE } from './core/entities/factory.js';
 import { EntityIcon } from './ui/components/EntityIcon.js';
 import { EntityPalette } from './ui/components/EntityPalette.js';
@@ -76,9 +80,12 @@ export const App: React.FC = () => {
   const [wireView, setWireView] = useState<WireView>('normal');
   const [probes, setProbes] = useState<Probe[]>([]);
   const [scopeOpen, setScopeOpen] = useState(true);
-  const [sideTab, setSideTab] = useState<'inspect' | 'tests' | 'challenges'>('inspect');
+  const [sideTab, setSideTab] = useState<'inspect' | 'tests' | 'challenges' | 'game'>('inspect');
+  /** The bridge connects when the Game tab is first opened and then stays connected. */
+  const [bridgeOn, setBridgeOn] = useState(false);
+  const [watching, setWatchingState] = useState<number | null>(null);
+  const [pauseOnBreakpoint, setPauseOnBreakpoint] = useState(true);
   const [bpOpen, setBpOpen] = useState<null | 'import' | 'export' | 'examples'>(null);
-  const [activeLevel, setActiveLevel] = useState<string | null>(null);
   const [toast, setToast] = useState<{ text: string; kind: 'info' | 'warn' | 'bp' } | null>(null);
   const [focusReq, setFocusReq] = useState(0);
   const [helpOpen, setHelpOpen] = useState(false);
@@ -90,12 +97,15 @@ export const App: React.FC = () => {
   const undoStack = useRef<UndoEntry[]>([]);
   const redoStack = useRef<UndoEntry[]>([]);
   const editSnapshot = useRef<UndoEntry | null>(null);
-  const snap = (): UndoEntry => ({ s: world.serialize(), tick: world.currentTick });
+  // in the live view the tick belongs to the game, so there is nothing to replay to
+  const snap = (): UndoEntry => ({ s: world.serialize(), tick: world.live ? 0 : world.currentTick });
 
+  const toastTimer = useRef<number | undefined>(undefined);
   const showToast = (text: string, kind: 'info' | 'warn' | 'bp' = 'info') => {
     setToast({ text, kind });
-    window.clearTimeout((showToast as any).t);
-    (showToast as any).t = window.setTimeout(() => setToast(null), kind === 'info' ? 2500 : 6000);
+    // a ref: an earlier message's timer must not cut this one short
+    window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToast(null), kind === 'info' ? 2500 : 6000);
   };
 
   // ---------------------------------------------------------------- undo / redo
@@ -160,6 +170,7 @@ export const App: React.FC = () => {
   // ---------------------------------------------------------------- simulation loop
   useEffect(() => {
     if (!playing) return;
+    if (world.live) return setPlaying(false);
     let raf = 0;
     let last = performance.now();
     let acc = 0;
@@ -215,16 +226,26 @@ export const App: React.FC = () => {
     world.touch();
     rerender();
   };
+  const lockedNotice = () =>
+    showToast('That piece is a locked challenge fixture: you can wire it, but not move, rotate or delete it. “Leave challenge” unlocks it.', 'warn');
+  const leaveChallenge = () => {
+    pushUndo();
+    world.leaveChallenge();
+    showToast('Challenge left: every piece can be edited now (Ctrl+Z goes back)');
+    rerender();
+  };
   const rotate = (id: number, ccw = false) => {
     const e = world.getEntity(id);
-    if (!e || e.locked || !e.rotatable) return;
+    if (e?.locked) return lockedNotice();
+    if (!e || !e.rotatable) return;
     pushUndo();
     e.direction = (e.direction + (ccw ? 12 : 4)) % 16;
     changed();
   };
   const remove = (id: number) => {
     const e = world.getEntity(id);
-    if (!e || e.locked) return;
+    if (e?.locked) return lockedNotice();
+    if (!e) return;
     pushUndo();
     world.removeEntity(id);
     setProbes((ps) => ps.filter((p) => p.entityId !== id));
@@ -233,7 +254,10 @@ export const App: React.FC = () => {
   };
   const removeSelection = () => {
     const ids = selection.filter((id) => world.getEntity(id) && !world.getEntity(id)!.locked);
-    if (!ids.length) return;
+    if (!ids.length) {
+      if (selection.some((id) => world.getEntity(id)?.locked)) lockedNotice();
+      return;
+    }
     pushUndo();
     ids.forEach((id) => world.removeEntity(id));
     setProbes((ps) => ps.filter((p) => !ids.includes(p.entityId)));
@@ -307,9 +331,78 @@ export const App: React.FC = () => {
     world.clear();
     setSelectedId(null);
     setProbes([]);
-    setActiveLevel(null);
     rerender();
   };
+
+  // ---------------------------------------------------------------- live bridge
+  const liveRef = useRef({ capture: null as number | null, revision: 0, started: false, hit: false });
+  const repaint = useRef(0);
+  const setWatching = (capture: number | null) => {
+    liveRef.current = { capture, revision: world.revision, started: false, hit: false };
+    setWatchingState(capture);
+  };
+  const askGame = async (message: Parameters<typeof bridge.send>[0]) => {
+    const problem = await bridge.send(message);
+    if (problem) showToast(problem, 'warn');
+  };
+  const stopWatching = () => {
+    if (liveRef.current.capture === null) return;
+    setWatching(null);
+    if (world.live) world.resetSimulation();
+    askGame({ t: 'unwatch' });
+    rerender();
+  };
+  const onFrame = (frame: GameFrame) => {
+    const live = liveRef.current;
+    if (live.capture !== frame.capture) return;
+    // the board must still be the one that was loaded for this selection, untouched
+    if (live.started ? !world.live : world.revision !== live.revision) return stopWatching();
+    live.started = true;
+    const { breakpoint } = world.applyLiveFrame(frameFromGame(frame));
+    if (breakpoint && !live.hit) {
+      showToast(`Breakpoint hit at game tick ${frame.tick}: ${breakpoint.signal.name} ${breakpoint.comparator} ${breakpoint.value}`, 'bp');
+      if (pauseOnBreakpoint && !frame.paused) askGame({ t: 'pause' });
+    }
+    live.hit = !!breakpoint;
+    // several frames may arrive between two paints
+    if (!repaint.current) {
+      repaint.current = requestAnimationFrame(() => {
+        repaint.current = 0;
+        rerender();
+      });
+    }
+  };
+  const bridge = useGameBridge(bridgeOn, {
+    onFrame,
+    onCapture: (c) => showToast(`${c.id ? `${c.count} entities` : 'A blueprint'} arrived from the game: open the Game tab to load ${c.id ? 'them' : 'it'}`),
+    onNotice: (m) => {
+      if (m.t === 'error') showToast(`Factorio: ${m.message}`, 'warn');
+      else if (m.re === 'blueprint') showToast('The blueprint is in your cursor in Factorio');
+    }
+  });
+  const loadCapture = (capture: ReceivedCapture, watch: boolean) => {
+    stopWatching();
+    pushUndo();
+    let warnings: string[];
+    try {
+      warnings = world.loadBlueprint(capture.bp);
+    } catch (e) {
+      return showToast((e as Error).message, 'warn');
+    }
+    setPlaying(false);
+    setSelectedId(null);
+    setProbes([]);
+    setFocusReq((f) => f + 1);
+    if (watch && capture.id !== undefined) {
+      setWatching(capture.id);
+      askGame({ t: 'watch', capture: capture.id, every: 1 });
+    } else if (warnings.length) showToast(warnings.join(' · '), 'warn');
+    rerender();
+  };
+  // an edit or reset ends the live view in the engine: tell the game too
+  useEffect(() => {
+    if (liveRef.current.started && !world.live) stopWatching();
+  });
 
   // ---------------------------------------------------------------- keyboard
   useEffect(() => {
@@ -411,8 +504,9 @@ export const App: React.FC = () => {
           </HBtn>
           <button
             onClick={() => setPlaying(!playing)}
-            title="Play / pause (Space)"
-            className={`px-3 py-1 rounded font-semibold text-xs flex items-center gap-1.5 ${playing ? 'bg-amber-500 text-zinc-950' : 'bg-emerald-600 hover:bg-emerald-500 text-white'}`}
+            disabled={world.live}
+            title={world.live ? 'The board is showing the game (reset or edit to simulate again)' : 'Play / pause (Space)'}
+            className={`px-3 py-1 rounded font-semibold text-xs flex items-center gap-1.5 disabled:opacity-40 ${playing ? 'bg-amber-500 text-zinc-950' : 'bg-emerald-600 hover:bg-emerald-500 text-white'}`}
           >
             {playing ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
             {playing ? 'Pause' : 'Run'}
@@ -435,8 +529,9 @@ export const App: React.FC = () => {
             ))}
           </select>
           <div className="px-2 font-mono text-[11px] text-zinc-400 min-w-[110px]">
+            {world.live && <span className="mr-1 px-1 rounded bg-red-600 text-white text-[9px] font-bold">LIVE</span>}
             tick <span className="text-amber-400 font-bold">{tick}</span>
-            <span className="text-zinc-600"> · {(tick / 60).toFixed(2)}s</span>
+            {!world.live && <span className="text-zinc-600"> · {(tick / 60).toFixed(2)}s</span>}
           </div>
         </div>
 
@@ -549,7 +644,9 @@ export const App: React.FC = () => {
               onBeforeChange={pushUndo}
               onChange={changed}
               onToolDone={() => setTool({ mode: 'select' })}
+              onLocked={lockedNotice}
             />
+            <ChallengeBanner world={world} onOpen={() => setSideTab('challenges')} onLeave={leaveChallenge} />
             <div className="absolute top-2 left-2 text-[11px] text-zinc-400 bg-zinc-900/85 border border-zinc-800 rounded px-2 py-1 pointer-events-none">
               {tool.mode === 'select' && (selection.length > 1 ? `${selection.length} selected · drag to move · R rotates · Ctrl+C / X copy / cut · Del removes · Esc clears` : 'Drag to move · Shift+drag box-selects · Ctrl+click adds · Ctrl+C/V copy & paste · double-click configures · right-click removes')}
               {tool.mode === 'paste' && 'Click to paste (repeat as often as you like) · right-click / Esc to stop'}
@@ -573,18 +670,34 @@ export const App: React.FC = () => {
         {/* ---------------------------------------------------------------- sidebar */}
         <aside className="w-80 bg-zinc-900 border-l border-zinc-800 flex flex-col shrink-0">
           <div className="flex border-b border-zinc-800 text-xs">
-            {(['inspect', 'tests', 'challenges'] as const).map((t) => (
+            {(['inspect', 'tests', 'challenges', 'game'] as const).map((t) => (
               <button
                 key={t}
-                onClick={() => setSideTab(t)}
+                onClick={() => {
+                  setSideTab(t);
+                  if (t === 'game') setBridgeOn(true);
+                }}
                 className={`flex-1 py-2 border-b-2 ${sideTab === t ? 'border-amber-500 text-amber-300' : 'border-transparent text-zinc-400 hover:text-zinc-200'}`}
               >
-                {t === 'inspect' ? 'Inspector' : t === 'tests' ? 'Test bench' : 'Challenges'}
+                {t === 'inspect' ? 'Inspector' : t === 'tests' ? 'Test bench' : t === 'challenges' ? 'Challenges' : 'Game'}
               </button>
             ))}
           </div>
           <div className="flex-1 overflow-y-auto">
-            {sideTab === 'inspect' ? (
+            {sideTab === 'game' ? (
+              <GamePanel
+                bridge={bridge}
+                watching={watching}
+                tick={tick}
+                pauseOnBreakpoint={pauseOnBreakpoint}
+                setPauseOnBreakpoint={setPauseOnBreakpoint}
+                onSendBoard={() => (world.entities.size ? askGame({ t: 'blueprint', bp: world.exportBlueprint() }) : showToast('The board is empty'))}
+                onLoad={loadCapture}
+                onStop={stopWatching}
+                onSpeed={(speed) => askGame({ t: 'speed', speed })}
+                onPause={() => askGame({ t: 'pause' })}
+              />
+            ) : sideTab === 'inspect' ? (
               <EntityInspector
                 world={world}
                 entityId={selectedId}
@@ -601,8 +714,7 @@ export const App: React.FC = () => {
             ) : (
               <MinigamePanel
                 world={world}
-                activeLevel={activeLevel}
-                setActiveLevel={setActiveLevel}
+                activeLevel={world.challenge ?? null}
                 onBeforeChange={pushUndo}
                 onLevelLoaded={() => {
                   setPlaying(false);
@@ -628,7 +740,6 @@ export const App: React.FC = () => {
           setPlaying(false);
           setSelectedId(null);
           setProbes([]);
-          setActiveLevel(null);
           setFocusReq((f) => f + 1);
           if (warnings.length) showToast(warnings.join(' · '), 'warn');
           rerender();

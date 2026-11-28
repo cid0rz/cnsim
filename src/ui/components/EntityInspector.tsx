@@ -114,6 +114,11 @@ export const EntityInspector: React.FC<Props> = ({ world, entityId, tick, onProb
                 : <><span className="text-amber-400">Not simulated</span> — unknown entity kept as a wire junction.</>}
           </div>
         )}
+        {entity.unbuilt && (
+          <div className="mt-2 text-[11px] bg-sky-950 border border-sky-800 rounded px-2 py-1 text-sky-200">
+            {entity.unbuilt === 'ghost' ? 'Still a ghost in the game: it carries no signals until it is built.' : 'Nothing stands here in the game any more.'}
+          </div>
+        )}
         {entity.summary() && <div className="mt-2 text-[11px] font-mono bg-zinc-950 border border-zinc-800 rounded px-2 py-1 text-zinc-300 break-words">{entity.summary()}</div>}
         {entity instanceof SmallLamp && (
           <div className="mt-2 flex items-center gap-2 text-xs">
@@ -140,7 +145,7 @@ export const EntityInspector: React.FC<Props> = ({ world, entityId, tick, onProb
       )}
       {(entity instanceof ConstantCombinator || entity instanceof StorageChest) && (
         <Section title="Emitting">
-          <SignalTable signals={entity.getEmittedSignals()} empty="emits nothing" onProbe={(s) => onProbe(entity.id, 1, s, 'output')} />
+          <SignalTable signals={entity.ownSignals()} empty="emits nothing" onProbe={(s) => onProbe(entity.id, 1, s, 'output')} />
         </Section>
       )}
 

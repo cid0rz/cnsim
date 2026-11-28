@@ -1,0 +1,85 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { DEFAULT_GAME_PORT, FromGame, GameCapture, GameFrame, GameStatus, ToGame } from '../core/live.js';
+
+export interface ReceivedCapture extends GameCapture {
+  /** Distinguishes successive captures, held blueprints included. */
+  seq: number;
+}
+
+export interface GameBridge {
+  /** null while finding out; false when the app is not served by `npm run dev` or `vite preview`. */
+  available: boolean | null;
+  /** The game is answering. */
+  online: boolean;
+  /** Ticks are paused: the game reads nothing until it is resumed from inside the game. */
+  paused: boolean;
+  gamePort: number;
+  status?: GameStatus;
+  capture?: ReceivedCapture;
+  /** Resolves to an explanation when the message could not be handed to the game. */
+  send: (message: ToGame) => Promise<string | undefined>;
+}
+
+export interface BridgeHandlers {
+  onFrame: (frame: GameFrame) => void;
+  onCapture: (capture: ReceivedCapture) => void;
+  onNotice: (message: Extract<FromGame, { t: 'done' | 'error' }>) => void;
+}
+
+/** The browser's end of the live bridge (see tools/factorio/bridge-plugin.ts). */
+export function useGameBridge(enabled: boolean, handlers: BridgeHandlers): GameBridge {
+  const [available, setAvailable] = useState<boolean | null>(null);
+  const [online, setOnline] = useState(false);
+  const [gamePort, setGamePort] = useState(DEFAULT_GAME_PORT);
+  const [status, setStatus] = useState<GameStatus>();
+  const [paused, setPaused] = useState(false);
+  const [capture, setCapture] = useState<ReceivedCapture>();
+  const latest = useRef(handlers);
+  latest.current = handlers;
+  const seq = useRef(0);
+
+  useEffect(() => {
+    if (!enabled) return;
+    const events = new EventSource('/bridge/events');
+    events.onmessage = (event) => {
+      const data = JSON.parse(event.data) as { kind: 'link'; online: boolean; gamePort: number } | { kind: 'game'; message: FromGame };
+      setAvailable(true);
+      if (data.kind === 'link') {
+        setOnline(data.online);
+        setGamePort(data.gamePort);
+        return;
+      }
+      const m = data.message;
+      if (m.t === 'status') {
+        // only a running game answers
+        setPaused(false);
+        setStatus(m);
+      } else if (m.t === 'frame') {
+        setPaused(m.paused);
+        latest.current.onFrame(m);
+      } else if (m.t === 'capture') {
+        const received = { ...m, seq: ++seq.current };
+        setCapture(received);
+        latest.current.onCapture(received);
+      } else latest.current.onNotice(m);
+    };
+    events.onerror = () => {
+      setOnline(false);
+      // a stream that never opened means there is no relay; otherwise the browser retries by itself
+      if (events.readyState === EventSource.CLOSED) setAvailable(false);
+    };
+    return () => events.close();
+  }, [enabled]);
+
+  const send = useCallback(async (message: ToGame) => {
+    try {
+      const response = await fetch('/bridge/send', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(message) });
+      if (response.ok && message.t === 'pause') setPaused(true);
+      return response.ok ? undefined : (await response.text()) || `The relay answered ${response.status}.`;
+    } catch {
+      return 'The app server is not reachable.';
+    }
+  }, []);
+
+  return { available, online, paused, gamePort, status, capture, send };
+}

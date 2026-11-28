@@ -614,6 +614,7 @@ export const PUZZLE_LEVELS: PuzzleLevel[] = ORDER.map((id) => [...LEVELS, ...MOR
 export function setupLevel(world: SimulationWorld, level: PuzzleLevel) {
   world.clear();
   level.setup(new Builder(world));
+  world.challenge = level.id;
   world.resetSimulation();
 }
 

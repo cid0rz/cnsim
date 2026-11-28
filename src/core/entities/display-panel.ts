@@ -1,5 +1,6 @@
 import { BaseEntity, Direction, SimulationContext } from './base-entity.js';
 import { SignalID, getSignal } from '../types/signal.js';
+import type { LiveEntity } from '../live.js';
 import { CircuitCondition, evaluateCircuitCondition } from '../math/conditions.js';
 
 export interface DisplayMessage {
@@ -45,6 +46,14 @@ export class DisplayPanel extends BaseEntity {
 
   public updateView(ctx: SimulationContext): void {
     this.shownValue = this.shownIcon ? getSignal(this.readMerged(ctx), this.shownIcon) : undefined;
+  }
+
+  public showLive(sample: LiveEntity, ctx: SimulationContext): void {
+    this.shownText = sample.text ?? '';
+    // the game names only the icon: take its signal type from the matching message
+    const known = [...this.messages.map((m) => m.icon), this.staticIcon].find((i) => i?.name === sample.icon?.name);
+    this.shownIcon = sample.icon ? known ?? sample.icon : undefined;
+    this.updateView(ctx);
   }
 
   public saveState(): unknown {

@@ -39,6 +39,34 @@ describe('challenges', () => {
     expect(runLevelTest(w, level).latency!.worst).toBeGreaterThanOrEqual(1);
   });
 
+  it('is remembered with the board until another one is loaded', () => {
+    const w = new SimulationWorld();
+    setupLevel(w, PUZZLE_LEVELS[0]);
+    expect(w.challenge).toBe(PUZZLE_LEVELS[0].id);
+    const saved = w.serialize();
+    const restored = new SimulationWorld();
+    restored.deserialize(saved);
+    expect(restored.challenge).toBe(PUZZLE_LEVELS[0].id);
+    restored.loadBlueprint(w.exportBlueprint());
+    expect(restored.challenge).toBeUndefined();
+    w.clear();
+    expect(w.challenge).toBeUndefined();
+  });
+
+  it('can be left, unlocking every piece and keeping the circuit', () => {
+    const w = new SimulationWorld();
+    setupLevel(w, PUZZLE_LEVELS[0]);
+    const before = w.serialize();
+    const count = w.entities.size;
+    w.leaveChallenge();
+    expect(w.challenge).toBeUndefined();
+    expect(w.entities.size).toBe(count);
+    expect([...w.entities.values()].some((e) => e.locked)).toBe(false);
+    w.deserialize(before); // what undo does
+    expect(w.challenge).toBe(PUZZLE_LEVELS[0].id);
+    expect(w.getEntity(F)!.locked).toBe(true);
+  });
+
   it('fixtures survive and are locked', () => {
     const w = new SimulationWorld();
     setupLevel(w, PUZZLE_LEVELS[0]);

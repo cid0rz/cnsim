@@ -8,6 +8,7 @@ import { BlueprintData, importBlueprint, exportBlueprint, ExportOptions } from '
 import { SignalID, SignalMap, createSignalMap, cloneSignalMap, getSignal, addSignals, normalizeSignal } from '../types/signal.js';
 import { Comparator, evaluateComparator } from '../math/conditions.js';
 import { TestBench, createBench, activeCase, injectedAt } from './test-bench.js';
+import type { LiveFrame } from '../live.js';
 
 /** Everything needed to restore the simulation to a given tick (configuration excluded). */
 export interface WorldSnapshot {
@@ -15,6 +16,8 @@ export interface WorldSnapshot {
   rng: number;
   outputs: Map<number, Map<number, SignalMap>>;
   states: Map<number, unknown>;
+  /** Network values reported by the game (live view): they cannot be recomputed from outputs. */
+  networks?: Map<string, SignalMap>;
 }
 
 export interface Breakpoint {
@@ -58,6 +61,12 @@ export class SimulationWorld {
   private rngState = 0x2f6b1d3;
   /** Incremented on any structural/config change; lets the UI cache derived data. */
   public revision = 0;
+  /** Id of the challenge level this board was set up for, saved with the board. */
+  public challenge?: string;
+  /** Showing the running game instead of simulating; any edit or reset ends it. */
+  public live = false;
+  /** Live view: the value the game reports on each connector of this board. */
+  private liveValues?: Map<string, SignalMap>;
   /** `revision` when the newest snapshot was taken. */
   private recordedRevision = 0;
 
@@ -69,6 +78,7 @@ export class SimulationWorld {
   // ------------------------------------------------------------------ entities & wires
 
   public clear(): void {
+    this.challenge = undefined;
     this.bench = createBench();
     this.entities.clear();
     this.wireGraph.clear();
@@ -124,6 +134,7 @@ export class SimulationWorld {
 
   /** Call after editing entity configuration so sources and sinks refresh immediately. */
   public touch(): void {
+    if (this.live) this.resetSimulation();
     this.revision++;
     this.wireGraph.markDirty();
     for (const e of this.entities.values()) if (e.isStaticSource) e.commitOutputs();
@@ -178,6 +189,9 @@ export class SimulationWorld {
 
   /** Signals on the network attached to a connector (empty map if unwired). */
   public getNetworkSignals(entityId: number, connectorId: number): SignalMap {
+    // in the game, parts of a network may still be apart (ghosts), so each connector has its own value
+    const reported = this.live ? this.liveValues?.get(makeNodeKey(entityId, connectorId)) : undefined;
+    if (reported) return reported;
     return this.wireGraph.getNetworkForNode(entityId, connectorId)?.signals ?? EMPTY;
   }
 
@@ -257,6 +271,7 @@ export class SimulationWorld {
   // ------------------------------------------------------------------ simulation
 
   public step(): StepResult {
+    if (this.live) return {};
     this.aggregateWireNetworks();
     // edits made since this tick was recorded are what the circuit sees now: keep history truthful
     if (this.revision !== this.recordedRevision) {
@@ -289,7 +304,7 @@ export class SimulationWorld {
   }
 
   public stepBackward(): boolean {
-    if (this.history.length <= 1) return false;
+    if (this.live || this.history.length <= 1) return false;
     this.history.pop();
     this.restoreSnapshot(this.history[this.history.length - 1]);
     return true;
@@ -297,6 +312,8 @@ export class SimulationWorld {
 
   /** Resets transient state (outputs, latches, tick counter) but keeps the circuit. */
   public resetSimulation(): void {
+    this.live = false;
+    this.liveValues = undefined;
     this.currentTick = 0;
     this.rngState = 0x2f6b1d3;
     for (const e of this.entities.values()) e.resetSimulationState();
@@ -349,6 +366,12 @@ export class SimulationWorld {
     const net = this.wireGraph.getNetworkForNode(entityId, connectorId);
     const m = createSignalMap();
     if (!net) return m;
+    if (snapshot.networks) {
+      const own = snapshot.networks.get(makeNodeKey(entityId, connectorId));
+      if (own) return own;
+      const reported = Array.from(net.nodes, (node) => snapshot.networks!.get(node)).find((v) => v !== undefined);
+      return reported ?? m;
+    }
     for (const nodeKey of net.nodes) {
       const { entityId: eid, connectorId: cid } = parseNodeKey(nodeKey);
       const e = this.entities.get(eid);
@@ -367,8 +390,55 @@ export class SimulationWorld {
   /** An entity's own output at a past snapshot. */
   public sampleOutput(snapshot: WorldSnapshot, entityId: number, connectorId: number): SignalMap {
     const e = this.entities.get(entityId);
-    if (e && e.isStaticSource) return e.getActiveOutputSignals(connectorId);
+    if (e && e.isStaticSource && !snapshot.networks) return e.getActiveOutputSignals(connectorId);
     return snapshot.outputs.get(entityId)?.get(connectorId) ?? EMPTY;
+  }
+
+  // ------------------------------------------------------------------ live view of the game
+
+  /**
+   * Shows one tick of the real game on this board, whose entity ids must be those of the captured
+   * blueprint. The first frame starts the live view; probes, history and breakpoints work on it.
+   */
+  public applyLiveFrame(frame: LiveFrame): StepResult {
+    if (!this.live) {
+      this.resetSimulation();
+      this.live = true;
+      this.history = [];
+    }
+    const last = this.history[this.history.length - 1];
+    if (last && frame.tick < last.tick) this.history = []; // the game loaded an earlier save
+    else if (last && frame.tick === last.tick) this.history.pop();
+    this.currentTick = frame.tick;
+    this.wireGraph.resetAllNetworkSignals();
+    const networks = new Map<string, SignalMap>();
+    for (const sample of frame.entities) {
+      const entity = this.entities.get(sample.id);
+      if (!entity) continue;
+      // every connector gets a value: nothing where the game has no wire (or no entity) yet
+      for (const connector of entity.getConnectors()) {
+        const signals = sample.connectors.get(connector.connectorId);
+        networks.set(makeNodeKey(sample.id, connector.connectorId), signals ?? EMPTY);
+        const net = signals && this.wireGraph.getNetworkForNode(sample.id, connector.connectorId);
+        if (net) net.signals = signals!;
+      }
+    }
+    this.liveValues = networks;
+    const ctx = this.makeContext();
+    for (const sample of frame.entities) {
+      const entity = this.entities.get(sample.id);
+      if (!entity) continue;
+      entity.unbuilt = sample.unbuilt;
+      entity.liveOutput = sample.unbuilt ? EMPTY : sample.output;
+      if (entity.isStaticSource && entity.liveOutput) {
+        entity.setActiveOutputs(new Map(entity.getConnectors().map((c) => [c.connectorId, entity.liveOutput!])));
+      }
+      entity.showLive(sample, ctx);
+    }
+    this.recordSnapshot();
+    this.history[this.history.length - 1].networks = networks;
+    const breakpoint = this.checkBreakpoints();
+    return breakpoint ? { breakpoint } : {};
   }
 
   // ------------------------------------------------------------------ breakpoints
@@ -403,6 +473,7 @@ export class SimulationWorld {
   public loadBlueprintData(bp: BlueprintData): string[] {
     if (!bp.entities || bp.entities.length === 0) throw new Error('Blueprint contains no entities.');
     const { entities, wires, warnings } = importBlueprint(bp);
+    this.challenge = undefined;
     this.entities.clear();
     this.wireGraph.clear();
     this.nextEntityId = 1;
@@ -430,10 +501,18 @@ export class SimulationWorld {
     return encodeBlueprintString({ blueprint: this.toBlueprintData({ label }) });
   }
 
+  /** Turns every locked fixture into an ordinary entity and forgets the challenge. */
+  public leaveChallenge(): void {
+    this.challenge = undefined;
+    for (const e of this.entities.values()) e.locked = false;
+    this.touch();
+  }
+
   /** Serialises the full board (ids, sim-only data) for save / undo. */
   public serialize(): string {
     const data: any = this.toBlueprintData({ preserveIds: true, includeSimState: true });
     if (this.bench.cases.length) data.cnsim_bench = this.bench;
+    if (this.challenge) data.cnsim_level = this.challenge;
     return JSON.stringify(data);
   }
 
@@ -449,6 +528,7 @@ export class SimulationWorld {
       this.loadBlueprintData(data);
     }
     this.bench = data.cnsim_bench ? JSON.parse(JSON.stringify(data.cnsim_bench)) : createBench();
+    this.challenge = typeof data.cnsim_level === 'string' ? data.cnsim_level : undefined;
     this.resetSimulation();
     if (replayToTick > 0) this.replayTo(Math.min(replayToTick, MAX_REPLAY_TICKS));
   }

@@ -4,7 +4,8 @@ import { SimulationWorld } from '../src/core/engine/simulation-world.js';
 import { ENTITY_CATALOG, catalogEntry, isWireable } from '../src/core/entity-catalog.js';
 import { footprintFor } from '../src/core/geometry.js';
 import { ITEM_STACK_SIZES, ITEM_WEIGHTS } from '../src/core/types/signal-catalog.js';
-import { startServer, GameServer } from '../tools/factorio/server.js';
+import { startServer, freeUdpPort, GameServer } from '../tools/factorio/server.js';
+import { liveBridgeTests } from './live-bridge.game.js';
 import { compareWithGame } from '../tools/factorio/compare.js';
 import { GAME_CIRCUITS } from '../tools/factorio/circuits.js';
 import { gameDataSource, GameInfo, Prototypes } from '../tools/factorio/game-data.js';
@@ -23,11 +24,13 @@ const files = (process.env.GAME_BLUEPRINT ?? '').split(',').filter(Boolean);
 
 describe.skipIf(!enabled)('simulator against the real game', () => {
   let game: GameServer;
+  let gamePort: number;
   let info: GameInfo;
   let prototypes: Prototypes;
 
   beforeAll(async () => {
-    game = await startServer();
+    gamePort = await freeUdpPort();
+    game = await startServer({ udpPort: gamePort });
     info = await game.call('info');
     prototypes = await game.call('prototypes');
     console.log(`Factorio ${info.version}${info.space_age ? ' with Space Age' : ''}`);
@@ -88,6 +91,8 @@ describe.skipIf(!enabled)('simulator against the real game', () => {
       }
     });
   }
+
+  describe('live bridge', () => liveBridgeTests(() => ({ game, gamePort })));
 
   if (files.length) {
     describe('your blueprints', () => {

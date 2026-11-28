@@ -30,8 +30,9 @@ npm run game-test   # compare the simulator with your installed game (see below)
 - **Space Age:** quality on any signal (pick it in the signal picker), all selector quality modes, and the expansion's items, signals and entities.
 - **Blueprints:** imports Factorio 2.0 and 1.1 strings (including blueprint books) and exports 2.0 strings. Entities the simulator doesn't model (inserters, belts, train stops, machines, rails…) are placed as placeholders with the right footprint, wire pins (only where the real entity has a circuit connector) and their blueprint settings, and are re-exported unchanged.
 - **Factorio art (optional):** `npm run assets` copies signal/item/entity icons (base game and expansions) from your own Factorio install into `public/factorio/` (git-ignored; the game's art is not redistributed). Without it the UI falls back to text badges. Pass the install path as an argument or set `FACTORIO_PATH` if it is not in a default Steam location.
+- **Live link to your game:** send the board into Factorio, bring circuits back, watch their signals tick by tick on the board, slow down, pause and step. Needs the included mod: see [factorio-mod/README.md](factorio-mod/README.md).
 - **Checked against the game:** `npm run game-test` runs the simulator and Factorio side by side and compares them tick by tick.
-- **Challenges:** 16 levels, ordered from beginner to expert. Tests run on a copy of your board, and each level has a reference solution in `test/minigame.test.ts`.
+- **Challenges:** 16 levels, ordered from beginner to expert. A badge over the board names the active level, says which pieces are locked and lets you leave it (also after a reload). Tests run on a copy of your board, and each level has a reference solution in `test/minigame.test.ts`.
 - **Examples:** 12 circuits: clock, SR latch, edge detector, Each filter + selector, radar link, tick counter, memory register, blinkers, multiplexer, stock status display, RGB colour cycle, rising-edge counter.
 
 ## Simulated semantics
@@ -58,7 +59,7 @@ npm run game-test   # compare the simulator with your installed game (see below)
 - the signals on every wired connector, lamp states and colours, display messages and enable conditions, at every tick;
 - the item tables, entity sizes and circuit connectors against the game's prototypes, and that every wireable entity is in the catalogue.
 
-It uses its own folder (`.game-test/`, git-ignored), so your saves, mods and settings are not touched. Circuits covered: the in-game tests, the examples, the challenge solutions and some targeted ones (`tools/factorio/circuits.ts`).
+It also exercises the live bridge end to end against that headless game. It uses its own folder (`.game-test/`, git-ignored), so your saves, mods and settings are not touched. Circuits covered: the in-game tests, the examples, the challenge solutions and some targeted ones (`tools/factorio/circuits.ts`).
 
 ```bash
 npm run game-test -- -t clock                    # only matching cases
@@ -89,8 +90,9 @@ src/renderer/circuit-canvas.tsx  canvas board (rAF render, interaction)
 src/debugger/waveform-oscilloscope.tsx  logic analyzer
 src/ui/components/*            inspector, config dialogs, signal picker, modals
 src/minigame/*                 Builder helper, examples, challenge levels
-factorio-mod/cnsim-bridge/     Factorio mod used by the comparison with the game
-tools/factorio/                headless server, RCON client, comparison and game-data generator
+src/core/live.ts, src/bridge/  live bridge messages and the browser's end of it
+factorio-mod/cnsim-bridge/     Factorio mod: live bridge (live.lua) and test operations (test.lua)
+tools/factorio/                headless server, comparison, game data; UDP relay served by Vite
 ```
 
 **Tick pipeline** (`SimulationWorld.step`):

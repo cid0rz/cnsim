@@ -10,7 +10,6 @@ interface Props {
   onBeforeChange: () => void;
   onLevelLoaded: () => void;
   activeLevel: string | null;
-  setActiveLevel: (id: string | null) => void;
 }
 
 const STORAGE_KEY = 'cnsim.solved';
@@ -39,7 +38,7 @@ function loadSolved(): string[] {
   }
 }
 
-export const MinigamePanel: React.FC<Props> = ({ world, onBeforeChange, onLevelLoaded, activeLevel, setActiveLevel }) => {
+export const MinigamePanel: React.FC<Props> = ({ world, onBeforeChange, onLevelLoaded, activeLevel }) => {
   const [solved, setSolved] = useState<string[]>(loadSolved);
   const [hintsShown, setHintsShown] = useState(0);
   const [report, setReport] = useState<TestReport | null>(null);
@@ -58,7 +57,6 @@ export const MinigamePanel: React.FC<Props> = ({ world, onBeforeChange, onLevelL
     if (world.entities.size > 0 && !confirm('Load this challenge? The current board will be replaced (Ctrl+Z restores it).')) return;
     onBeforeChange();
     setupLevel(world, lvl);
-    setActiveLevel(id);
     onLevelLoaded();
   };
 

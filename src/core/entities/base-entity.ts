@@ -1,5 +1,6 @@
 import { SignalMap, createSignalMap, cloneSignalMap, mergeSignals } from '../types/signal.js';
 import { ConnectorDef, WireConnectorId } from '../graph/connector.js';
+import type { LiveEntity } from '../live.js';
 
 /** Factorio 2.0 16-way direction: north=0, east=4, south=8, west=12. */
 export type Direction = number;
@@ -54,6 +55,10 @@ export abstract class BaseEntity {
   /** Wire colours the whole entity reads / writes (Factorio 2.1 option); undefined means both. */
   public inputNetworks?: NetworkSelection;
   public outputNetworks?: NetworkSelection;
+  /** Live view only: what the real entity puts out, which may differ from this board's settings. */
+  public liveOutput?: SignalMap;
+  /** Live view only: the entity is not built in the game. */
+  public unbuilt?: 'ghost' | 'missing';
 
   /** Outputs currently on the wire, per connector. */
   protected activeOutputs: Map<number, SignalMap> = new Map();
@@ -123,6 +128,14 @@ export abstract class BaseEntity {
   /** After the tick: refresh what follows the new network values at once (lamp colour...). */
   public updateView(_ctx: SimulationContext): void {}
 
+  /** Live view: take over what the real entity shows (networks are already in place). */
+  public showLive(_sample: LiveEntity, _ctx: SimulationContext): void {}
+
+  /** The signals this entity itself puts out, as shown on the board and in the inspector. */
+  public ownSignals(): SignalMap {
+    return createSignalMap();
+  }
+
   /** Phase 4: commit computed outputs (1-tick combinator delay). */
   public commitOutputs(): void {
     this.activeOutputs = new Map();
@@ -146,6 +159,8 @@ export abstract class BaseEntity {
   public resetSimulationState(): void {
     this.activeOutputs = new Map();
     this.nextTickOutputs = new Map();
+    this.liveOutput = undefined;
+    this.unbuilt = undefined;
   }
 
   /** Extra per-entity simulation state for time travel (e.g. selector random state). */
@@ -190,6 +205,16 @@ export abstract class CombinatorBase extends BaseEntity {
 
   protected emit(map: SignalMap): void {
     this.setOutputsBoth(map, WireConnectorId.CombinatorOutputRed, WireConnectorId.CombinatorOutputGreen);
+  }
+
+  public showLive(sample: LiveEntity): void {
+    this.activeOutputs = new Map();
+    this.setOutputsBoth(sample.output ?? {}, WireConnectorId.CombinatorOutputRed, WireConnectorId.CombinatorOutputGreen);
+    this.commitOutputs();
+  }
+
+  public ownSignals(): SignalMap {
+    return this.currentOutput();
   }
 
   /** What the combinator is currently outputting (same on both output wires). */
