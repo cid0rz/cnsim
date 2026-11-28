@@ -1,6 +1,6 @@
 import { SimulationWorld, WorldSnapshot } from '../core/engine/simulation-world.js';
 import { SignalID, SignalMap, compareSignalKeys, getSignal, parseSignalKey, signalKey } from '../core/types/signal.js';
-import type { Probe } from '../renderer/circuit-canvas.js';
+import type { Probe } from '../core/probes.js';
 
 /** Traces shown at once for one pin; a bus with more says how many are left out. */
 export const PIN_ROW_LIMIT = 12;

@@ -18,7 +18,10 @@ npm run game-test   # compare the simulator with your installed game (see below)
 
 ## Features
 
-- **Board:** place constant/arithmetic/decider/selector combinators, lamps, display panels, chests, poles and radars. Wire them with red and green wires (click one terminal, then another). Rotate, move, delete, undo/redo (the simulation tick is kept), and autosave to localStorage. Shift+drag box-selects, Ctrl+click toggles, Ctrl+C/X/V copy, cut and paste (also Factorio blueprint strings, both ways), Ctrl+A selects all, and a minimap appears on large boards. **Share** copies a link that contains the whole board. An entity's settings window can be dragged by its title bar.
+- **Board:** place constant/arithmetic/decider/selector combinators, lamps, display panels, chests, poles and radars. Wire them with red and green wires (click one terminal, then another). Rotate, move, delete, undo/redo (the simulation tick is kept), and autosave to localStorage. Shift+drag box-selects, Ctrl+click toggles, Ctrl+C/X/V copy, cut and paste (also Factorio blueprint strings, both ways), Ctrl+A selects all, and a minimap appears on large boards. An entity's settings window can be dragged by its title bar.
+- **Wire reach:** wires are limited to what the game allows (9 tiles for most entities; poles differ, and reach farther with quality). A longer wire cannot be drawn. One that results from moving entities or importing is marked **too long**, with a notice on the board and warnings when you export or send it to the game.
+- **Boards:** the board is autosaved. **Boards** (Ctrl+S) saves it under a name in the browser, or downloads and opens it as a file, with its test cases, probes and breakpoints. **Share** copies a link that contains all of that; opening a link first keeps a copy of your board among the saves.
+- **Safety nets:** an autosave that cannot be read is copied among the saves before anything replaces it; if the app fails, it offers to download the board or set it aside; and closing the page during a recording asks first.
 - **Simulation:** run at 1–3000 UPS, step forward, step backward (3600 ticks of history), or reset to tick 0. The random number generator is seeded, so time travel is exact.
 - **Debugger:**
   - The inspector shows the red/green network for every terminal and the combinator's own output.
@@ -59,14 +62,15 @@ npm run game-test   # compare the simulator with your installed game (see below)
 
 - the blueprint imports, every entity is placed where the simulator put it, and wires and settings survive;
 - the signals on every wired connector, lamp states and colours, display messages and enable conditions, at every tick;
-- the item tables, entity sizes and circuit connectors against the game's prototypes, and that every wireable entity is in the catalogue.
+- the item tables, entity sizes and circuit connectors against the game's prototypes, and that every wireable entity is in the catalogue;
+- how far a wire reaches between pairs of wireable entities, including poles of higher quality.
 
 It also exercises the live bridge end to end against that headless game. It uses its own folder (`.game-test/`, git-ignored), so your saves, mods and settings are not touched. Circuits covered: the in-game tests, the examples, the challenge solutions and some targeted ones (`tools/factorio/circuits.ts`).
 
 ```bash
 npm run game-test -- -t clock                    # only matching cases
 GAME_BLUEPRINT=my-circuit.txt npm run game-test  # also compare your own blueprint (GAME_TICKS=600 for longer)
-npm run game-data                                # regenerate item stats and signal order after a game update
+npm run game-data                                # regenerate item stats, wire reach and signal order after a game update
 ```
 
 The shipped tables (`src/core/types/game-data.ts`) were generated **with Space Age**, which changes a few base items and the signal order. On an install without it, run `npm run game-data` first; quality cases are then skipped.
@@ -80,6 +84,8 @@ src/core/                      pure, headless engine (no DOM)
   types/signal.ts              SignalID, SignalMap, ordering
   types/signal-catalog.ts      signal labels/icons, item stack sizes
   math/int32.ts, conditions.ts int32 ops, comparators, circuit conditions
+  wire-reach.ts                how long a wire may be
+  board.ts, board-store.ts     saved boards: format, autosave, named saves
   graph/wire-network.ts        wires → networks (union-find, radar links)
   graph/connector.ts           defines.wire_connector_id mapping
   entities/*                   one class per entity type (+ factory.ts)

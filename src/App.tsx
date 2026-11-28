@@ -1,6 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { SimulationWorld } from './core/engine/simulation-world.js';
-import { CircuitCanvas, Tool, Probe, WireView } from './renderer/circuit-canvas.js';
+import { CircuitCanvas, Tool, WireView } from './renderer/circuit-canvas.js';
+import type { Probe } from './core/probes.js';
+import { openBoard, packBoard, boardInfo, hasContent } from './core/board.js';
+import { BOARD_KEY, browserStore, keepCopy, putSave, listSaves, startBoard, Startup } from './core/board-store.js';
+import { BoardsModal } from './ui/components/BoardsModal.js';
+import { NoticeList } from './ui/components/NoticeList.js';
 import { TestBenchPanel, addStimulus, addCheck } from './ui/components/TestBenchPanel.js';
 import { WaveformOscilloscope, TRACE_COLORS } from './debugger/waveform-oscilloscope.js';
 import { EntityConfigModal } from './ui/components/EntityConfigModal.js';
@@ -16,47 +21,32 @@ import { EntityIcon } from './ui/components/EntityIcon.js';
 import { EntityPalette } from './ui/components/EntityPalette.js';
 import { catalogEntry } from './core/entity-catalog.js';
 import { encodeShare, shareFromHash, SHARE_PREFIX } from './core/share.js';
+import { longWires, longWireWarning } from './core/wire-reach.js';
+import { LongWireNotice } from './ui/components/LongWireNotice.js';
 import { Clip, copySelection, clipToString, clipFromText, rotateGroup } from './core/engine/clipboard.js';
 import { EXAMPLES, loadExample } from './minigame/examples.js';
 import { SignalID, signalKey } from './core/types/signal.js';
 import { Direction } from './core/entities/base-entity.js';
 import {
-  Play, Pause, StepForward, StepBack, RotateCcw, FileCode, MousePointer2, Scissors, Undo2, Redo2, Eye, EyeOff, HelpCircle, Trash2, FastForward, Spline, PanelRightClose, PanelRightOpen
+  Play, Pause, StepForward, StepBack, RotateCcw, FileCode, MousePointer2, Scissors, Undo2, Redo2, Eye, EyeOff, HelpCircle, Trash2, FastForward, Spline, PanelRightClose, PanelRightOpen, Save
 } from 'lucide-react';
 
 const SPEEDS = [1, 5, 15, 30, 60, 120, 300, 600, 3000];
-const BOARD_KEY = 'cnsim.board.v2';
 const PANEL_KEY = 'cnsim.panel';
 const SIDE_TABS = ['inspect', 'tests', 'challenges', 'game'] as const;
 const SIDE_TAB_LABELS = { inspect: 'Inspector', tests: 'Test bench', challenges: 'Challenges', game: 'Game' };
 
 export const App: React.FC = () => {
   const worldRef = useRef<SimulationWorld | null>(null);
+  const startRef = useRef<Startup | null>(null);
+  const [store] = useState(browserStore);
   if (!worldRef.current) {
     const w = new SimulationWorld();
-    let loaded = false;
-    try {
-      // a shared link wins over the autosave
-      const shared = shareFromHash(window.location.hash);
-      if (shared) {
-        w.deserialize(shared);
-        loaded = true;
-      }
-    } catch {
-      /* invalid share link: ignore */
-    }
-    try {
-      const saved = loaded ? null : localStorage.getItem(BOARD_KEY);
-      if (saved) {
-        w.deserialize(saved);
-        loaded = true;
-      }
-    } catch {
-      /* corrupted save: ignore */
-    }
-    if (!loaded) loadExample(w, EXAMPLES[0]);
+    // a shared link wins over the autosave, which is copied aside first
+    startRef.current = startBoard(w, store, window.location.hash, Date.now(), (fresh) => loadExample(fresh, EXAMPLES[0]));
     worldRef.current = w;
   }
+  const startup = startRef.current!;
   const world = worldRef.current;
 
   const [, setFrame] = useState(0);
@@ -81,7 +71,16 @@ export const App: React.FC = () => {
   const [editingId, setEditingId] = useState<number | null>(null);
   const [altMode, setAltMode] = useState(true);
   const [wireView, setWireView] = useState<WireView>('normal');
-  const [probes, setProbes] = useState<Probe[]>([]);
+  const [probes, setProbes] = useState<Probe[]>(startup.board.probes);
+  /** The name the board was saved or opened as; saving again goes there. */
+  const [boardName, setBoardName] = useState(startup.board.name);
+  const probesRef = useRef(probes);
+  probesRef.current = probes;
+  const nameRef = useRef(boardName);
+  nameRef.current = boardName;
+  const [boardsOpen, setBoardsOpen] = useState(false);
+  const [notices, setNotices] = useState(startup.notices);
+  const notify = (notice: string) => setNotices((n) => (n.includes(notice) ? n : [...n, notice]));
   const [scopeOpen, setScopeOpen] = useState(true);
   const [sideTab, setSideTab] = useState<'inspect' | 'tests' | 'challenges' | 'game'>('inspect');
   /** The right-hand panel can be folded away to give the board its room. */
@@ -112,12 +111,25 @@ export const App: React.FC = () => {
   interface UndoEntry {
     s: string;
     tick: number;
+    probes: Probe[];
+    name?: string;
+    /** The step replaced the whole board, so probes and name go back with it. */
+    board: boolean;
   }
-  const undoStack = useRef<UndoEntry[]>([]);
+  const undoStack = useRef<UndoEntry[]>(
+    // a share link took the place of this board
+    startup.replaced ? [{ s: startup.replaced, tick: 0, ...boardInfo(startup.replaced), board: true }] : []
+  );
   const redoStack = useRef<UndoEntry[]>([]);
   const editSnapshot = useRef<UndoEntry | null>(null);
   // in the live view the tick belongs to the game, so there is nothing to replay to
-  const snap = (): UndoEntry => ({ s: world.serialize(), tick: world.live ? 0 : world.currentTick });
+  const snap = (board = false): UndoEntry => ({
+    s: world.serialize(),
+    tick: world.live ? 0 : world.currentTick,
+    probes: probesRef.current,
+    name: nameRef.current,
+    board
+  });
 
   const toastTimer = useRef<number | undefined>(undefined);
   const showToast = (text: string, kind: 'info' | 'warn' | 'bp' = 'info') => {
@@ -128,47 +140,134 @@ export const App: React.FC = () => {
   };
 
   // ---------------------------------------------------------------- undo / redo
-  const pushUndo = useCallback(() => {
-    undoStack.current.push(snap());
-    if (undoStack.current.length > 100) undoStack.current.shift();
-    redoStack.current = [];
-  }, [world]);
+  const pushUndo = useCallback(
+    (board = false) => {
+      undoStack.current.push(snap(board));
+      if (undoStack.current.length > 100) undoStack.current.shift();
+      redoStack.current = [];
+    },
+    [world]
+  );
+  /** Before another circuit takes the board: it is no longer the save it was. */
+  const pushBoardUndo = () => {
+    pushUndo(true);
+    setBoardName(undefined);
+  };
 
   const restore = (e: UndoEntry) => {
+    const existed = new Set(world.entities.keys());
     world.deserialize(e.s, e.tick);
     if (selectedId !== null && !world.getEntity(selectedId)) setSelectedId(null);
     setSelection((sel) => sel.filter((id) => world.getEntity(id)));
-    setProbes((ps) => ps.filter((p) => world.getEntity(p.entityId)));
+    const present = (p: Probe) => !!world.getEntity(p.entityId);
+    if (e.board) {
+      setProbes(e.probes.filter(present));
+      setBoardName(e.name);
+    } else {
+      // probes of entities that come back with this step come back with them
+      setProbes((ps) => [...ps.filter(present), ...e.probes.filter((p) => !existed.has(p.entityId) && present(p) && !ps.some((q) => q.id === p.id))]);
+    }
     rerender();
   };
   const undo = () => {
     const s = undoStack.current.pop();
     if (!s) return showToast('Nothing to undo');
-    redoStack.current.push(snap());
+    redoStack.current.push(snap(s.board));
     restore(s);
     showToast('Undone');
   };
   const redo = () => {
     const s = redoStack.current.pop();
     if (!s) return;
-    undoStack.current.push(snap());
+    undoStack.current.push(snap(s.board));
     restore(s);
   };
 
   // ---------------------------------------------------------------- autosave
-  const lastSaved = useRef(-1);
+  const lastSaved = useRef<{ revision: number; probes: Probe[]; name?: string } | null>(null);
   useEffect(() => {
-    const id = window.setInterval(() => {
-      if (world.revision === lastSaved.current) return;
-      lastSaved.current = world.revision;
+    if (!startup.autosave) return;
+    const save = () => {
+      const probes = probesRef.current;
+      const name = nameRef.current;
+      const last = lastSaved.current;
+      if (last && last.revision === world.revision && last.probes === probes && last.name === name) return;
       try {
-        localStorage.setItem(BOARD_KEY, world.serialize());
+        store.setItem(BOARD_KEY, packBoard(world, { probes, name }));
+        lastSaved.current = { revision: world.revision, probes, name };
       } catch {
-        /* storage full / unavailable */
+        notify('Autosave is failing: browser storage is full or blocked. Download the board from Boards to keep it.');
       }
-    }, 1000);
-    return () => window.clearInterval(id);
+    };
+    const id = window.setInterval(save, 1000);
+    // the last second's changes, when the page is closed or put away
+    window.addEventListener('pagehide', save);
+    document.addEventListener('visibilitychange', save);
+    return () => {
+      window.clearInterval(id);
+      window.removeEventListener('pagehide', save);
+      document.removeEventListener('visibilitychange', save);
+    };
   }, [world]);
+
+  // ---------------------------------------------------------------- boards
+  const currentBoard = (name = nameRef.current) => packBoard(world, { probes: probesRef.current, name });
+  const saveBoard = (name: string): string | undefined => {
+    try {
+      putSave(store, { name, savedAt: Date.now(), data: currentBoard(name) });
+    } catch {
+      return 'Could not save: browser storage is full or blocked. “Download as a file” still works.';
+    }
+    setBoardName(name);
+    showToast(`Saved as “${name}”`);
+  };
+  /** Replaces the board with a saved one; throws, changing nothing, if it cannot be read. */
+  const loadBoard = (data: string, name?: string) => {
+    openBoard(new SimulationWorld(), data);
+    stopWatching();
+    pushBoardUndo();
+    const board = openBoard(world, data);
+    setPlaying(false);
+    setSelectedId(null);
+    setProbes(board.probes);
+    setBoardName(name);
+    setFocusReq((f) => f + 1);
+    rerender();
+  };
+  /** A share link pasted into the address bar of the open app. */
+  const openShared = (shared: string | null) => {
+    try {
+      if (shared === null) throw new Error('unreadable link');
+      openBoard(new SimulationWorld(), shared);
+    } catch {
+      return showToast('The share link is damaged or incomplete, so it was not opened.', 'warn');
+    }
+    const mine = currentBoard();
+    if (hasContent(mine)) {
+      try {
+        const name = keepCopy(store, mine, 'replaced', Date.now());
+        notify(`Opened a shared board. Yours is kept in Boards as “${name}” (Ctrl+Z also brings it back).`);
+      } catch {
+        if (!confirm('There is no room to keep a copy of your board. Open the shared one anyway? Ctrl+Z restores yours until you reload.')) return;
+      }
+    }
+    loadBoard(shared);
+  };
+  // a share link has done its work once read: left in the address bar, a reload would undo every later edit
+  const forgetLink = () => window.history.replaceState(null, '', window.location.pathname + window.location.search);
+  useEffect(() => {
+    if (window.location.hash.startsWith(SHARE_PREFIX)) forgetLink();
+  }, []);
+  useEffect(() => {
+    const onHash = () => {
+      if (!window.location.hash.startsWith(SHARE_PREFIX)) return;
+      const shared = shareFromHash(window.location.hash);
+      forgetLink();
+      openShared(shared);
+    };
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  });
 
   // ---------------------------------------------------------------- breakpoints follow probes
   useEffect(() => {
@@ -243,6 +342,8 @@ export const App: React.FC = () => {
   // ---------------------------------------------------------------- entity actions
   const changed = () => {
     world.touch();
+    // entities can also be removed on the board itself
+    setProbes((ps) => (ps.every((p) => world.getEntity(p.entityId)) ? ps : ps.filter((p) => world.getEntity(p.entityId))));
     rerender();
   };
   const lockedNotice = () =>
@@ -348,7 +449,7 @@ export const App: React.FC = () => {
   };
   const clearBoard = () => {
     if (!confirm('Remove every entity from the board? (Ctrl+Z restores it)')) return;
-    pushUndo();
+    pushBoardUndo();
     world.clear();
     setSelectedId(null);
     setProbes([]);
@@ -398,12 +499,16 @@ export const App: React.FC = () => {
     onCapture: (c) => showToast(`${c.id ? `${c.count} entities` : 'A blueprint'} arrived from the game: open the Game tab to load ${c.id ? 'them' : 'it'}`),
     onNotice: (m) => {
       if (m.t === 'error') showToast(`Factorio: ${m.message}`, 'warn');
-      else if (m.re === 'blueprint') showToast('The blueprint is in your cursor in Factorio');
+      else if (m.re === 'blueprint') {
+        const long = longWires(world).length;
+        if (long) showToast(`The blueprint is in your cursor in Factorio, but ${longWireWarning(long)}.`, 'warn');
+        else showToast('The blueprint is in your cursor in Factorio');
+      }
     }
   });
   const loadCapture = (capture: ReceivedCapture, watch: boolean) => {
     stopWatching();
-    pushUndo();
+    pushBoardUndo();
     let warnings: string[];
     try {
       warnings = world.loadBlueprint(capture.bp);
@@ -435,9 +540,18 @@ export const App: React.FC = () => {
   // ---------------------------------------------------------------- keyboard
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 's') {
+        e.preventDefault(); // not the browser's "save page"
+        if (editingId !== null || bpOpen || boardsOpen) return;
+        const known = boardName !== undefined && listSaves(store).some((s) => s.name === boardName);
+        const problem = known ? saveBoard(boardName) : undefined;
+        if (!known) setBoardsOpen(true);
+        else if (problem) showToast(problem, 'warn');
+        return;
+      }
       const t = e.target as HTMLElement;
       if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
-      if (editingId !== null || bpOpen) return;
+      if (editingId !== null || bpOpen || boardsOpen) return;
       const k = e.key;
       if ((e.ctrlKey || e.metaKey) && k.toLowerCase() === 'z') {
         e.preventDefault();
@@ -499,7 +613,7 @@ export const App: React.FC = () => {
     const onPaste = (e: ClipboardEvent) => {
       const t = e.target as HTMLElement;
       if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
-      if (editingId !== null || bpOpen) return;
+      if (editingId !== null || bpOpen || boardsOpen) return;
       const text = e.clipboardData?.getData('text') ?? '';
       const fromText = text ? clipFromText(text) : null;
       e.preventDefault();
@@ -579,6 +693,13 @@ export const App: React.FC = () => {
         </div>
 
         <div className="flex-1" />
+        <button
+          onClick={() => setBoardsOpen(true)}
+          title="Save, open and download boards (Ctrl+S saves)"
+          className="flex items-center gap-1.5 px-3 py-1.5 rounded text-xs bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 shrink-0"
+        >
+          <Save className="w-3.5 h-3.5 text-amber-400 shrink-0" /> <span className="hidden xl:inline truncate max-w-40">{boardName ?? 'Boards'}</span>
+        </button>
         <button onClick={() => setBpOpen('examples')} className="px-3 py-1.5 rounded text-xs bg-zinc-800 hover:bg-zinc-700 border border-zinc-700">
           Examples
         </button>
@@ -587,7 +708,7 @@ export const App: React.FC = () => {
         </button>
         <button
           onClick={() => {
-            const url = `${window.location.origin}${window.location.pathname}${SHARE_PREFIX}${encodeShare(world.serialize())}`;
+            const url = `${window.location.origin}${window.location.pathname}${SHARE_PREFIX}${encodeShare(currentBoard(''))}`;
             navigator.clipboard?.writeText(url).then(
               () => showToast(url.length > 8000 ? `Link copied (${url.length} chars — very long, some apps may cut it)` : 'Share link copied: it contains the whole board'),
               () => showToast('Could not access the clipboard', 'warn')
@@ -673,8 +794,11 @@ export const App: React.FC = () => {
               onChange={changed}
               onToolDone={() => setTool({ mode: 'select' })}
               onLocked={lockedNotice}
+              onTooFar={(reach) => showToast(`Too far: this wire reaches ${reach} tiles. Put an electric pole in between.`, 'warn')}
             />
             <ChallengeBanner world={world} onOpen={() => openTab('challenges')} onLeave={leaveChallenge} />
+            <LongWireNotice world={world} onShow={selectMany} />
+            <NoticeList notices={notices} onDismiss={(n) => setNotices((all) => all.filter((x) => x !== n))} />
             <div className="absolute top-2 left-2 text-[11px] text-zinc-400 bg-zinc-900/85 border border-zinc-800 rounded px-2 py-1 pointer-events-none">
               {tool.mode === 'select' && (selection.length > 1 ? `${selection.length} selected · drag to move · R rotates · Ctrl+C / X copy / cut · Del removes · Esc clears` : 'Drag to move · Shift+drag box-selects · Ctrl+click adds · Ctrl+C/V copy & paste · double-click configures · right-click removes')}
               {tool.mode === 'paste' && 'Click to paste (repeat as often as you like) · right-click / Esc to stop'}
@@ -761,7 +885,7 @@ export const App: React.FC = () => {
               <MinigamePanel
                 world={world}
                 activeLevel={world.challenge ?? null}
-                onBeforeChange={pushUndo}
+                onBeforeChange={pushBoardUndo}
                 onLevelLoaded={() => {
                   setPlaying(false);
                   setSelectedId(null);
@@ -781,7 +905,7 @@ export const App: React.FC = () => {
         isOpen={bpOpen !== null}
         initialTab={bpOpen ?? 'import'}
         onClose={() => setBpOpen(null)}
-        onBeforeChange={pushUndo}
+        onBeforeChange={pushBoardUndo}
         onLoaded={(warnings) => {
           setPlaying(false);
           setSelectedId(null);
@@ -791,6 +915,9 @@ export const App: React.FC = () => {
           rerender();
         }}
       />
+      {boardsOpen && (
+        <BoardsModal store={store} currentName={boardName} current={currentBoard} onSave={saveBoard} onLoad={loadBoard} onClose={() => setBoardsOpen(false)} />
+      )}
       {helpOpen && <HelpOverlay onClose={() => setHelpOpen(false)} />}
     </div>
   );
@@ -829,6 +956,7 @@ const HelpOverlay: React.FC<{ onClose: () => void }> = ({ onClose }) => {
     ['W', 'Cycle wire display: all / dimmed / focus on selection'],
     ['F', 'Fit view to circuit'],
     ['Ctrl+Z / Ctrl+Shift+Z', 'Undo / redo'],
+    ['Ctrl+S', 'Save the board under its name'],
     ['Shift+drag · Ctrl+click · Ctrl+A', 'Box select · toggle · select all'],
     ['Ctrl+C / X / V', 'Copy / cut / paste (also blueprint strings from Factorio)'],
     ['Esc / Q', 'Back to select tool'],

@@ -3,7 +3,9 @@ import { SimulationWorld } from '../core/engine/simulation-world.js';
 import { probeRows, sampleRow, ProbeRow } from './probe-rows.js';
 import { signalDisplay } from '../core/types/signal-catalog.js';
 import { COMPARATORS, Comparator } from '../core/math/conditions.js';
-import { Probe, prettyName } from '../renderer/circuit-canvas.js';
+import { prettyName } from '../renderer/circuit-canvas.js';
+import type { Probe } from '../core/probes.js';
+import { downloadText } from '../ui/download.js';
 import { SignalIcon, SignalPicker, NumberInput } from '../ui/components/SignalPicker.js';
 import { Activity, ChevronDown, ChevronUp, Trash2, OctagonPause, Ruler, Circle, Square } from 'lucide-react';
 import { Recording } from './recorder.js';
@@ -83,6 +85,16 @@ function useRecording(world: SimulationWorld, probes: Probe[]) {
       world.onSample = undefined;
     };
   }, [world, active]);
+  // a recording only exists on this page: ask before closing or reloading it
+  useEffect(() => {
+    if (!active) return;
+    const ask = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', ask);
+    return () => window.removeEventListener('beforeunload', ask);
+  }, [active]);
   return {
     active,
     start: () => {
@@ -94,12 +106,7 @@ function useRecording(world: SimulationWorld, probes: Probe[]) {
     discard: () => setActive(null),
     save: () => {
       if (!active) return;
-      const url = URL.createObjectURL(new Blob([active.toCsv()], { type: 'text/csv' }));
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = 'cnsim-recording.csv';
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      downloadText('cnsim-recording.csv', active.toCsv(), 'text/csv');
       setActive(null);
     }
   };

@@ -3,7 +3,7 @@ import { SimulationWorld } from '../src/core/engine/simulation-world.js';
 import { Builder, V, I, EACH } from '../src/minigame/builder.js';
 import { WireConnectorId as W } from '../src/core/graph/connector.js';
 import { probeRows, sampleRow, PIN_ROW_LIMIT } from '../src/debugger/probe-rows.js';
-import type { Probe } from '../src/renderer/circuit-canvas.js';
+import type { Probe } from '../src/core/probes.js';
 
 function setup() {
   const w = new SimulationWorld();

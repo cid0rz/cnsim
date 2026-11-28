@@ -5,6 +5,8 @@
 --
 --   info                                   game version and enabled features (quality, Space Age)
 --   prototypes                             item stack sizes and weights, signal ordering, entity sizes
+--                                          and wire reach
+--   reach  {pairs}                         can a wire join each pair of entities where they stand?
 --   load   {bp, contents?, ghosts?}        pause the game and build a blueprint string on the "cnsim" surface
 --                                          (or only place its ghosts); also returns what was built, as the
 --                                          game would blueprint it
@@ -109,10 +111,51 @@ function ops.prototypes()
   local entities = {}
   for name, p in pairs(prototypes.entity) do
     if p.has_flag("player-creation") then
-      entities[name] = { type = p.type, w = p.tile_width, h = p.tile_height, reach = p.get_max_circuit_wire_distance() }
+      local entity = { type = p.type, w = p.tile_width, h = p.tile_height, reach = p.get_max_circuit_wire_distance() }
+      -- wire length is measured between the boxes the mouse selects
+      local box = p.selection_box
+      entity.box = { box.left_top.x, box.left_top.y, box.right_bottom.x, box.right_bottom.y }
+      -- some wires (electric poles') reach farther with quality
+      for quality in pairs(prototypes.quality) do
+        local reach = p.get_max_circuit_wire_distance(quality)
+        if reach ~= entity.reach then
+          entity.quality_reach = entity.quality_reach or {}
+          entity.quality_reach[quality] = reach
+        end
+      end
+      entities[name] = entity
     end
   end
   return { items = items, entities = entities, signals = signals, hidden = hidden }
+end
+
+function ops.reach(args)
+  local surface = test_surface()
+  local function place(spec)
+    local ok, entity = pcall(surface.create_entity, {
+      name = spec.name, position = { spec.x, spec.y }, direction = spec.direction, quality = spec.quality, force = FORCE
+    })
+    return ok and entity or nil
+  end
+  local results = {}
+  for i, pair in ipairs(args.pairs) do
+    local a, b = place(pair.a), place(pair.b)
+    local id = defines.wire_connector_id.circuit_red
+    local from = a and a.get_wire_connector(id, true)
+    local to = b and b.get_wire_connector(id, true)
+    if from and to then
+      results[i] = {
+        reach = from.can_wire_reach(to),
+        a = { x = a.position.x, y = a.position.y },
+        b = { x = b.position.x, y = b.position.y }
+      }
+    else
+      results[i] = { skipped = true }
+    end
+    if a then a.destroy() end
+    if b then b.destroy() end
+  end
+  return { results = results }
 end
 
 function ops.load(args)

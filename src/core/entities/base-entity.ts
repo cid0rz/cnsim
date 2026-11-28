@@ -50,6 +50,8 @@ export type EntityKind =
 
 export abstract class BaseEntity {
   public customName?: string;
+  /** Quality of the entity itself; undefined means normal. */
+  public quality?: string;
   /** Locked entities (challenge fixtures) cannot be moved, rotated, deleted or reconfigured. */
   public locked = false;
   /** Wire colours the whole entity reads / writes (Factorio 2.1 option); undefined means both. */

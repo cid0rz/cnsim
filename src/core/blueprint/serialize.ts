@@ -110,6 +110,7 @@ export function importBlueprint(bp: BlueprintData): ImportResult {
     const entity = createEntity(bpe.name, bpe.entity_number, pos, dir);
     const cb = bpe.control_behavior ?? {};
     if (bpe.player_description) entity.customName = String(bpe.player_description).split('\n')[0];
+    if (typeof bpe.quality === 'string' && bpe.quality !== 'normal') entity.quality = bpe.quality;
 
     if (entity instanceof ConstantCombinator) {
       const sections: ConstantSection[] = [];
@@ -524,6 +525,7 @@ export function exportBlueprint(
     if (e.direction) bpe.direction = e.direction;
     exportEntityControl(e, bpe);
     if (e.customName) bpe.player_description = e.customName;
+    if (e.quality) bpe.quality = e.quality;
     if (opts.includeSimState) {
       const sim: any = {};
       if (e.locked) sim.locked = true;

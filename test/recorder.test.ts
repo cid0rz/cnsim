@@ -3,7 +3,7 @@ import { SimulationWorld } from '../src/core/engine/simulation-world.js';
 import { Builder, V } from '../src/minigame/builder.js';
 import { WireConnectorId as W } from '../src/core/graph/connector.js';
 import { Recording } from '../src/debugger/recorder.js';
-import type { Probe } from '../src/renderer/circuit-canvas.js';
+import type { Probe } from '../src/core/probes.js';
 
 /** A counter: T goes 0, 1, 2... on the decider's output. */
 function setup() {

@@ -1,7 +1,7 @@
 import { SimulationWorld, WorldSnapshot } from '../core/engine/simulation-world.js';
 import { SignalMap, compareSignalKeys, parseSignalKey, signalKey } from '../core/types/signal.js';
 import { signalDisplay } from '../core/types/signal-catalog.js';
-import type { Probe } from '../renderer/circuit-canvas.js';
+import type { Probe } from '../core/probes.js';
 import { probeSignals } from './probe-rows.js';
 
 /** Longest recording, about 28 minutes at 60 ticks per second. */

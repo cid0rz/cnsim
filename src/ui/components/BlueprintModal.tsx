@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { SimulationWorld } from '../../core/engine/simulation-world.js';
 import { decodeBlueprintString, extractBlueprints } from '../../core/blueprint/decoder.js';
 import { EXAMPLES, loadExample } from '../../minigame/examples.js';
+import { longWires, longWireWarning } from '../../core/wire-reach.js';
 import { X, Copy, Check, Upload, Download, BookOpen } from 'lucide-react';
 
 interface Props {
@@ -42,6 +43,7 @@ export const BlueprintModal: React.FC<Props> = ({ world, isOpen, initialTab = 'i
   const exportString = useMemo(() => (isOpen && tab === 'export' ? world.exportBlueprint(label) : ''), [isOpen, tab, label, world.revision]);
 
   if (!isOpen) return null;
+  const long = tab === 'export' ? longWires(world).length : 0;
 
   const doImport = () => {
     try {
@@ -120,6 +122,7 @@ export const BlueprintModal: React.FC<Props> = ({ world, isOpen, initialTab = 'i
                 <input value={label} onChange={(e) => setLabel(e.target.value)} className="flex-1 bg-zinc-800 border border-zinc-700 rounded px-2 py-1" />
               </label>
               <textarea readOnly value={exportString} onFocus={(e) => e.target.select()} className="w-full h-40 bg-zinc-950 border border-zinc-700 rounded p-2 font-mono text-[11px]" />
+              {long > 0 && <p className="text-amber-400">Warning: {longWireWarning(long)}. Move the entities closer or add electric poles.</p>}
               <p className="text-zinc-500">Factorio 2.0 blueprint string. Paste it in game with Ctrl+V or the blueprint library “Import string” button. Chest contents are not part of blueprints.</p>
               <div className="flex justify-end gap-2">
                 <button

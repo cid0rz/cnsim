@@ -9,6 +9,7 @@ import { liveBridgeTests } from './live-bridge.game.js';
 import { compareWithGame } from '../tools/factorio/compare.js';
 import { GAME_CIRCUITS } from '../tools/factorio/circuits.js';
 import { gameDataSource, GameInfo, Prototypes } from '../tools/factorio/game-data.js';
+import { compareReach } from '../tools/factorio/reach.js';
 
 /**
  * Compares the simulator with the real game (`npm run game-test`, needs Factorio installed).
@@ -78,6 +79,12 @@ describe.skipIf(!enabled)('simulator against the real game', () => {
       }
       report(problems);
     });
+  });
+
+  describe('wire reach', () => {
+    it('the longest wire between any two entities', async () => {
+      report(await compareReach(game, info));
+    }, 120000);
   });
 
   for (const group of new Set(GAME_CIRCUITS.map((c) => c.group))) {

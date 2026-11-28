@@ -10,6 +10,8 @@ import { WireColor } from '../core/graph/connector.js';
 import { WireConnection } from '../core/graph/wire-network.js';
 import { bounds, footprintFor, snapCenter, pins, pinPosition, dirVector, terminals, Pin } from '../core/geometry.js';
 import { isActiveAt } from '../core/engine/test-bench.js';
+import { canReach, wireSpan } from '../core/wire-reach.js';
+import type { Probe } from '../core/probes.js';
 import { SignalID, SignalMap, sortedKeys, parseSignalKey, signalMapEntries } from '../core/types/signal.js';
 import { Comparator } from '../core/math/conditions.js';
 import { signalDisplay } from '../core/types/signal-catalog.js';
@@ -46,18 +48,6 @@ export type Tool =
 /** normal: all wires; dim: faded unless highlighted; focus: only wires of the selected/hovered entity. */
 export type WireView = 'normal' | 'dim' | 'focus';
 
-export interface Probe {
-  id: string;
-  entityId: number;
-  connectorId: number;
-  /** Unset: the whole pin, every signal it carries. */
-  signal?: SignalID;
-  /** 'network': value on the wire network at that connector; 'output': the entity's own output. */
-  mode: 'network' | 'output';
-  color: string;
-  breakpoint?: { enabled: boolean; comparator: Comparator; value: number };
-}
-
 interface CircuitCanvasProps {
   world: SimulationWorld;
   tool: Tool;
@@ -78,6 +68,8 @@ interface CircuitCanvasProps {
   onChange: () => void;
   /** The user tried to move or remove a locked fixture. */
   onLocked?: () => void;
+  /** The user tried to wire two entities farther apart than a wire reaches. */
+  onTooFar?: (reach: number) => void;
   onToolDone?: () => void;
   focusRequest?: number;
 }
@@ -371,6 +363,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
           ? world.wireGraph.getNetworkForNode(hv.wire.fromEntityId, hv.wire.fromConnectorId)
           : null;
     const focusId = hv?.type === 'entity' ? hv.entity.id : hv?.type === 'pin' ? hv.hit.entity.id : selectedId;
+    const tooLong: { x1: number; y1: number; x2: number; y2: number }[] = [];
     for (const wire of world.getAllWires()) {
       if (!visibleIds.has(wire.fromEntityId) && !visibleIds.has(wire.toEntityId)) continue;
       const ep = wireEndpoints(wire);
@@ -383,16 +376,25 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
       let alpha = 1;
       if (wireView === 'dim' && !highlight && !touchesFocus) alpha = 0.3;
       if (wireView === 'focus' && !highlight && !touchesFocus) alpha = 0.07;
-      ctx.globalAlpha = alpha;
-      drawWire(ctx, ep.x1, ep.y1, ep.x2, ep.y2, wire.color, active, highlight || (wireView !== 'normal' && touchesFocus), cut);
+      const from = world.getEntity(wire.fromEntityId)!;
+      const to = world.getEntity(wire.toEntityId)!;
+      const long = !canReach(from, to);
+      if (long) tooLong.push(ep);
+      // a problem is never faded out
+      ctx.globalAlpha = long ? 1 : alpha;
+      drawWire(ctx, ep.x1, ep.y1, ep.x2, ep.y2, wire.color, active, highlight || (wireView !== 'normal' && touchesFocus), cut, long);
       ctx.globalAlpha = 1;
     }
 
     // wire being dragged
+    let pendingTooFar: { x1: number; y1: number; x2: number; y2: number } | null = null;
     if (wireStart.current && tool.mode === 'wire') {
       const t = wireStart.current.pin;
       const m = toWorld(mouse.current.x, mouse.current.y);
       drawWire(ctx, t.x, t.y, m.x, m.y, tool.color, true, true, false, true);
+      if (hv?.type === 'pin' && hv.hit.pin.color === t.color && !canReach(wireStart.current.entity, hv.hit.entity)) {
+        pendingTooFar = { x1: t.x, y1: t.y, x2: m.x, y2: m.y };
+      }
     }
 
     // 3. pins
@@ -403,6 +405,8 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
 
     // 5. test bench markers (active case)
     drawBenchMarkers(ctx);
+    for (const w of tooLong) drawWarningTag(ctx, w, 'too long');
+    if (pendingTooFar) drawWarningTag(ctx, pendingTooFar, 'too far');
 
     // probe markers
     probes.forEach((p) => {
@@ -1042,6 +1046,24 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
     ctx.restore();
   };
 
+  /** A label on the middle of a wire. */
+  const drawWarningTag = (ctx: CanvasRenderingContext2D, w: { x1: number; y1: number; x2: number; y2: number }, text: string) => {
+    const c = curve(w.x1, w.y1, w.x2, w.y2);
+    // the middle of the quadratic curve the wire is drawn as
+    const s = toScreen((w.x1 + 2 * c.cx + w.x2) / 4, (w.y1 + 2 * c.cy + w.y2) / 4);
+    ctx.save();
+    ctx.font = 'bold 11px ui-sans-serif, system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const width = ctx.measureText(text).width + 12;
+    ctx.fillStyle = '#f59e0b';
+    roundRect(ctx, s.x - width / 2, s.y - 9, width, 18, 9);
+    ctx.fill();
+    ctx.fillStyle = '#18181b';
+    ctx.fillText(text, s.x, s.y + 0.5);
+    ctx.restore();
+  };
+
   // ---------------------------------------------------------------- interaction
   const pointer = (e: React.MouseEvent) => {
     const r = canvasRef.current!.getBoundingClientRect();
@@ -1068,6 +1090,11 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
     const a = start.pin.connectorId;
     const b = target.pin.connectorId;
     const existing = world.wireGraph.findWire(start.entity.id, a, target.entity.id, b, tool.color);
+    // the first terminal stays picked, so that a pole in between is one click away
+    if (!existing && !canReach(start.entity, target.entity)) {
+      propsRef.current.onTooFar?.(wireSpan(start.entity, target.entity)!.reach);
+      return true;
+    }
     onBeforeChange();
     if (existing) world.removeWire(existing.id); // Factorio: wiring an existing pair again removes it
     else world.addWire(start.entity.id, a, target.entity.id, b, tool.color);
