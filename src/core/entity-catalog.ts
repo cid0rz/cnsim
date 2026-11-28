@@ -1,5 +1,5 @@
 /**
- * Catalogue of Factorio 2.0 (base game) entities the board can place.
+ * Catalogue of Factorio 2.x (base game and Space Age) entities the board can place.
  *
  * `cn` describes what the entity does on the circuit network. Only combinators, constant combinators,
  * chests, lamps, display panels, poles (junctions) and radars are simulated; every other entity with
@@ -68,8 +68,8 @@ export const ENTITY_CATALOG: CatalogEntry[] = [
   E('solar-panel', 'Solar panel', 3, 3, 'power'),
   E('steam-engine', 'Steam engine', 3, 5, 'power', undefined, { rotatable: true }),
   E('steam-turbine', 'Steam turbine', 3, 5, 'power', undefined, { rotatable: true }),
-  E('boiler', 'Boiler', 3, 2, 'power', 'Wire connection (Factorio 2.1)', { rotatable: true }),
-  E('heat-exchanger', 'Heat exchanger', 3, 2, 'power', 'Wire connection (Factorio 2.1)', { rotatable: true }),
+  E('boiler', 'Boiler', 3, 2, 'power', 'Enable', { rotatable: true }),
+  E('heat-exchanger', 'Heat exchanger', 3, 2, 'power', 'Enable', { rotatable: true }),
   E('nuclear-reactor', 'Nuclear reactor', 5, 5, 'power', 'Read temperature / fuel', { style: 'machine' }),
   E('heat-pipe', 'Heat pipe', 1, 1, 'power', 'Wire connection (Factorio 2.1)'),
 
@@ -83,6 +83,13 @@ export const ENTITY_CATALOG: CatalogEntry[] = [
   E('splitter', 'Splitter', 2, 1, 'logistics', 'Wire connection (Factorio 2.1)', { rotatable: true, style: 'splitter' }),
   E('fast-splitter', 'Fast splitter', 2, 1, 'logistics', 'Wire connection (Factorio 2.1)', { rotatable: true, style: 'splitter' }),
   E('express-splitter', 'Express splitter', 2, 1, 'logistics', 'Wire connection (Factorio 2.1)', { rotatable: true, style: 'splitter' }),
+  E('turbo-splitter', 'Turbo splitter', 2, 1, 'logistics', 'Wire connection (Factorio 2.1)', { rotatable: true, style: 'splitter' }),
+  E('turbo-transport-belt', 'Turbo belt', 1, 1, 'logistics', 'Enable · read contents', { rotatable: true, style: 'belt' }),
+  E('turbo-underground-belt', 'Turbo underground belt', 1, 1, 'logistics', undefined, { rotatable: true, style: 'belt' }),
+  E('fast-loader', 'Fast loader', 1, 2, 'logistics', 'Enable', { rotatable: true, style: 'belt', hidden: true }),
+  E('express-loader', 'Express loader', 1, 2, 'logistics', 'Enable', { rotatable: true, style: 'belt', hidden: true }),
+  E('turbo-loader', 'Turbo loader', 1, 2, 'logistics', 'Enable', { rotatable: true, style: 'belt', hidden: true }),
+  E('stack-inserter', 'Stack inserter', 1, 1, 'logistics', 'Read hand · enable · set stack size', { rotatable: true, style: 'inserter' }),
   E('loader', 'Loader', 1, 2, 'logistics', 'Enable · set filters', { rotatable: true, style: 'belt' }),
   E('inserter', 'Inserter', 1, 1, 'logistics', 'Read hand · enable · set filter / stack size', { rotatable: true, style: 'inserter' }),
   E('long-handed-inserter', 'Long-handed inserter', 1, 1, 'logistics', 'Read hand · enable · set filter / stack size', { rotatable: true, style: 'inserter' }),
@@ -101,12 +108,43 @@ export const ENTITY_CATALOG: CatalogEntry[] = [
   E('stone-furnace', 'Stone furnace', 2, 2, 'production', 'Read contents · enable', { style: 'machine' }),
   E('steel-furnace', 'Steel furnace', 2, 2, 'production', 'Read contents · enable', { style: 'machine' }),
   E('electric-furnace', 'Electric furnace', 3, 3, 'production', MACHINE_CN, { style: 'machine' }),
-  E('lab', 'Lab', 3, 3, 'production', 'Enable', { style: 'machine' }),
+  E('lab', 'Lab', 3, 3, 'production', 'Read contents / research', { style: 'machine' }),
   E('beacon', 'Beacon', 3, 3, 'production', undefined, { style: 'machine' }),
   E('burner-mining-drill', 'Burner mining drill', 2, 2, 'production', 'Read resources · enable', { rotatable: true, style: 'machine' }),
   E('electric-mining-drill', 'Electric mining drill', 3, 3, 'production', 'Read resources · enable', { rotatable: true, style: 'machine' }),
   E('pumpjack', 'Pumpjack', 3, 3, 'production', 'Read resources · enable', { rotatable: true, style: 'machine' }),
   E('rocket-silo', 'Rocket silo', 9, 9, 'production', 'Read contents · launch on condition', { style: 'machine' }),
+  E('big-mining-drill', 'Big mining drill', 5, 5, 'production', 'Read resources · enable', { rotatable: true, style: 'machine' }),
+  E('foundry', 'Foundry', 5, 5, 'production', MACHINE_CN, { style: 'machine' }),
+  E('recycler', 'Recycler', 2, 4, 'production', 'Read contents · enable', { rotatable: true, style: 'machine' }),
+  E('crusher', 'Crusher', 2, 3, 'production', MACHINE_CN, { rotatable: true, style: 'machine' }),
+  E('biochamber', 'Biochamber', 3, 3, 'production', MACHINE_CN, { style: 'machine' }),
+  E('electromagnetic-plant', 'Electromagnetic plant', 4, 4, 'production', MACHINE_CN, { style: 'machine' }),
+  E('cryogenic-plant', 'Cryogenic plant', 5, 5, 'production', MACHINE_CN, { style: 'machine' }),
+  E('biolab', 'Biolab', 5, 5, 'production', 'Read contents / research', { style: 'machine' }),
+  E('agricultural-tower', 'Agricultural tower', 3, 3, 'production', 'Read contents · enable', { style: 'machine' }),
+  E('captive-biter-spawner', 'Captive biter spawner', 5, 5, 'production', undefined, { style: 'machine' }),
+  E('asteroid-collector', 'Asteroid collector', 3, 3, 'production', 'Read contents · set filters', { rotatable: true, style: 'machine' }),
+  E('thruster', 'Thruster', 4, 5, 'production', undefined, { style: 'machine' }),
+  E('space-platform-hub', 'Space platform hub', 8, 8, 'logistics', 'Read contents / orbit · set requests'),
+  E('cargo-landing-pad', 'Cargo landing pad', 8, 8, 'logistics', 'Read contents · set requests'),
+  E('cargo-bay', 'Cargo bay', 4, 4, 'logistics'),
+  E('landing-pad-unloading-bay', 'Unloading bay', 4, 4, 'logistics', undefined, { hidden: true }),
+  E('heating-tower', 'Heating tower', 3, 3, 'power', 'Read fuel / temperature', { style: 'machine' }),
+  E('fusion-reactor', 'Fusion reactor', 6, 6, 'power', undefined, { rotatable: true, style: 'machine' }),
+  E('fusion-generator', 'Fusion generator', 3, 5, 'power', undefined, { rotatable: true, style: 'machine' }),
+  E('lightning-rod', 'Lightning rod', 1, 1, 'power'),
+  E('lightning-collector', 'Lightning collector', 2, 2, 'power'),
+  E('rail-ramp', 'Rail ramp', 2, 16, 'trains', undefined, { rotatable: true, style: 'rail' }),
+  E('rail-support', 'Rail support', 3, 3, 'trains', undefined, { rotatable: true, style: 'rail' }),
+  E('elevated-straight-rail', 'Elevated straight rail', 2, 2, 'trains', undefined, { rotatable: true, style: 'rail', hidden: true }),
+  E('elevated-half-diagonal-rail', 'Elevated half diagonal rail', 2, 2, 'trains', undefined, { rotatable: true, style: 'rail', hidden: true }),
+  E('elevated-curved-rail-a', 'Elevated curved rail A', 4, 4, 'trains', undefined, { rotatable: true, style: 'rail', hidden: true }),
+  E('elevated-curved-rail-b', 'Elevated curved rail B', 4, 4, 'trains', undefined, { rotatable: true, style: 'rail', hidden: true }),
+  E('rocket-turret', 'Rocket turret', 3, 3, 'defense', 'Read ammo · enable', { style: 'turret' }),
+  E('tesla-turret', 'Tesla turret', 4, 4, 'defense', 'Read charge · enable', { style: 'turret' }),
+  E('railgun-turret', 'Railgun turret', 3, 5, 'defense', 'Read ammo · enable', { rotatable: true, style: 'turret' }),
+  E('land-mine', 'Land mine', 1, 1, 'defense', 'Enable'),
 
   // ---- trains
   E('train-stop', 'Train stop', 2, 2, 'trains', 'Enable · read train · set limit / priority', { rotatable: true }),
@@ -181,11 +219,14 @@ const setEnable = (names: string[], kind: EnableKind, label: string, flag = 'cir
 
 setEnable(
   [
-    'transport-belt', 'fast-transport-belt', 'express-transport-belt', 'loader',
-    'inserter', 'burner-inserter', 'long-handed-inserter', 'fast-inserter', 'bulk-inserter',
-    'pump', 'offshore-pump', 'lab', 'stone-furnace', 'steel-furnace', 'electric-furnace',
+    'transport-belt', 'fast-transport-belt', 'express-transport-belt', 'turbo-transport-belt',
+    'loader', 'fast-loader', 'express-loader', 'turbo-loader',
+    'inserter', 'burner-inserter', 'long-handed-inserter', 'stack-inserter', 'fast-inserter', 'bulk-inserter',
+    'pump', 'offshore-pump', 'boiler', 'heat-exchanger', 'land-mine', 'stone-furnace', 'steel-furnace', 'electric-furnace',
     'assembling-machine-1', 'assembling-machine-2', 'assembling-machine-3', 'chemical-plant', 'oil-refinery', 'centrifuge',
-    'electric-mining-drill', 'burner-mining-drill', 'pumpjack', 'gun-turret', 'laser-turret', 'flamethrower-turret', 'artillery-turret', 'train-stop'
+    'foundry', 'recycler', 'crusher', 'biochamber', 'electromagnetic-plant', 'cryogenic-plant', 'agricultural-tower',
+    'electric-mining-drill', 'burner-mining-drill', 'big-mining-drill', 'pumpjack',
+    'rocket-turret', 'tesla-turret', 'railgun-turret', 'gun-turret', 'laser-turret', 'flamethrower-turret', 'artillery-turret', 'train-stop'
   ],
   'enable',
   'Enabled'
@@ -207,6 +248,7 @@ const CONTROLS: Record<string, ControlDef[]> = {
   'long-handed-inserter': INSERTER_CONTROLS,
   'fast-inserter': INSERTER_CONTROLS,
   'bulk-inserter': INSERTER_CONTROLS,
+  'stack-inserter': INSERTER_CONTROLS,
   'train-stop': [
     { field: 'trains_limit_signal', flag: 'set_trains_limit', label: 'Train limit' },
     { field: 'priority_signal', flag: 'set_priority', label: 'Priority' }

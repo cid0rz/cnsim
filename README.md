@@ -27,8 +27,9 @@ npm run game-test   # compare the simulator with your installed game (see below)
   - The logic analyzer plots the signals you probe. You can set a breakpoint per probe and click the plot to rewind to that tick.
 - **Test bench:** test cases with ⚡ stimuli (inject signals into any red/green pin, wired or not, from tick A to B or as a repeating pulse) and ✓ checks (a pin's wire value, an entity's own output, or a lamp's state, at a tick or over a tick range). Run cases headlessly with a pass/fail report showing the first failing tick, or watch them live on the board with the debugger. Test cases are saved with the board but are not exported to Factorio.
 - **Display:** separate red and green pins on every terminal; labels and badges are drawn above the wires; wire display modes (W): all, dimmed, or focus on the selected/hovered entity.
+- **Space Age:** quality on any signal (pick it in the signal picker), all selector quality modes, and the expansion's items, signals and entities.
 - **Blueprints:** imports Factorio 2.0 and 1.1 strings (including blueprint books) and exports 2.0 strings. Entities the simulator doesn't model (inserters, belts, train stops, machines, rails…) are placed as placeholders with the right footprint, wire pins (only where the real entity has a circuit connector) and their blueprint settings, and are re-exported unchanged.
-- **Factorio art (optional):** `npm run assets` copies signal/item/entity icons from your own Factorio install into `public/factorio/` (git-ignored; the game's art is not redistributed). Without it the UI falls back to text badges. Pass the install path as an argument or set `FACTORIO_PATH` if it is not in a default Steam location.
+- **Factorio art (optional):** `npm run assets` copies signal/item/entity icons (base game and expansions) from your own Factorio install into `public/factorio/` (git-ignored; the game's art is not redistributed). Without it the UI falls back to text badges. Pass the install path as an argument or set `FACTORIO_PATH` if it is not in a default Steam location.
 - **Checked against the game:** `npm run game-test` runs the simulator and Factorio side by side and compares them tick by tick.
 - **Challenges:** 16 levels, ordered from beginner to expert. Tests run on a copy of your board, and each level has a reference solution in `test/minigame.test.ts`.
 - **Examples:** 12 circuits: clock, SR latch, edge detector, Each filter + selector, radar link, tick counter, memory register, blinkers, multiplexer, stock status display, RGB colour cycle, rising-edge counter.
@@ -40,10 +41,10 @@ npm run game-test   # compare the simulator with your installed game (see below)
 | Values | int32 with wrap-around. A signal with value 0 is absent. |
 | Networks | Each connected component of one wire colour sums all transmitters on it. Red and green never mix. |
 | Latency | Arithmetic, decider and selector combinators take exactly 1 tick. Constant combinators and chests act immediately. Lamps, display panels and enable conditions react one tick after the network changes; lamp colours follow at once. |
-| Order | Ties in the selector, and the signal "Anything" picks, follow the game's signal order (items, fluids, virtual signals, each in menu order). |
+| Order | Selector ties and a decider's "Anything" output follow the game's signal order: items, fluids, virtual, recipes, entities, space locations, qualities, asteroid chunks; within a type in menu order, then by quality. "Anything" outputs the first signal in that order whether or not it satisfied the condition (with "Each" in the condition, the first matching one). |
 | Arithmetic | `* / + - % ^ << >> AND OR XOR`. Division truncates toward zero, `%` takes the dividend's sign, and x/0 = x%0 = 0. **Each** may be either operand, but only one of them. With **Each**, an Each output passes each result separately and a specific output receives their sum. You can select red/green per operand. |
 | Decider | Conditions combine as an OR of AND-groups (`compare_type` defaults to `or`). Wildcards: **Anything**, **Everything** (vacuously true on an empty network) and **Each**, which may appear on either side. There can be several outputs. "Copy count" reads from the selected input networks. Outputs **Everything**, **Anything** and **Each** are supported. |
-| Selector | `select` (0-based index, descending by default and ascending is its exact reverse, a single input always passes), `count`, `random` (seeded), `stack-size`, `rocket-capacity` (-1 for weightless items), `quality-filter`, `quality-transfer` (static or from a signal), `time` (game tick, day tick, day length of Nauvis). |
+| Selector | `select` (0-based index, descending by default and ascending is its exact reverse, a single input always passes), `count`, `random` (seeded), `stack-size`, `rocket-capacity` (-1 for weightless items), `quality-filter` (passes everything until a quality is chosen), `quality-select` (highest or lowest quality of each signal), `quality-transfer` (static or from a signal; to Each it adds up the qualities and leaves the source signal out), `time` (game tick, day tick, day length of Nauvis). |
 | Lamp | Circuit condition plus colour modes: mapping (red > green > blue > yellow > pink > cyan > white > grey > black), RGB components, packed RGB. An unwired lamp is always on. |
 | Display panel | Shows the first message whose condition holds, or the static text/icon when unwired. |
 | Radar | All radars share one red and one green channel (FFF #402). |
@@ -54,7 +55,7 @@ npm run game-test   # compare the simulator with your installed game (see below)
 
 - the blueprint imports, every entity is placed where the simulator put it, and wires and settings survive;
 - the signals on every wired connector, lamp states and colours, display messages and enable conditions, at every tick;
-- the item tables, entity sizes and circuit connectors against the game's prototypes.
+- the item tables, entity sizes and circuit connectors against the game's prototypes, and that every wireable entity is in the catalogue.
 
 It uses its own folder (`.game-test/`, git-ignored), so your saves, mods and settings are not touched. Circuits covered: the in-game tests, the examples, the challenge solutions and some targeted ones (`tools/factorio/circuits.ts`).
 
@@ -64,7 +65,9 @@ GAME_BLUEPRINT=my-circuit.txt npm run game-test  # also compare your own bluepri
 npm run game-data                                # regenerate item stats and signal order after a game update
 ```
 
-Not compared: the random selector's picks (the game has its own generator), quality modes (without Space Age) and the first tick of radar links.
+The shipped tables (`src/core/types/game-data.ts`) were generated **with Space Age**, which changes a few base items and the signal order. On an install without it, run `npm run game-data` first; quality cases are then skipped.
+
+Not compared: the random selector's picks (the game has its own generator), the first tick of radar links, and enable conditions of entities that need special ground (drills, pumpjack, offshore pump, crusher, agricultural tower).
 
 ## Code layout
 
@@ -108,8 +111,8 @@ tools/factorio/                headless server, RCON client, comparison and game
 ## Known gaps / ideas
 
 - Physical behaviour of inserters, belts, trains, machines and turrets is not simulated. Their circuit side is: enable / close / open conditions, "set from circuit" controls (train limit, priority, inserter stack size) and editable stand-in readings that drive the wires.
-- Factorio 2.1 additions are not simulated yet: the decider's "else" output, the selector's index comparator and `quality-select` mode, choosing red/green per entity, and the circuit behaviour of pipes, boilers, labs, land mines and heat pipes.
-- Quality modes and their blueprint fields are unverified against the game; there is no Space Age content.
+- Factorio 2.1 additions are not simulated yet: the decider's "else" output, the selector's index comparator, choosing red/green per entity, and the contents or readings of pipes, boilers, labs and heat pipes.
+- Space Age machines are placeholders like the base ones: spoilage, asteroid filters, platform and landing-pad requests are not modelled.
 - Undo/redo replay the simulation to the saved tick (capped at 50 000 ticks), so they only differ from the real run if you edited something that changes history.
 - Group rotation (R with several selected) rotates 90° about the selection centre; there is no mirror.
 - Curved rails are drawn as straight rails.

@@ -1,5 +1,5 @@
 import { CombinatorBase, Direction, SimulationContext, sigLabel } from './base-entity.js';
-import { SignalID, SignalMap, createSignalMap, setKey, signalKey, sortedKeys, compareSignalKeys, parseSignalKey } from '../types/signal.js';
+import { SignalID, SignalMap, createSignalMap, setKey, addKey, signalKey, sortedKeys, compareSignalKeys, parseSignalKey, isEach } from '../types/signal.js';
 import { ITEM_STACK_SIZES, ITEM_WEIGHTS, DEFAULT_ITEM_WEIGHT, ROCKET_LIFT_WEIGHT } from '../types/signal-catalog.js';
 import { Comparator, evaluateComparator } from '../math/conditions.js';
 
@@ -9,7 +9,10 @@ export const QUALITIES = ['normal', 'uncommon', 'rare', 'epic', 'legendary'];
 export const qualityRank = (q?: string) => Math.max(0, QUALITIES.indexOf(q ?? 'normal'));
 
 /** Selector operations supported by the simulator (names match Factorio blueprints). */
-export type SelectorMode = 'select' | 'count' | 'random' | 'stack-size' | 'rocket-capacity' | 'quality-filter' | 'quality-transfer' | 'time';
+export const SELECTOR_MODES = [
+  'select', 'count', 'random', 'stack-size', 'rocket-capacity', 'quality-filter', 'quality-select', 'quality-transfer', 'time'
+] as const;
+export type SelectorMode = (typeof SELECTOR_MODES)[number];
 
 /** Mirrors Factorio's SelectorCombinatorParameters (subset). */
 export interface SelectorParameters {
@@ -23,13 +26,15 @@ export interface SelectorParameters {
   count_signal?: SignalID;
   /** random: ticks between picks (0/1 = every tick). */
   random_update_interval?: number;
-  /** quality-transfer (static): output this signal with the given quality. */
+  /** quality-transfer: output this signal (or Each) with the chosen quality. */
   quality_destination_signal?: SignalID;
   quality_source_static?: string;
   /** quality-transfer: take the quality from the highest-quality input of this signal instead. */
   quality_source_signal?: SignalID;
-  /** quality-filter: pass inputs whose quality compares true against `quality`. */
+  /** quality-filter: pass inputs whose quality compares true against `quality`; unset passes any quality. */
   quality_filter?: { quality: string; comparator: Comparator };
+  /** quality-select: of each signal, keep the highest (default) or lowest quality present. */
+  select_highest_quality?: boolean;
   /** time: output signals for the game tick, the tick within the day and the day length. */
   time_game_tick_signal?: SignalID;
   time_day_tick_signal?: SignalID;
@@ -115,10 +120,22 @@ export class SelectorCombinator extends CombinatorBase {
         break;
       }
       case 'quality-filter': {
-        const f = p.quality_filter ?? { quality: 'normal', comparator: '=' as Comparator };
+        const f = p.quality_filter;
         for (const k of keys) {
-          if (evaluateComparator(qualityRank(parseSignalKey(k).quality), f.comparator, qualityRank(f.quality))) setKey(out, k, inputs[k]);
+          if (!f || evaluateComparator(qualityRank(parseSignalKey(k).quality), f.comparator, qualityRank(f.quality))) setKey(out, k, inputs[k]);
         }
+        break;
+      }
+      case 'quality-select': {
+        const highest = p.select_highest_quality ?? true;
+        const chosen = new Map<string, { key: string; rank: number }>();
+        for (const k of keys) {
+          const id = parseSignalKey(k);
+          const rank = qualityRank(id.quality);
+          const best = chosen.get(`${id.type}:${id.name}`);
+          if (!best || (highest ? rank > best.rank : rank < best.rank)) chosen.set(`${id.type}:${id.name}`, { key: k, rank });
+        }
+        for (const { key } of chosen.values()) setKey(out, key, inputs[key]);
         break;
       }
       case 'quality-transfer': {
@@ -137,8 +154,20 @@ export class SelectorCombinator extends CombinatorBase {
           }
           if (best < 0) break;
         }
-        const v = inputs[signalKey({ ...dst, quality: undefined })];
-        if (v !== undefined) setKey(out, signalKey({ ...dst, quality }), v);
+        if (isEach(dst)) {
+          // every input moves to the chosen quality, adding up the qualities it came in;
+          // the signal the quality is read from is left out
+          const source = p.quality_source_signal;
+          for (const k of keys) {
+            const id = parseSignalKey(k);
+            if (source && id.type === source.type && id.name === source.name) continue;
+            addKey(out, signalKey({ ...id, quality }), inputs[k]);
+          }
+        } else {
+          // a single signal is read at normal quality only
+          const v = inputs[signalKey({ ...dst, quality: undefined })];
+          if (v !== undefined) setKey(out, signalKey({ ...dst, quality }), v);
+        }
         break;
       }
       case 'time': {
@@ -182,7 +211,9 @@ export class SelectorCombinator extends CombinatorBase {
       case 'rocket-capacity':
         return 'rocket capacity';
       case 'quality-filter':
-        return `quality ${p.quality_filter?.comparator ?? '='} ${p.quality_filter?.quality ?? 'normal'}`;
+        return p.quality_filter ? `quality ${p.quality_filter.comparator} ${p.quality_filter.quality}` : 'any quality';
+      case 'quality-select':
+        return `${p.select_highest_quality ?? true ? 'highest' : 'lowest'} quality`;
       case 'time':
         return 'time';
       case 'quality-transfer':

@@ -16,7 +16,7 @@ import { signalDisplay } from '../core/types/signal-catalog.js';
 import { Clip, ClipContent, instantiate, groupBounds, collides, pasteClip } from '../core/engine/clipboard.js';
 import { GenericEntity } from '../core/entities/passive.js';
 import { catalogEntry, isWireable, enableBehavior, EntityCategory } from '../core/entity-catalog.js';
-import { drawIcon, entityIconUrl, signalIconUrl } from '../assets/factorio-icons.js';
+import { drawIcon, entityIconUrl, signalIconUrl, qualityIconUrl, QUALITY_COLORS } from '../assets/factorio-icons.js';
 
 const CATEGORY_TONE: Record<EntityCategory, { body: string; edge: string; accent: string }> = {
   logic: { body: '#2f3640', edge: '#5f6b7a', accent: '#cbd5e1' },
@@ -487,6 +487,13 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(d.icon, x + s / 2, y + s / 2 - s * 0.08);
+    }
+    if (id.quality) {
+      const q = s * 0.42;
+      if (!drawIcon(ctx, qualityIconUrl(id.quality), x, y + s - q, q)) {
+        ctx.fillStyle = QUALITY_COLORS[id.quality] ?? '#a1a1aa';
+        ctx.fillRect(x + 1, y + s - q * 0.6, q * 0.6, q * 0.6 - 1);
+      }
     }
     ctx.fillStyle = '#fff';
     ctx.font = `bold ${Math.max(7, s * 0.34)}px ui-monospace, monospace`;

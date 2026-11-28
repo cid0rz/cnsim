@@ -5,6 +5,8 @@ import { SelectorCombinator } from '../src/core/entities/selector-combinator.js'
 import { WireConnectorId as W } from '../src/core/graph/connector.js';
 import { SignalID } from '../src/core/types/signal.js';
 import { EXAMPLES, loadExample } from '../src/minigame/examples.js';
+import { Builder } from '../src/minigame/builder.js';
+import { compareSignalKeys } from '../src/core/types/signal.js';
 
 const V = (n: string): SignalID => ({ type: 'virtual', name: `signal-${n}` });
 const I = (n: string, quality?: string): SignalID => ({ type: 'item', name: n, quality });
@@ -33,6 +35,61 @@ describe('selector: more modes', () => {
       'item:iron-plate:legendary': 3
     });
     expect(sel({ operation: 'quality-filter', quality_filter: { quality: 'normal', comparator: '=' } }, inputs)).toEqual({ 'item:iron-plate': 1 });
+  });
+
+  it('quality-filter without a quality passes everything', () => {
+    const inputs: [SignalID, number][] = [[I('iron-plate'), 1], [I('iron-plate', 'rare'), 2], [V('A'), 3]];
+    expect(Object.keys(sel({ operation: 'quality-filter' }, inputs))).toHaveLength(3);
+  });
+
+  it('quality-select keeps one quality of each signal', () => {
+    const inputs: [SignalID, number][] = [[I('iron-plate'), 1], [I('iron-plate', 'rare'), 2], [I('coal', 'uncommon'), -3]];
+    expect(sel({ operation: 'quality-select' }, inputs)).toEqual({ 'item:iron-plate:rare': 2, 'item:coal:uncommon': -3 });
+    expect(sel({ operation: 'quality-select', select_highest_quality: false }, inputs)).toEqual({ 'item:iron-plate': 1, 'item:coal:uncommon': -3 });
+  });
+
+  it('quality-transfer to Each adds up the qualities and leaves the source signal out', () => {
+    const inputs: [SignalID, number][] = [[I('iron-plate'), 1], [I('iron-plate', 'rare'), 2], [I('coal', 'epic'), 3]];
+    const each: SignalID = { type: 'virtual', name: 'signal-each' };
+    expect(sel({ operation: 'quality-transfer', quality_destination_signal: each, quality_source_static: 'legendary' }, inputs)).toEqual({
+      'item:iron-plate:legendary': 3,
+      'item:coal:legendary': 3
+    });
+    expect(sel({ operation: 'quality-transfer', quality_destination_signal: each, quality_source_signal: I('coal') }, inputs)).toEqual({ 'item:iron-plate:epic': 3 });
+  });
+
+  it('writes quality settings the way the game reads them', () => {
+    const behaviour = (params: any) => {
+      const w = new SimulationWorld();
+      w.addEntity(new SelectorCombinator(1, { x: 0, y: 0 }, 0, params));
+      const sent = w.toBlueprintData().entities![0].control_behavior;
+      const back = importBlueprint(w.toBlueprintData()).entities[0] as SelectorCombinator;
+      return { sent, back: back.params };
+    };
+    const transfer = behaviour({ operation: 'quality-transfer', quality_destination_signal: V('A'), quality_source_static: 'epic' });
+    expect(transfer.sent.quality_source_static).toEqual({ name: 'epic' });
+    expect(transfer.back.quality_source_static).toBe('epic');
+    const any = behaviour({ operation: 'quality-filter' });
+    expect(any.sent.quality_filter).toBeUndefined();
+    expect(any.back.quality_filter).toBeUndefined();
+    const lowest = behaviour({ operation: 'quality-select', select_highest_quality: false });
+    expect(lowest.back.select_highest_quality).toBe(false);
+  });
+
+  it('a decider "Anything" output is the first signal in game order, matching or not', () => {
+    const anything: SignalID = { type: 'virtual', name: 'signal-anything' };
+    const w = new SimulationWorld();
+    const b = new Builder(w);
+    const c = b.constant(0, 0, [[V('A'), 100], [I('coal'), 8]]);
+    const d = b.decider(2, 0, { conditions: [{ first_signal: anything, comparator: '>', constant: 50 }], outputs: [{ signal: anything, copy_count_from_input: true }] });
+    b.wire('red', c, d, 'io', 'input');
+    w.step();
+    expect(d.currentOutput()).toEqual({ 'item:coal': 8 });
+  });
+
+  it('orders signal types and qualities like the game', () => {
+    const expected = ['item:iron-plate', 'item:iron-plate:rare', 'fluid:water', 'virtual:signal-A', 'recipe:iron-gear-wheel', 'entity:iron-chest', 'space-location:nauvis', 'quality:rare', 'asteroid-chunk:oxide-asteroid-chunk'];
+    expect([...expected].reverse().sort(compareSignalKeys)).toEqual(expected);
   });
 
   it('quality-transfer can take the quality from a signal in the input', () => {

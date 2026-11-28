@@ -22,6 +22,7 @@ const ENTITY_ICON_ALIAS: Record<string, string> = {
   'legacy-straight-rail': 'legacy-rail',
   'curved-rail-b': 'curved-rail-b',
   'heat-exchanger': 'heat-boiler',
+  'raw-fish': 'fish',
   'crash-site-chest-1': 'crash-site-chest'
 };
 
@@ -42,8 +43,16 @@ export function hasIcons(): boolean {
 export function signalIconUrl(id?: SignalID): string | undefined {
   if (!manifest || !id) return undefined;
   const group = id.type === 'fluid' ? manifest.fluid : id.type === 'virtual' ? manifest.signal : manifest.item;
-  const p = group[id.name] ?? (id.type === 'item' ? manifest.item[ENTITY_ICON_ALIAS[id.name]] : undefined);
+  const name = id.type === 'quality' ? `quality-${id.name}` : id.name;
+  const p = group[name] ?? (id.type === 'virtual' || id.type === 'fluid' ? undefined : manifest.item[ENTITY_ICON_ALIAS[name]]);
   return p ? BASE + p : undefined;
+}
+
+/** The little marker the game puts on signals above normal quality. */
+export const QUALITY_COLORS: Record<string, string> = { uncommon: '#3ecf5c', rare: '#2f8bff', epic: '#b24bf3', legendary: '#ff9b21' };
+
+export function qualityIconUrl(quality: string): string | undefined {
+  return signalIconUrl({ type: 'quality', name: quality });
 }
 
 export function entityIconUrl(name: string): string | undefined {

@@ -401,7 +401,7 @@ export const App: React.FC = () => {
           </div>
           <div className="leading-tight">
             <div className="font-bold text-sm">CNSim</div>
-            <div className="text-[9px] text-zinc-500">Factorio 2.0 circuit simulator</div>
+            <div className="text-[9px] text-zinc-500">Factorio 2.x circuit simulator</div>
           </div>
         </div>
 

@@ -28,8 +28,6 @@ if (!root) {
   console.error('Factorio installation not found. Pass its path or set FACTORIO_PATH.\nTried:\n  ' + candidates.join('\n  '));
   process.exit(1);
 }
-const base = path.join(root, 'data', 'base');
-const icons = path.join(base, 'graphics', 'icons');
 const out = path.resolve('public', 'factorio');
 fs.rmSync(out, { recursive: true, force: true });
 fs.mkdirSync(path.join(out, 'icons'), { recursive: true });
@@ -41,31 +39,32 @@ const copy = (src, rel) => {
   return `icons/${rel}`;
 };
 
-// items (and entity items): every top-level icon, named after the file
-for (const f of fs.readdirSync(icons)) {
-  if (!f.endsWith('.png')) continue;
-  manifest.item[f.slice(0, -4)] = copy(path.join(icons, f), f);
-}
-// fluids
-const fluidDir = path.join(icons, 'fluid');
-if (fs.existsSync(fluidDir)) {
-  for (const f of fs.readdirSync(fluidDir)) if (f.endsWith('.png')) manifest.fluid[f.slice(0, -4)] = copy(path.join(fluidDir, f), `fluid/${f}`);
-}
-// virtual signals: exact prototype name -> icon file, read from the game's own prototype definitions
-const sigLua = fs.readFileSync(path.join(base, 'prototypes', 'signal.lua'), 'utf8');
-let lastName = null;
-for (const line of sigLua.split('\n')) {
-  const n = line.match(/^\s*name = "([^"]+)"/);
-  if (n) lastName = n[1];
-  const i = line.match(/icon = "__base__\/graphics\/icons\/(.+?\.png)"/);
-  if (i && lastName) {
-    const src = path.join(icons, i[1]);
-    if (fs.existsSync(src)) manifest.signal[lastName] = copy(src, i[1]);
-    lastName = null;
+// the base game plus whichever expansion folders are installed
+const mods = ['base', 'elevated-rails', 'quality', 'recycler', 'space-age'].filter((m) => fs.existsSync(path.join(root, 'data', m)));
+for (const mod of mods) {
+  const dir = path.join(root, 'data', mod);
+  const icons = path.join(dir, 'graphics', 'icons');
+  // items, entities, planets, asteroid chunks and qualities: every top-level icon, named after the file
+  const pngs = (folder) => (fs.existsSync(folder) ? fs.readdirSync(folder).filter((f) => f.endsWith('.png')) : []);
+  for (const f of pngs(icons)) manifest.item[f.slice(0, -4)] = copy(path.join(icons, f), `${mod}/${f}`);
+  for (const f of pngs(path.join(icons, 'fluid'))) manifest.fluid[f.slice(0, -4)] = copy(path.join(icons, 'fluid', f), `${mod}/fluid/${f}`);
+  // virtual signals: exact prototype name -> icon file, read from the game's own prototype definitions
+  const definitions = path.join(dir, 'prototypes', 'signal.lua');
+  if (!fs.existsSync(definitions)) continue;
+  let lastName = null;
+  for (const line of fs.readFileSync(definitions, 'utf8').split('\n')) {
+    const n = line.match(/^\s*name = "([^"]+)"/);
+    if (n) lastName = n[1];
+    const i = line.match(/icon = "__([a-z-]+)__\/graphics\/icons\/(.+?\.png)"/);
+    if (i && lastName) {
+      const src = path.join(root, 'data', i[1], 'graphics', 'icons', i[2]);
+      if (fs.existsSync(src)) manifest.signal[lastName] = copy(src, `${i[1]}/${i[2]}`);
+      lastName = null;
+    }
   }
 }
 
 fs.writeFileSync(path.join(out, 'manifest.json'), JSON.stringify(manifest));
 console.log(
-  `Imported from ${root}\n  ${Object.keys(manifest.signal).length} signals, ${Object.keys(manifest.item).length} items/entities, ${Object.keys(manifest.fluid).length} fluids -> public/factorio/`
+  `Imported from ${root} (${mods.join(', ')})\n  ${Object.keys(manifest.signal).length} signals, ${Object.keys(manifest.item).length} items/entities, ${Object.keys(manifest.fluid).length} fluids -> public/factorio/`
 );

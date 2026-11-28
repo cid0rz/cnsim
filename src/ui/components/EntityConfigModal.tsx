@@ -5,7 +5,7 @@ import { BaseEntity } from '../../core/entities/base-entity.js';
 import { ConstantCombinator } from '../../core/entities/constant-combinator.js';
 import { ArithmeticCombinator } from '../../core/entities/arithmetic-combinator.js';
 import { DeciderCombinator, DeciderCondition, DeciderOutput } from '../../core/entities/decider-combinator.js';
-import { SelectorCombinator, SelectorMode } from '../../core/entities/selector-combinator.js';
+import { SelectorCombinator, SelectorMode, QUALITIES } from '../../core/entities/selector-combinator.js';
 import { SmallLamp, LampColorMode } from '../../core/entities/small-lamp.js';
 import { StorageChest } from '../../core/entities/storage-chest.js';
 import { DisplayPanel } from '../../core/entities/display-panel.js';
@@ -351,6 +351,7 @@ const SelectorConfig: React.FC<{ c: SelectorCombinator; edit: Edit }> = ({ c, ed
     { v: 'stack-size', l: 'Stack size' },
     { v: 'rocket-capacity', l: 'Rocket capacity' },
     { v: 'quality-filter', l: 'Quality filter' },
+    { v: 'quality-select', l: 'Quality select' },
     { v: 'quality-transfer', l: 'Quality transfer' },
     { v: 'time', l: 'Time' }
   ];
@@ -406,22 +407,34 @@ const SelectorConfig: React.FC<{ c: SelectorCombinator; edit: Edit }> = ({ c, ed
       )}
       {p.operation === 'rocket-capacity' && (
         <Box title="Rocket capacity">
-          <p className="text-zinc-500">Outputs how many of each input item fit in one rocket (1 000 kg). Weights of crafted items are approximated.</p>
+          <p className="text-zinc-500">Outputs how many of each input item fit in one rocket (1 000 kg), or −1 for weightless items.</p>
         </Box>
       )}
       {p.operation === 'quality-filter' && (
         <Box title="Quality filter">
           <div className="flex items-center gap-2 flex-wrap">
             <span className="text-zinc-400">Pass signals whose quality is</span>
-            <CompSelect
-              value={p.quality_filter?.comparator ?? '='}
-              onChange={(v) => edit(() => (p.quality_filter = { quality: p.quality_filter?.quality ?? 'normal', comparator: v }))}
-            />
+            {p.quality_filter && (
+              <CompSelect value={p.quality_filter.comparator} onChange={(v) => edit(() => (p.quality_filter = { ...p.quality_filter!, comparator: v }))} />
+            )}
             <Select
-              value={(p.quality_filter?.quality ?? 'normal') as any}
-              options={['normal', 'uncommon', 'rare', 'epic', 'legendary'].map((q) => ({ v: q, l: q }))}
-              onChange={(q: string) => edit(() => (p.quality_filter = { quality: q, comparator: p.quality_filter?.comparator ?? '=' }))}
+              value={p.quality_filter?.quality ?? 'any'}
+              options={['any', ...QUALITIES].map((q) => ({ v: q, l: q }))}
+              onChange={(q) => edit(() => (p.quality_filter = q === 'any' ? undefined : { quality: q, comparator: p.quality_filter?.comparator ?? '=' }))}
             />
+          </div>
+        </Box>
+      )}
+      {p.operation === 'quality-select' && (
+        <Box title="Quality select">
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="text-zinc-400">Of each signal, pass only the</span>
+            <Select
+              value={p.select_highest_quality ?? true ? 'highest' : 'lowest'}
+              options={[{ v: 'highest', l: 'highest' }, { v: 'lowest', l: 'lowest' }]}
+              onChange={(v) => edit(() => (p.select_highest_quality = v === 'highest'))}
+            />
+            <span className="text-zinc-400">quality present on the input</span>
           </div>
         </Box>
       )}
@@ -442,11 +455,11 @@ const SelectorConfig: React.FC<{ c: SelectorCombinator; edit: Edit }> = ({ c, ed
         <Box title="Quality transfer">
           <div className="flex items-center gap-2 flex-wrap">
             <span className="text-zinc-400">Output</span>
-            <SignalPicker value={p.quality_destination_signal} onChange={(s) => edit(() => (p.quality_destination_signal = s))} />
+            <SignalPicker value={p.quality_destination_signal} wildcards="each" onChange={(s) => edit(() => (p.quality_destination_signal = s))} />
             <span className="text-zinc-400">with quality</span>
             <Select
               value={(p.quality_source_static ?? 'normal') as any}
-              options={['normal', 'uncommon', 'rare', 'epic', 'legendary'].map((q) => ({ v: q, l: q }))}
+              options={QUALITIES.map((q) => ({ v: q, l: q }))}
               onChange={(q: string) => edit(() => (p.quality_source_static = q === 'normal' ? undefined : q))}
             />
             <span className="text-zinc-400">or from</span>

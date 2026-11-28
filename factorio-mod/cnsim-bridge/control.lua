@@ -3,7 +3,7 @@
 -- One console command, `/cnsim <json>`, accepted only from the server console or RCON (never from
 -- a player's chat). The JSON picks one of the fixed operations below; no Lua is ever evaluated.
 --
---   info                                   game version and enabled features
+--   info                                   game version and enabled features (quality, Space Age)
 --   prototypes                             item stack sizes and weights, signal ordering, entity sizes
 --   load   {bp, contents?}                 pause the game and build a blueprint string on the "cnsim" surface;
 --                                          also returns what was built, as the game would blueprint it
@@ -79,7 +79,12 @@ end
 local ops = {}
 
 function ops.info()
-  return { version = script.active_mods.base, quality = script.feature_flags.quality == true, tick = game.tick }
+  return {
+    version = script.active_mods.base,
+    quality = script.feature_flags.quality == true,
+    space_age = script.active_mods["space-age"] ~= nil,
+    tick = game.tick
+  }
 end
 
 -- Where the game sorts a signal: its group, subgroup and own order string.
@@ -88,10 +93,22 @@ local function ordering(p)
 end
 
 function ops.prototypes()
-  local signals = { item = {}, fluid = {}, virtual = {} }
-  for name, p in pairs(prototypes.item) do signals.item[name] = ordering(p) end
-  for name, p in pairs(prototypes.fluid) do signals.fluid[name] = ordering(p) end
-  for name, p in pairs(prototypes.virtual_signal) do signals.virtual[name] = ordering(p) end
+  local sources = {
+    item = prototypes.item,
+    fluid = prototypes.fluid,
+    virtual = prototypes.virtual_signal,
+    ["space-location"] = prototypes.space_location,
+    quality = prototypes.quality,
+    ["asteroid-chunk"] = prototypes.asteroid_chunk
+  }
+  local signals, hidden = {}, {}
+  for type, list in pairs(sources) do
+    signals[type] = {}
+    for name, p in pairs(list) do
+      signals[type][name] = ordering(p)
+      if p.hidden then hidden[#hidden + 1] = type .. ":" .. name end
+    end
+  end
   local items = {}
   for name, p in pairs(prototypes.item) do items[name] = { stack = p.stack_size, weight = p.weight } end
   local entities = {}
@@ -100,7 +117,7 @@ function ops.prototypes()
       entities[name] = { type = p.type, w = p.tile_width, h = p.tile_height, reach = p.get_max_circuit_wire_distance() }
     end
   end
-  return { items = items, entities = entities, signals = signals }
+  return { items = items, entities = entities, signals = signals, hidden = hidden }
 end
 
 function ops.load(args)

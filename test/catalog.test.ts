@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { ENTITY_CATALOG, isWireable, catalogEntry } from '../src/core/entity-catalog.js';
+import { ENTITY_CATALOG, isWireable, catalogEntry, enableBehavior } from '../src/core/entity-catalog.js';
 import { createEntity } from '../src/core/entities/factory.js';
 import { footprintFor, pins, terminals } from '../src/core/geometry.js';
 import { importBlueprint, exportBlueprint } from '../src/core/blueprint/serialize.js';
@@ -35,6 +35,11 @@ describe('entity catalogue', () => {
     expect(pins(createEntity('inserter', 1, { x: 0.5, y: 0.5 }))).toHaveLength(2);
     expect(pins(createEntity('straight-rail', 2, { x: 1, y: 1 }))).toHaveLength(0);
     expect(terminals(createEntity('gate', 3, { x: 0.5, y: 0.5 }))).toHaveLength(0);
+  });
+
+  it('offers enable conditions only where the game keeps them', () => {
+    for (const name of ['foundry', 'stack-inserter', 'boiler', 'land-mine', 'turbo-transport-belt']) expect(enableBehavior(name)?.kind, name).toBe('enable');
+    for (const name of ['lab', 'biolab', 'splitter', 'roboport', 'gate']) expect(enableBehavior(name), name).toBeUndefined();
   });
 
   it('logistic chests behave like chests', () => {

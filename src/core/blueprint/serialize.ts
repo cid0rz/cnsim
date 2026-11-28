@@ -10,7 +10,7 @@ import { BaseEntity, normalizeNetworks, exportNetworks } from '../entities/base-
 import { ConstantCombinator, ConstantSection } from '../entities/constant-combinator.js';
 import { ArithmeticCombinator } from '../entities/arithmetic-combinator.js';
 import { DeciderCombinator, DeciderCondition, DeciderOutput } from '../entities/decider-combinator.js';
-import { SelectorCombinator, SelectorMode } from '../entities/selector-combinator.js';
+import { SelectorCombinator, SelectorMode, SELECTOR_MODES } from '../entities/selector-combinator.js';
 import { SmallLamp, LampColorMode } from '../entities/small-lamp.js';
 import { StorageChest } from '../entities/storage-chest.js';
 import { DisplayPanel, DisplayMessage } from '../entities/display-panel.js';
@@ -186,14 +186,16 @@ export function importBlueprint(bp: BlueprintData): ImportResult {
           s.select_quality_from_signal || (s.select_quality_from_signal === undefined && !s.quality_source_static)
             ? normalizeSignal(s.quality_source_signal)
             : undefined,
-        quality_filter: s.quality_filter
-          ? { quality: typeof s.quality_filter.quality === 'string' ? s.quality_filter.quality : s.quality_filter.quality?.name ?? 'normal', comparator: normalizeComparator(s.quality_filter.comparator) }
+        // without a quality the filter lets every quality through
+        quality_filter: s.quality_filter?.quality
+          ? { quality: typeof s.quality_filter.quality === 'string' ? s.quality_filter.quality : s.quality_filter.quality.name, comparator: normalizeComparator(s.quality_filter.comparator) }
           : undefined,
+        select_highest_quality: s.select_highest_quality !== false,
         time_game_tick_signal: normalizeSignal(s.game_tick_signal ?? s.time_game_tick_signal),
         time_day_tick_signal: normalizeSignal(s.day_tick_signal ?? s.time_day_tick_signal),
         time_day_length_signal: normalizeSignal(s.day_length_signal ?? s.time_day_length_signal)
       };
-      if (!['select', 'count', 'random', 'stack-size', 'rocket-capacity', 'quality-filter', 'quality-transfer', 'time'].includes(entity.params.operation)) {
+      if (!(SELECTOR_MODES as readonly string[]).includes(entity.params.operation)) {
         warnings.push(`Selector #${bpe.entity_number}: mode "${entity.params.operation}" is not simulated.`);
       }
     } else if (entity instanceof SmallLamp) {
@@ -397,9 +399,11 @@ export function exportEntityControl(entity: BaseEntity, bpe: BlueprintEntity): v
       if (p.quality_source_signal) {
         o.select_quality_from_signal = true;
         o.quality_source_signal = sig(p.quality_source_signal);
-      } else o.quality_source_static = p.quality_source_static ?? 'normal';
+      } else if (p.quality_source_static && p.quality_source_static !== 'normal') o.quality_source_static = { name: p.quality_source_static };
     } else if (p.operation === 'quality-filter') {
-      o.quality_filter = { quality: p.quality_filter?.quality ?? 'normal', comparator: p.quality_filter?.comparator ?? '=' };
+      if (p.quality_filter) o.quality_filter = { quality: p.quality_filter.quality, comparator: p.quality_filter.comparator };
+    } else if (p.operation === 'quality-select') {
+      o.select_highest_quality = p.select_highest_quality ?? true;
     } else if (p.operation === 'time') {
       o.game_tick_signal = p.time_game_tick_signal ? sig(p.time_game_tick_signal) : undefined;
       o.day_tick_signal = p.time_day_tick_signal ? sig(p.time_day_tick_signal) : undefined;

@@ -3,36 +3,47 @@ import { createPortal } from 'react-dom';
 import { SIGNAL_CATALOG, SignalCatalogEntry, signalDisplay } from '../../core/types/signal-catalog.js';
 import { SignalID, SignalType, signalKey, isSpecialSignal } from '../../core/types/signal.js';
 import { NetworkSelection } from '../../core/entities/base-entity.js';
-import { iconCss, signalIconUrl } from '../../assets/factorio-icons.js';
+import { iconCss, signalIconUrl, qualityIconUrl, QUALITY_COLORS } from '../../assets/factorio-icons.js';
+import { QUALITIES } from '../../core/entities/selector-combinator.js';
+
+/** Corner marker for signals above normal quality. */
+const QualityBadge: React.FC<{ quality: string; size: number }> = ({ quality, size }) => {
+  const url = qualityIconUrl(quality);
+  const q = Math.max(6, Math.round(size * 0.45));
+  return (
+    <span
+      className="absolute left-0 bottom-0 rounded-sm"
+      style={url ? iconCss(url, q) : { width: q * 0.6, height: q * 0.6, background: QUALITY_COLORS[quality] ?? '#a1a1aa' }}
+    />
+  );
+};
 
 /** Small coloured badge representing a signal. */
 export const SignalIcon: React.FC<{ signal?: SignalID; size?: number }> = ({ signal, size = 20 }) => {
   const d = signalDisplay(signal);
   const url = signalIconUrl(signal);
-  if (url) {
-    return (
-      <span
-        title={d.label}
-        className="inline-block shrink-0 rounded-sm"
-        style={{ ...iconCss(url, size), imageRendering: 'auto' }}
-      />
-    );
-  }
+  const quality = signal?.quality;
   return (
-    <span
-      title={d.label}
-      className="inline-flex items-center justify-center rounded font-mono font-bold shrink-0 border border-black/40"
-      style={{
-        width: size,
-        height: size,
-        fontSize: Math.max(8, size * (d.icon.length > 2 ? 0.36 : 0.5)),
-        background: signal ? `${d.color}33` : 'transparent',
-        color: d.color,
-        borderColor: signal ? `${d.color}88` : '#3f3f46',
-        borderStyle: signal ? 'solid' : 'dashed'
-      }}
-    >
-      {signal ? d.icon : ''}
+    <span title={d.label} className="relative inline-flex shrink-0">
+      {url ? (
+        <span className="inline-block rounded-sm" style={{ ...iconCss(url, size), imageRendering: 'auto' }} />
+      ) : (
+        <span
+          className="inline-flex items-center justify-center rounded font-mono font-bold border border-black/40"
+          style={{
+            width: size,
+            height: size,
+            fontSize: Math.max(8, size * (d.icon.length > 2 ? 0.36 : 0.5)),
+            background: signal ? `${d.color}33` : 'transparent',
+            color: d.color,
+            borderColor: signal ? `${d.color}88` : '#3f3f46',
+            borderStyle: signal ? 'solid' : 'dashed'
+          }}
+        >
+          {signal ? d.icon : ''}
+        </span>
+      )}
+      {quality && <QualityBadge quality={quality} size={size} />}
     </span>
   );
 };
@@ -59,7 +70,10 @@ const GROUPS: { id: SignalCatalogEntry['category']; label: string }[] = [
   { id: 'wildcard', label: 'Wildcards' },
   { id: 'virtual', label: 'Virtual' },
   { id: 'item', label: 'Items' },
-  { id: 'fluid', label: 'Fluids' }
+  { id: 'fluid', label: 'Fluids' },
+  { id: 'space-location', label: 'Space locations' },
+  { id: 'quality', label: 'Qualities' },
+  { id: 'asteroid-chunk', label: 'Asteroid chunks' }
 ];
 
 interface SignalPickerProps {
@@ -75,6 +89,8 @@ interface SignalPickerProps {
 export const SignalPicker: React.FC<SignalPickerProps> = ({ value, onChange, wildcards = 'none', allowEmpty = true, size = 32, disabled }) => {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
+  /** Quality given to the chosen signal. */
+  const [quality, setQuality] = useState('normal');
   const [pos, setPos] = useState({ x: 0, y: 0 });
   const btnRef = useRef<HTMLButtonElement>(null);
   const popRef = useRef<HTMLDivElement>(null);
@@ -94,7 +110,7 @@ export const SignalPicker: React.FC<SignalPickerProps> = ({ value, onChange, wil
     if (!open || !btnRef.current) return;
     const r = btnRef.current.getBoundingClientRect();
     const w = 360;
-    const h = 380;
+    const h = 420;
     let x = r.left;
     let y = r.bottom + 4;
     if (x + w > window.innerWidth - 8) x = window.innerWidth - w - 8;
@@ -123,8 +139,22 @@ export const SignalPicker: React.FC<SignalPickerProps> = ({ value, onChange, wil
     };
   }, [open]);
 
+  useEffect(() => {
+    if (open) setQuality(value?.quality ?? 'normal');
+  }, [open]);
+
+  // wildcards and quality signals have no quality of their own
+  const withQuality = (s: SignalID, q: string): SignalID => {
+    const { quality: _, ...plain } = s;
+    return q === 'normal' || isSpecialSignal(s) || s.type === 'quality' ? plain : { ...plain, quality: q };
+  };
+  const pickQuality = (q: string) => {
+    setQuality(q);
+    if (value) onChange(withQuality(value, q));
+  };
+
   const choose = (s?: SignalID) => {
-    onChange(s);
+    onChange(s && withQuality(s, quality));
     setOpen(false);
     setQuery('');
   };
@@ -151,7 +181,7 @@ export const SignalPicker: React.FC<SignalPickerProps> = ({ value, onChange, wil
           <div
             ref={popRef}
             className="fixed z-[100] w-[360px] bg-zinc-900 border border-zinc-600 rounded-lg shadow-2xl p-2 flex flex-col gap-2"
-            style={{ left: pos.x, top: pos.y, maxHeight: 380 }}
+            style={{ left: pos.x, top: pos.y, maxHeight: 420 }}
           >
             <div className="flex gap-2">
               <input
@@ -169,6 +199,20 @@ export const SignalPicker: React.FC<SignalPickerProps> = ({ value, onChange, wil
                   Clear
                 </button>
               )}
+            </div>
+            <div className="flex items-center gap-1">
+              <span className="text-[10px] uppercase tracking-wider text-zinc-500 mr-1">Quality</span>
+              {QUALITIES.map((q) => (
+                <button
+                  key={q}
+                  title={q}
+                  onClick={() => pickQuality(q)}
+                  className={`px-1.5 py-0.5 rounded text-[10px] border ${quality === q ? 'border-amber-500 bg-amber-600/30' : 'border-zinc-700 bg-zinc-800 hover:bg-zinc-700'}`}
+                  style={{ color: QUALITY_COLORS[q] ?? '#d4d4d8' }}
+                >
+                  {q}
+                </button>
+              ))}
             </div>
             <div className="overflow-y-auto pr-1 space-y-2">
               {GROUPS.map((g) => {

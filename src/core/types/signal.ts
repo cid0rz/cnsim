@@ -17,15 +17,16 @@ export type SignalType =
   | 'asteroid-chunk'
   | 'quality';
 
+/** The order in which the game sorts signals of different types. */
 export const SIGNAL_TYPE_ORDER: SignalType[] = [
   'item',
   'fluid',
   'virtual',
-  'entity',
   'recipe',
+  'entity',
   'space-location',
-  'asteroid-chunk',
-  'quality'
+  'quality',
+  'asteroid-chunk'
 ];
 
 export interface SignalID {

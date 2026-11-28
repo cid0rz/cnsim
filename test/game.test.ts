@@ -1,13 +1,13 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import fs from 'node:fs';
 import { SimulationWorld } from '../src/core/engine/simulation-world.js';
-import { ENTITY_CATALOG, isWireable } from '../src/core/entity-catalog.js';
+import { ENTITY_CATALOG, catalogEntry, isWireable } from '../src/core/entity-catalog.js';
 import { footprintFor } from '../src/core/geometry.js';
 import { ITEM_STACK_SIZES, ITEM_WEIGHTS } from '../src/core/types/signal-catalog.js';
 import { startServer, GameServer } from '../tools/factorio/server.js';
 import { compareWithGame } from '../tools/factorio/compare.js';
 import { GAME_CIRCUITS } from '../tools/factorio/circuits.js';
-import { gameDataSource, Prototypes } from '../tools/factorio/game-data.js';
+import { gameDataSource, GameInfo, Prototypes } from '../tools/factorio/game-data.js';
 
 /**
  * Compares the simulator with the real game (`npm run game-test`, needs Factorio installed).
@@ -23,14 +23,14 @@ const files = (process.env.GAME_BLUEPRINT ?? '').split(',').filter(Boolean);
 
 describe.skipIf(!enabled)('simulator against the real game', () => {
   let game: GameServer;
-  let info: { version: string; quality: boolean };
+  let info: GameInfo;
   let prototypes: Prototypes;
 
   beforeAll(async () => {
     game = await startServer();
     info = await game.call('info');
     prototypes = await game.call('prototypes');
-    console.log(`Factorio ${info.version}${info.quality ? ' with quality' : ''}`);
+    console.log(`Factorio ${info.version}${info.space_age ? ' with Space Age' : ''}`);
   }, 150000);
   afterAll(async () => {
     await game?.stop();
@@ -44,7 +44,7 @@ describe.skipIf(!enabled)('simulator against the real game', () => {
 
   describe('game data', () => {
     it.runIf(process.env.GAME_WRITE_DATA === '1')('regenerates src/core/types/game-data.ts', () => {
-      fs.writeFileSync('src/core/types/game-data.ts', gameDataSource(info.version, prototypes));
+      fs.writeFileSync('src/core/types/game-data.ts', gameDataSource(info, prototypes));
     });
 
     it('entity sizes and circuit connectors', () => {
@@ -56,6 +56,12 @@ describe.skipIf(!enabled)('simulator against the real game', () => {
         const f = footprintFor(c.name, 0);
         if (p.w !== f.w || p.h !== f.h) problems.push(`${c.name}: size ${p.w}x${p.h} in game, ${f.w}x${f.h} in the simulator`);
         if (p.reach > 0 !== isWireable(c.name)) problems.push(`${c.name}: ${p.reach > 0 ? 'has' : 'has no'} circuit connector in game`);
+      }
+      // everything a player can wire should be in the catalogue (map-editor and scenery entities aside)
+      for (const [name, p] of Object.entries(prototypes.entities)) {
+        if (p.reach > 0 && !catalogEntry(name) && !/^crash-site|^infinity-|-chest$|^proxy-|^linked-/.test(name)) {
+          problems.push(`${name}: wireable in game but missing from the catalogue (${p.w}x${p.h})`);
+        }
       }
       report(problems);
     });

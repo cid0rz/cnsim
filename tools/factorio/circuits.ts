@@ -6,6 +6,11 @@ import { PUZZLE_LEVELS, setupLevel } from '../../src/minigame/puzzle-definitions
 import { SOLUTIONS } from '../../src/minigame/solutions.js';
 import { LAMP_COLOR_SIGNALS } from '../../src/core/entities/small-lamp.js';
 import { SignalID } from '../../src/core/types/signal.js';
+import { BaseEntity } from '../../src/core/entities/base-entity.js';
+import { SelectorParameters } from '../../src/core/entities/selector-combinator.js';
+import { DeciderParameters } from '../../src/core/entities/decider-combinator.js';
+import { ENTITY_CATALOG, enableBehavior } from '../../src/core/entity-catalog.js';
+import { footprintFor } from '../../src/core/geometry.js';
 import { CompareOptions } from './compare.js';
 
 export interface GameCircuit extends CompareOptions {
@@ -149,4 +154,182 @@ const targeted: GameCircuit[] = [
   }
 ];
 
-export const GAME_CIRCUITS: GameCircuit[] = [...inGame, ...examples, ...challenges, ...targeted];
+// ---- quality (Space Age) -------------------------------------------------------------------------
+
+const Q = (name: string, quality?: string, type: SignalID['type'] = 'item'): SignalID => ({ type, name, quality });
+
+/** Several signals at several qualities, with ties, negatives and a plain virtual signal. */
+const MIXED: [SignalID, number][] = [
+  [Q('iron-plate'), 10],
+  [Q('iron-plate', 'rare'), 30],
+  [Q('iron-plate', 'legendary'), 30],
+  [Q('copper-plate', 'epic'), 5],
+  [Q('steel-plate', 'uncommon'), -2],
+  [Q('steel-plate'), 11],
+  [Q('coal', 'uncommon'), 8],
+  [V('A'), 4],
+  [Q('signal-A', 'epic', 'virtual'), 100],
+  [V('B'), 2]
+];
+
+/** One source feeding a column of selectors, each with a probe lamp. */
+function selectorBank(modes: Partial<SelectorParameters>[], inputs: [SignalID, number][]) {
+  return () =>
+    world((b) => {
+      let previous: BaseEntity = b.constant(0, 0, inputs);
+      modes.forEach((params, i) => {
+        const x = 2 + (i % 5) * 4;
+        const y = 2 + Math.floor(i / 5) * 3;
+        const s = b.selector(x, y, params, { dir: 8 });
+        const lamp = b.lamp(x + 1, y + 1);
+        lamp.circuitEnableDisable = false;
+        // chain the inputs, restarting each row from the one above to keep wires short
+        const from = i > 0 && i % 5 === 0 ? b.world.getEntity(s.id - 10)! : previous;
+        b.wire('red', from, s, from.isCombinator ? 'input' : 'io', 'input').wire('red', s, lamp);
+        previous = s;
+      });
+    });
+}
+
+const quality: GameCircuit[] = [
+  {
+    name: 'quality filter, every comparator',
+    build: selectorBank(
+      [
+        { operation: 'quality-filter' },
+        ...(['=', '≠', '<', '≤', '>', '≥'] as const).map((comparator) => ({ operation: 'quality-filter' as const, quality_filter: { quality: 'rare', comparator } })),
+        { operation: 'quality-filter', quality_filter: { quality: 'normal', comparator: '=' } }
+      ],
+      MIXED
+    )
+  },
+  {
+    name: 'quality select and transfer',
+    build: selectorBank(
+      [
+        { operation: 'quality-select' },
+        { operation: 'quality-select', select_highest_quality: false },
+        { operation: 'quality-transfer', quality_destination_signal: V('A') },
+        { operation: 'quality-transfer', quality_destination_signal: V('B'), quality_source_static: 'legendary' },
+        { operation: 'quality-transfer', quality_destination_signal: Q('steel-plate'), quality_source_static: 'rare' },
+        { operation: 'quality-transfer', quality_destination_signal: V('B'), quality_source_signal: Q('iron-plate') },
+        { operation: 'quality-transfer', quality_destination_signal: V('B'), quality_source_signal: Q('wood') },
+        { operation: 'quality-transfer', quality_destination_signal: EACH, quality_source_static: 'epic' },
+        { operation: 'quality-transfer', quality_destination_signal: EACH, quality_source_signal: Q('steel-plate') }
+      ],
+      MIXED
+    )
+  },
+  {
+    name: 'other selector modes with quality inputs',
+    build: selectorBank(
+      [
+        { operation: 'stack-size' },
+        { operation: 'rocket-capacity' },
+        { operation: 'count', count_signal: V('C') },
+        ...[0, 1, 2, 3, 4, 5, 6].map((index_constant) => ({ operation: 'select' as const, index_constant }))
+      ],
+      MIXED
+    )
+  },
+  {
+    name: 'arithmetic and decider with quality signals',
+    build: () =>
+      world((b) => {
+        const c = b.constant(0, 0, MIXED);
+        const probe = (x: number, y: number) => {
+          const lamp = b.lamp(x, y);
+          lamp.circuitEnableDisable = false;
+          return lamp;
+        };
+        const double = b.arithmetic(2, 0, { first_signal: EACH, operation: '*', second_constant: 2, output_signal: EACH });
+        const sum = b.arithmetic(2, 2, { first_signal: EACH, operation: '+', second_constant: 0, output_signal: Q('signal-S', 'rare', 'virtual') });
+        const one = b.arithmetic(2, 4, { first_signal: Q('iron-plate', 'rare'), operation: '+', second_signal: Q('iron-plate'), output_signal: Q('wood', 'epic') });
+        const each = b.decider(6, 0, { conditions: [{ first_signal: EACH, comparator: '>', constant: 5 }], outputs: [{ signal: EACH, copy_count_from_input: true }] });
+        const pick = b.decider(6, 2, {
+          conditions: [{ first_signal: Q('iron-plate', 'legendary'), comparator: '>', constant: 0 }],
+          outputs: [{ signal: Q('coal', 'epic'), copy_count_from_input: false, constant: 1 }, { signal: Q('iron-plate', 'rare'), copy_count_from_input: true }]
+        });
+        const any = b.decider(6, 4, { conditions: [{ first_signal: ANYTHING, comparator: '>', constant: 50 }], outputs: [{ signal: ANYTHING, copy_count_from_input: true }] });
+        for (const [i, comb] of [double, sum, one, each, pick, any].entries()) {
+          b.wire('red', c, comb, 'io', 'input').wire('red', comb, probe(comb.position.x < 5 ? 4 : 8, (i % 3) * 2));
+        }
+      })
+  },
+  {
+    name: 'what "Anything" outputs',
+    build: () =>
+      world((b) => {
+        const c = b.constant(0, 0, [[I('coal'), -8], [I('iron-plate'), 70], [I('steel-plate'), 90], [V('A'), 100]]);
+        const one = { copy_count_from_input: false, constant: 1 };
+        const variants: DeciderParameters[] = [
+          { conditions: [{ first_signal: ANYTHING, comparator: '>', constant: 50 }], outputs: [{ signal: ANYTHING, copy_count_from_input: true }] },
+          { conditions: [{ first_signal: ANYTHING, comparator: '>', constant: 95 }], outputs: [{ signal: ANYTHING, ...one }] },
+          { conditions: [{ first_signal: EACH, comparator: '>', constant: 85 }], outputs: [{ signal: ANYTHING, copy_count_from_input: true }] },
+          { conditions: [{ first_signal: V('A'), comparator: '>', constant: 0 }], outputs: [{ signal: ANYTHING, copy_count_from_input: true }] },
+          { conditions: [{ first_signal: ANYTHING, comparator: '>', constant: 500 }], outputs: [{ signal: ANYTHING, copy_count_from_input: true }] }
+        ];
+        variants.forEach((params, i) => {
+          const d = b.decider(2, i * 2, params);
+          const lamp = b.lamp(6, i * 2);
+          lamp.circuitEnableDisable = false;
+          b.wire('red', c, d, 'io', 'input').wire('red', d, lamp);
+        });
+      })
+  },
+  {
+    name: 'order of signal types',
+    build: selectorBank(
+      Array.from({ length: 15 }, (_, index_constant) => ({ operation: 'select' as const, index_constant })),
+      (
+        [
+          ['item', 'copper-plate'], ['item', 'iron-plate'], ['item', 'tungsten-ore'], ['fluid', 'water'], ['fluid', 'lava'], ['virtual', 'signal-A'],
+          ['recipe', 'iron-gear-wheel'], ['entity', 'iron-chest'], ['space-location', 'vulcanus'], ['space-location', 'nauvis'], ['quality', 'rare'],
+          ['quality', 'normal'], ['asteroid-chunk', 'oxide-asteroid-chunk'], ['asteroid-chunk', 'metallic-asteroid-chunk']
+        ] as const
+      ).map(([type, name]): [SignalID, number] => [{ type, name }, 7]).concat([[Q('iron-plate', 'epic'), 7]])
+    )
+  }
+].map((c) => ({ ...c, group: 'quality and Space Age', ticks: 5, needsQuality: true }));
+
+/**
+ * Every entity with an enable condition that can stand on plain ground, wired to a value that
+ * climbs past the threshold. (Drills, pumps on water and platform machines need special ground.)
+ */
+const enableConditions: GameCircuit = {
+  group: 'game data',
+  name: 'enable conditions of every placeable entity',
+  ticks: 12,
+  build: () =>
+    world((b) => {
+      const names = ENTITY_CATALOG.filter((e) => ['enable', 'switch'].includes(enableBehavior(e.name)?.kind ?? '') && !NEEDS_SPECIAL_GROUND.test(e.name)).map((e) => e.name);
+      const one = b.constant(0, 0, [[V('T'), 1]]);
+      const clock = b.decider(2, 0, { conditions: [{ first_signal: V('T'), comparator: '<', constant: 100 }], outputs: [{ signal: V('T'), copy_count_from_input: true }] });
+      b.wire('green', one, clock, 'io', 'input').wire('red', clock, clock, 'output', 'input');
+      // poles spread the value so that no wire is longer than the game allows
+      let x = 6;
+      let pole: BaseEntity = clock;
+      names.forEach((name, i) => {
+        if (i % 2 === 0) {
+          const next = b.pole(x, 0);
+          b.wire('red', pole, next);
+          pole = next;
+          x += 1;
+        }
+        const f = footprintFor(name, 0);
+        const g = b.generic(x, i % 2 === 0 ? 1 : -f.h, name, {
+          setup: (e) => {
+            e.useCondition = true;
+            e.condition = { first_signal: V('T'), comparator: '>', constant: 4 };
+          }
+        });
+        b.wire('red', pole, g);
+        if (i % 2 === 1) x += Math.max(f.w, footprintFor(names[i - 1], 0).w);
+      });
+    })
+};
+
+// (train stops snap to the rail grid; the in-game tests cover them)
+const NEEDS_SPECIAL_GROUND = /drill|pumpjack|offshore-pump|crusher|agricultural-tower|train-stop/;
+
+export const GAME_CIRCUITS: GameCircuit[] = [...inGame, ...examples, ...challenges, ...targeted, enableConditions, ...quality];

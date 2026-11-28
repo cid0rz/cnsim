@@ -89,7 +89,6 @@ export class DeciderCombinator extends CombinatorBase {
     const hasEach = conds.some((c) => isEach(c.first_signal) || isEach(c.second_signal));
 
     // Evaluate a single condition; `eachKey` is the signal EACH currently stands for.
-    let anythingMatch: string | undefined;
     const evalCond = (c: DeciderCondition, eachKey?: string): boolean => {
       if (!c.first_signal) return false;
       const firstIn = pick(c.first_signal_networks);
@@ -106,13 +105,7 @@ export class DeciderCombinator extends CombinatorBase {
         return evaluateComparator(v, c.comparator, right);
       }
       if (isAnything(c.first_signal)) {
-        for (const k of sortedKeys(firstIn)) {
-          if (evaluateComparator(firstIn[k], c.comparator, right)) {
-            if (anythingMatch === undefined) anythingMatch = k;
-            return true;
-          }
-        }
-        return false;
+        return Object.keys(firstIn).some((k) => evaluateComparator(firstIn[k], c.comparator, right));
       }
       if (isEverything(c.first_signal)) {
         for (const k in firstIn) if (!evaluateComparator(firstIn[k], c.comparator, right)) return false;
@@ -147,7 +140,6 @@ export class DeciderCombinator extends CombinatorBase {
       }
       const anythingDone = new Set<number>();
       for (const key of Array.from(candidates).sort(compareSignalKeys)) {
-        anythingMatch = undefined;
         if (!evalAll(key)) continue;
         this.params.outputs.forEach((o, idx) => {
           if (!o.signal) return;
@@ -167,7 +159,6 @@ export class DeciderCombinator extends CombinatorBase {
       return out;
     }
 
-    anythingMatch = undefined;
     if (!evalAll()) return out;
     for (const o of this.params.outputs) {
       if (!o.signal || isEach(o.signal)) continue;
@@ -176,7 +167,8 @@ export class DeciderCombinator extends CombinatorBase {
         for (const k of sortedKeys(src)) addKey(out, k, o.copy_count_from_input ? src[k] : o.constant ?? 1);
       } else if (isAnything(o.signal)) {
         const src = pick(o.networks);
-        const key = anythingMatch && src[anythingMatch] !== undefined ? anythingMatch : sortedKeys(src)[0];
+        // as in the game: the first signal in its ordering, whether or not it satisfied a condition
+        const key = sortedKeys(src)[0];
         if (key) addKey(out, key, o.copy_count_from_input ? src[key] : o.constant ?? 1);
       } else {
         const key = signalKey(o.signal);

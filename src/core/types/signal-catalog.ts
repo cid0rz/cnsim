@@ -1,10 +1,10 @@
 import { SignalID, SignalType, signalKey } from './signal.js';
-import { ITEM_DATA } from './game-data.js';
+import { ITEM_DATA, SIGNAL_ORDER, HIDDEN_SIGNALS } from './game-data.js';
 
 export interface SignalCatalogEntry {
   id: SignalID;
   label: string;
-  category: 'wildcard' | 'virtual' | 'item' | 'fluid';
+  category: 'wildcard' | 'virtual' | 'item' | 'fluid' | 'space-location' | 'quality' | 'asteroid-chunk';
   colorHex: string;
   iconText: string;
 }
@@ -17,7 +17,7 @@ const v = (name: string, label: string, colorHex: string, iconText: string): Sig
   iconText
 });
 
-/** Items offered in the signal picker: [name, label, icon, color] */
+/** Hand-picked badge text and colour for common items (shown when the game's icons are missing). */
 const ITEMS: [string, string, string, string][] = [
   ['iron-ore', 'Iron ore', 'FeO', '#7c8a9c'],
   ['copper-ore', 'Copper ore', 'CuO', '#c2622d'],
@@ -73,8 +73,7 @@ const ITEMS: [string, string, string, string][] = [
   ['decider-combinator', 'Decider combinator', 'DC', '#94a3b8'],
   ['selector-combinator', 'Selector combinator', 'SC', '#94a3b8'],
   ['red-wire', 'Red wire', 'RW', '#ef4444'],
-  ['green-wire', 'Green wire', 'GW', '#22c55e'],
-  ['satellite', 'Satellite', 'Sat', '#e5e7eb']
+  ['green-wire', 'Green wire', 'GW', '#22c55e']
 ];
 
 /** Used for items the base game does not have (mods). */
@@ -122,6 +121,19 @@ const EXTRA_VIRTUAL: [string, string, string][] = [
   ['signal-fuel-parameter', 'Fuel parameter', 'P'], ['signal-signal-parameter', 'Signal parameter', 'P']
 ];
 
+const prettyName = (name: string) => name.charAt(0).toUpperCase() + name.slice(1).replace(/-/g, ' ');
+
+function gameSignals(type: 'item' | 'fluid' | 'space-location' | 'quality' | 'asteroid-chunk'): SignalCatalogEntry[] {
+  const known = new Map((type === 'fluid' ? FLUIDS : type === 'item' ? ITEMS : []).map((row) => [row[0], row]));
+  const hidden = new Set(HIDDEN_SIGNALS);
+  // parameter-0..9 are blueprint placeholders, not signals a circuit carries
+  return SIGNAL_ORDER.filter((key) => key.startsWith(`${type}:`) && !hidden.has(key) && !/:parameter-\d$/.test(key)).map((key) => {
+    const name = key.slice(type.length + 1);
+    const [, label, iconText, colorHex] = known.get(name) ?? [name, prettyName(name), prettyName(name).slice(0, 3), '#a1a1aa'];
+    return { id: { type, name }, label, category: type, colorHex, iconText };
+  });
+}
+
 export const SIGNAL_CATALOG: SignalCatalogEntry[] = [
   { id: { type: 'virtual', name: 'signal-each' }, label: 'Each', category: 'wildcard', colorHex: '#eab308', iconText: '✱' },
   { id: { type: 'virtual', name: 'signal-anything' }, label: 'Anything', category: 'wildcard', colorHex: '#22c55e', iconText: '∃' },
@@ -144,20 +156,8 @@ export const SIGNAL_CATALOG: SignalCatalogEntry[] = [
   v('signal-alert', 'Alert', '#f59e0b', '⚠'),
   v('signal-stack-size', 'Stack size', '#a1a1aa', '▤'),
   ...EXTRA_VIRTUAL.map(([n, l, g]) => v(n, l, '#cbd5e1', g)),
-  ...ITEMS.map(([name, label, icon, color]) => ({
-    id: { type: 'item' as SignalType, name },
-    label,
-    category: 'item' as const,
-    colorHex: color,
-    iconText: icon
-  })),
-  ...FLUIDS.map(([name, label, icon, color]) => ({
-    id: { type: 'fluid' as SignalType, name },
-    label,
-    category: 'fluid' as const,
-    colorHex: color,
-    iconText: icon
-  }))
+  // every item, fluid, planet, quality and asteroid chunk of the game, in its menu order
+  ...(['item', 'fluid', 'space-location', 'quality', 'asteroid-chunk'] as const).flatMap(gameSignals)
 ];
 
 const BY_KEY = new Map(SIGNAL_CATALOG.map((e) => [signalKey(e.id), e]));

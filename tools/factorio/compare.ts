@@ -98,6 +98,11 @@ export async function compareWithGame(game: GameServer, world: SimulationWorld, 
   // ---- placement
   for (const f of list<any>(loaded.failed)) problems.push(`${label(f.n)}: the game could not place it`);
   const built = list<any>(loaded.entities);
+  // entities the game refuses to even ghost (surface conditions, missing resources) are not in `failed`
+  const accounted = new Set([...built, ...list<any>(loaded.failed)].map((g) => g.n));
+  ordered.forEach((_, i) => {
+    if (!accounted.has(i + 1)) problems.push(`${label(i + 1)}: the game did not place it`);
+  });
   let offset: string | undefined;
   for (const g of built) {
     const e = entityOf(g.n);
