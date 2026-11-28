@@ -78,6 +78,7 @@ describe('examples', () => {
     const w = new SimulationWorld();
     loadExample(w, EXAMPLES.find((e) => e.id === 'radar')!);
     const lamp = [...w.entities.values()].find((e) => e.kind === 'lamp') as any;
+    w.step();
     expect(lamp.isActive).toBe(true);
     expect(lamp.activeColor).toBe('#34d399');
   });

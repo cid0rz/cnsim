@@ -314,20 +314,28 @@ describe('selector combinator', () => {
 });
 
 describe('lamp', () => {
-  it('reacts in the same tick to the network and supports colours', () => {
+  it('switches one tick after the network changes and colours at once', () => {
     const w = new SimulationWorld();
     const c = constant(w, 1, [[V('A'), 5]]);
     const lamp = new SmallLamp(2, { x: 4, y: 0 }, 0, { first_signal: V('A'), comparator: '>', constant: 3 });
     lamp.useColors = true;
     w.addEntity(lamp);
     w.addWire(1, W.CircuitRed, 2, W.CircuitRed);
+    // before the first tick the lamp has seen nothing
+    expect(lamp.isActive).toBe(false);
+    w.step();
     expect(lamp.isActive).toBe(true);
     c.sections[0].filters = [{ signal: V('A'), count: 1 }];
     w.touch();
-    expect(lamp.isActive).toBe(false);
-    c.sections[0].filters = [{ signal: V('A'), count: 9 }, { signal: V('blue'), count: 1 }, { signal: V('green'), count: 1 }];
-    w.touch();
     expect(lamp.isActive).toBe(true);
+    w.step();
+    expect(lamp.isActive).toBe(false);
+    c.sections[0].filters = [{ signal: V('A'), count: 9 }, { signal: V('blue'), count: 1 }];
+    w.run(2);
+    expect(lamp.isActive).toBe(true);
+    expect(lamp.activeColor).toBe('#3b82f6');
+    c.sections[0].filters.push({ signal: V('green'), count: 1 });
+    w.touch();
     expect(lamp.activeColor).toBe('#34d399'); // green has priority over blue
   });
 
@@ -336,6 +344,25 @@ describe('lamp', () => {
     const lamp = new SmallLamp(1, { x: 0, y: 0 }, 0, { first_signal: V('A'), comparator: '>', constant: 3 });
     w.addEntity(lamp);
     expect(lamp.isActive).toBe(true);
+  });
+
+  it('stepping back restores the delayed state', () => {
+    const w = new SimulationWorld();
+    const c = constant(w, 1, [[V('A'), 5]]);
+    const lamp = new SmallLamp(2, { x: 4, y: 0 }, 0, { first_signal: V('A'), comparator: '>', constant: 3 });
+    w.addEntity(lamp);
+    w.addWire(1, W.CircuitRed, 2, W.CircuitRed);
+    w.run(2);
+    c.enabled = false;
+    w.touch();
+    w.run(2);
+    expect(lamp.isActive).toBe(false);
+    w.stepBackward();
+    w.stepBackward();
+    expect(w.currentTick).toBe(2);
+    expect(lamp.isActive).toBe(true);
+    w.resetSimulation();
+    expect(lamp.isActive).toBe(false);
   });
 });
 
@@ -431,6 +458,7 @@ describe('blueprints', () => {
     expect(lamp.isActive).toBe(false);
     w.step();
     expect(getSignal(w.getNetworkSignals(3, W.CircuitGreen), V('B'))).toBe(40);
+    w.step();
     expect(lamp.isActive).toBe(true);
   });
 

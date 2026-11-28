@@ -39,8 +39,9 @@ export interface StepResult {
  * One tick:
  *   1. networks hold the outputs committed last tick (+ live sources)
  *   2. every combinator reads its input networks and computes its next output
- *   3. outputs are committed (=> the 1-tick combinator delay)
- *   4. networks are re-summed; sinks (lamps, displays) react to the new values
+ *   3. sinks (lamps, displays, enable conditions) react to those same networks, so what they
+ *      show is always one tick behind the wire, as in the game
+ *   4. outputs are committed (=> the 1-tick combinator delay) and the networks re-summed
  *   5. a snapshot is pushed to the history ring buffer; breakpoints are checked
  */
 export class SimulationWorld {
@@ -57,6 +58,8 @@ export class SimulationWorld {
   private rngState = 0x2f6b1d3;
   /** Incremented on any structural/config change; lets the UI cache derived data. */
   public revision = 0;
+  /** `revision` when the newest snapshot was taken. */
+  private recordedRevision = 0;
 
   constructor() {
     this.wireGraph.extraLinks = () => [...this.radarLinks(), ...this.stimulusLinks()];
@@ -125,7 +128,8 @@ export class SimulationWorld {
     this.wireGraph.markDirty();
     for (const e of this.entities.values()) if (e.isStaticSource) e.commitOutputs();
     this.aggregateWireNetworks();
-    this.updateSinks();
+    this.refreshSinks();
+    this.updateViews();
   }
 
   private radarLinks(): { color: WireColor; nodes: string[] }[] {
@@ -210,21 +214,62 @@ export class SimulationWorld {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   }
 
-  private updateSinks(): void {
-    const ctx = this.makeContext();
+  private updateSinks(ctx: SimulationContext): void {
     for (const e of this.entities.values()) e.updateSink(ctx);
+  }
+
+  /** What follows the current network without delay (lamp colours, values shown on panels). */
+  private updateViews(): void {
+    const ctx = this.makeContext();
+    for (const e of this.entities.values()) e.updateView(ctx);
+  }
+
+  /**
+   * Re-evaluates sinks outside a tick (edit, reset, step back) against the networks of the previous
+   * tick; before the first tick those are empty. If that tick has left the history, the sinks keep
+   * their saved state.
+   */
+  private refreshSinks(): void {
+    const previous = this.history.filter((s) => s.tick === this.currentTick - 1).pop();
+    if (this.currentTick > 0 && !previous) return;
+    this.updateSinks({
+      ...this.makeContext(),
+      readNetwork: (id, conn) => (previous ? this.recordedNetwork(previous, id, conn) : EMPTY)
+    });
+  }
+
+  /** The value a network had when a snapshot was taken (current wiring). */
+  private recordedNetwork(snapshot: WorldSnapshot, entityId: number, connectorId: number): SignalMap {
+    const net = this.wireGraph.getNetworkForNode(entityId, connectorId);
+    if (!net) return EMPTY;
+    const m = createSignalMap();
+    const injected = this.injections(snapshot.tick);
+    for (const nodeKey of net.nodes) {
+      const node = parseNodeKey(nodeKey);
+      const output = snapshot.outputs.get(node.entityId)?.get(node.connectorId);
+      if (output) addSignals(m, output);
+      const injection = injected.get(nodeKey);
+      if (injection) addSignals(m, injection);
+    }
+    return m;
   }
 
   // ------------------------------------------------------------------ simulation
 
   public step(): StepResult {
     this.aggregateWireNetworks();
+    // edits made since this tick was recorded are what the circuit sees now: keep history truthful
+    if (this.revision !== this.recordedRevision) {
+      if (this.history[this.history.length - 1]?.tick === this.currentTick) this.history.pop();
+      this.recordSnapshot();
+    }
     const ctx = this.makeContext();
     for (const e of this.entities.values()) e.evaluate(ctx);
+    this.updateSinks(ctx);
     for (const e of this.entities.values()) e.commitOutputs();
     this.currentTick++;
     this.aggregateWireNetworks();
-    this.updateSinks();
+    this.updateViews();
     this.recordSnapshot();
     const bp = this.checkBreakpoints();
     return bp ? { breakpoint: bp } : {};
@@ -258,7 +303,8 @@ export class SimulationWorld {
     this.history = [];
     this.wireGraph.markDirty();
     this.aggregateWireNetworks();
-    this.updateSinks();
+    this.refreshSinks();
+    this.updateViews();
     this.recordSnapshot();
     this.revision++;
   }
@@ -273,6 +319,7 @@ export class SimulationWorld {
       const s = e.saveState();
       if (s !== undefined) states.set(id, s);
     }
+    this.recordedRevision = this.revision;
     this.history.push({ tick: this.currentTick, rng: this.rngState, outputs, states });
     if (this.history.length > this.maxHistoryLength) this.history.shift();
   }
@@ -286,7 +333,8 @@ export class SimulationWorld {
       if (e.isStaticSource) e.commitOutputs();
     }
     this.aggregateWireNetworks();
-    this.updateSinks();
+    this.refreshSinks();
+    this.updateViews();
   }
 
   public getHistory(): readonly WorldSnapshot[] {

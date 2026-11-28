@@ -5,6 +5,8 @@
  * count 0 is simply absent from the network.
  */
 
+import { SIGNAL_ORDER } from './game-data.js';
+
 export type SignalType =
   | 'item'
   | 'fluid'
@@ -121,12 +123,25 @@ export function signalMapsEqual(a: SignalMap, b: SignalMap): boolean {
   return true;
 }
 
-/** Deterministic Factorio-like ordering: by signal type, then by name. */
+const SIGNAL_RANK = new Map(SIGNAL_ORDER.map((key, i) => [key, i]));
+const QUALITY_ORDER = ['', 'uncommon', 'rare', 'epic', 'legendary'];
+
+/**
+ * The game's signal ordering (selector ties, which signal "Anything" picks): by type, then by the
+ * prototype's place in the game's menus. Signals the base game does not know come after the known
+ * ones of their type, by name.
+ */
 export function compareSignalKeys(a: string, b: string): number {
-  const ta = SIGNAL_TYPE_ORDER.indexOf(a.split(':')[0] as SignalType);
-  const tb = SIGNAL_TYPE_ORDER.indexOf(b.split(':')[0] as SignalType);
-  if (ta !== tb) return ta - tb;
-  return a < b ? -1 : a > b ? 1 : 0;
+  const [typeA, nameA, qualityA = ''] = a.split(':');
+  const [typeB, nameB, qualityB = ''] = b.split(':');
+  const type = SIGNAL_TYPE_ORDER.indexOf(typeA as SignalType) - SIGNAL_TYPE_ORDER.indexOf(typeB as SignalType);
+  if (type !== 0) return type;
+  if (nameA !== nameB) {
+    const rank = (SIGNAL_RANK.get(`${typeA}:${nameA}`) ?? Infinity) - (SIGNAL_RANK.get(`${typeB}:${nameB}`) ?? Infinity);
+    // two unknown names give NaN (Infinity - Infinity)
+    return rank || (nameA < nameB ? -1 : 1);
+  }
+  return QUALITY_ORDER.indexOf(qualityA) - QUALITY_ORDER.indexOf(qualityB);
 }
 
 export function sortedKeys(map: SignalMap): string[] {

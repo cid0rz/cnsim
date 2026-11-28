@@ -41,7 +41,10 @@ export class DisplayPanel extends BaseEntity {
     else msg = { text: this.staticText, icon: this.staticIcon };
     this.shownText = msg?.text ?? '';
     this.shownIcon = msg?.icon;
-    this.shownValue = msg?.icon ? getSignal(inputs, msg.icon) : undefined;
+  }
+
+  public updateView(ctx: SimulationContext): void {
+    this.shownValue = this.shownIcon ? getSignal(this.readMerged(ctx), this.shownIcon) : undefined;
   }
 
   public saveState(): unknown {

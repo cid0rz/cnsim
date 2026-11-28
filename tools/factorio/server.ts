@@ -1,0 +1,136 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import net from 'node:net';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { ChildProcess, execFileSync, spawn } from 'node:child_process';
+import { Rcon } from './rcon.js';
+
+const PROJECT = path.resolve(import.meta.dirname, '..', '..');
+/** Everything the test server reads or writes lives here: the player's saves and mods are never touched. */
+const WORK = path.join(PROJECT, '.game-test');
+const MOD = path.join(PROJECT, 'factorio-mod', 'cnsim-bridge');
+
+export function findFactorio(): { root: string; binary: string } {
+  const home = os.homedir();
+  const roots = [
+    process.env.FACTORIO_PATH,
+    `${home}/.steam/steam/steamapps/common/Factorio`,
+    `${home}/.local/share/Steam/steamapps/common/Factorio`,
+    `${home}/factorio`,
+    '/opt/factorio',
+    '/Applications/factorio.app/Contents',
+    'C:/Program Files (x86)/Steam/steamapps/common/Factorio',
+    'C:/Program Files/Factorio'
+  ].filter((r): r is string => !!r);
+  const binaries = ['bin/x64/factorio', 'bin/x64/factorio.exe', 'MacOS/factorio'];
+  for (const root of roots) {
+    const binary = binaries.map((b) => path.join(root, b)).find((b) => fs.existsSync(b));
+    if (binary) return { root, binary };
+  }
+  throw new Error(`Factorio not found. Set FACTORIO_PATH to the game folder.\nTried:\n  ${roots.join('\n  ')}`);
+}
+
+const freeTcpPort = () =>
+  new Promise<number>((resolve, reject) => {
+    const s = net.createServer();
+    s.once('error', reject);
+    s.listen(0, '127.0.0.1', () => {
+      const { port } = s.address() as net.AddressInfo;
+      s.close(() => resolve(port));
+    });
+  });
+
+export interface GameServer {
+  /** Runs one operation of the cnsim-bridge mod and returns its JSON reply. */
+  call<T = any>(op: string, args?: Record<string, unknown>): Promise<T>;
+  stop(): Promise<void>;
+}
+
+/** Starts a private headless Factorio server (localhost only, base game + cnsim-bridge). */
+export async function startServer(): Promise<GameServer> {
+  const { root, binary } = findFactorio();
+  const data = fs.existsSync(path.join(root, 'data')) ? path.join(root, 'data') : path.join(root, 'Resources', 'data');
+
+  fs.rmSync(WORK, { recursive: true, force: true });
+  fs.mkdirSync(path.join(WORK, 'write'), { recursive: true });
+  fs.cpSync(MOD, path.join(WORK, 'mods', 'cnsim-bridge'), { recursive: true });
+  const config = path.join(WORK, 'config.ini');
+  fs.writeFileSync(config, `[path]\nread-data=${data}\nwrite-data=${path.join(WORK, 'write')}\n`);
+  const settings = path.join(WORK, 'server-settings.json');
+  fs.writeFileSync(
+    settings,
+    JSON.stringify({
+      name: 'cnsim-test',
+      description: 'CNSim automated tests',
+      tags: [],
+      max_players: 1,
+      visibility: { public: false, lan: false },
+      require_user_verification: false,
+      auto_pause: false,
+      autosave_interval: 0,
+      non_blocking_saving: false
+    })
+  );
+
+  const common = ['--config', config, '--mod-directory', path.join(WORK, 'mods'), '--disable-audio'];
+  const save = path.join(WORK, 'test.zip');
+  execFileSync(binary, [...common, '--create', save], { cwd: WORK, stdio: 'pipe', timeout: 90000 });
+
+  const password = crypto.randomBytes(18).toString('hex');
+  const rconPort = await freeTcpPort();
+  const gamePort = await freeTcpPort();
+  const child: ChildProcess = spawn(
+    binary,
+    [...common, '--start-server', save, '--server-settings', settings, '--bind', `127.0.0.1:${gamePort}`, '--rcon-bind', `127.0.0.1:${rconPort}`, '--rcon-password', password],
+    { cwd: WORK, stdio: ['ignore', 'pipe', 'pipe'] }
+  );
+  const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()));
+  const kill = () => child.kill('SIGKILL');
+  process.once('exit', kill);
+
+  let log = '';
+  await new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`Factorio did not start in time:\n${log.slice(-2000)}`)), 60000);
+    const watch = (chunk: Buffer) => {
+      log += chunk.toString();
+      if (log.includes('Starting RCON interface') && log.includes('changing state from(CreatingGame) to(InGame)')) {
+        clearTimeout(timer);
+        resolve();
+      }
+    };
+    child.stdout!.on('data', watch);
+    child.stderr!.on('data', watch);
+    child.once('exit', (code) => {
+      clearTimeout(timer);
+      reject(new Error(`Factorio exited with code ${code}:\n${log.slice(-2000)}`));
+    });
+  }).catch((e) => {
+    kill();
+    throw e;
+  });
+
+  const rcon = await Rcon.connect(rconPort, password);
+
+  return {
+    async call(op, args = {}) {
+      const raw = await rcon.command(`/cnsim ${JSON.stringify({ op, ...args })}`);
+      let reply: any;
+      try {
+        reply = JSON.parse(raw);
+      } catch {
+        throw new Error(`unexpected reply to "${op}": ${raw.slice(0, 500)}`);
+      }
+      if (reply.error) throw new Error(`${op}: ${reply.error}`);
+      return reply;
+    },
+    async stop() {
+      rcon.close();
+      child.kill('SIGINT');
+      const timer = setTimeout(kill, 15000);
+      await exited;
+      clearTimeout(timer);
+      process.removeListener('exit', kill);
+    }
+  };
+}

@@ -3,6 +3,8 @@ import { SignalID, SignalMap, createSignalMap, setKey, signalKey, sortedKeys, co
 import { ITEM_STACK_SIZES, ITEM_WEIGHTS, DEFAULT_ITEM_WEIGHT, ROCKET_LIFT_WEIGHT } from '../types/signal-catalog.js';
 import { Comparator, evaluateComparator } from '../math/conditions.js';
 
+export const NAUVIS_DAY_TICKS = 25200;
+
 export const QUALITIES = ['normal', 'uncommon', 'rare', 'epic', 'legendary'];
 export const qualityRank = (q?: string) => Math.max(0, QUALITIES.indexOf(q ?? 'normal'));
 
@@ -32,8 +34,6 @@ export interface SelectorParameters {
   time_game_tick_signal?: SignalID;
   time_day_tick_signal?: SignalID;
   time_day_length_signal?: SignalID;
-  /** time: day length in ticks (Nauvis: 25 000). */
-  day_length?: number;
 }
 
 /**
@@ -66,8 +66,9 @@ export class SelectorCombinator extends CombinatorBase {
         if (keys.length === 0) break;
         const desc = p.select_max ?? true;
         const sorted = [...keys].sort((a, b) => {
-          const d = desc ? inputs[b] - inputs[a] : inputs[a] - inputs[b];
-          return d !== 0 ? d : compareSignalKeys(a, b);
+          // ascending order is the exact reverse of descending, ties included
+          const d = inputs[b] - inputs[a] || compareSignalKeys(a, b);
+          return desc ? d : -d;
         });
         const idx = p.index_signal ? inputs[signalKey(p.index_signal)] ?? 0 : p.index_constant ?? 0;
         if (sorted.length === 1) {
@@ -108,7 +109,8 @@ export class SelectorCombinator extends CombinatorBase {
           const [type, name] = k.split(':');
           if (type !== 'item') continue;
           const w = ITEM_WEIGHTS[name] ?? DEFAULT_ITEM_WEIGHT;
-          setKey(out, k, Math.max(1, Math.floor(ROCKET_LIFT_WEIGHT / w)));
+          // as in the game: -1 for weightless items (wires, tools), nothing for items too heavy to launch
+          setKey(out, k, w > 0 ? Math.floor(ROCKET_LIFT_WEIGHT / w) : -1);
         }
         break;
       }
@@ -140,10 +142,10 @@ export class SelectorCombinator extends CombinatorBase {
         break;
       }
       case 'time': {
-        const len = Math.max(1, p.day_length ?? 25000);
+        // the day belongs to the planet; the simulator behaves like a new map on Nauvis
         if (p.time_game_tick_signal) setKey(out, signalKey(p.time_game_tick_signal), ctx.tick);
-        if (p.time_day_tick_signal) setKey(out, signalKey(p.time_day_tick_signal), ctx.tick % len);
-        if (p.time_day_length_signal) setKey(out, signalKey(p.time_day_length_signal), len);
+        if (p.time_day_tick_signal) setKey(out, signalKey(p.time_day_tick_signal), ctx.tick % NAUVIS_DAY_TICKS);
+        if (p.time_day_length_signal) setKey(out, signalKey(p.time_day_length_signal), NAUVIS_DAY_TICKS);
         break;
       }
     }
@@ -182,7 +184,7 @@ export class SelectorCombinator extends CombinatorBase {
       case 'quality-filter':
         return `quality ${p.quality_filter?.comparator ?? '='} ${p.quality_filter?.quality ?? 'normal'}`;
       case 'time':
-        return `time (day ${p.day_length ?? 25000}t)`;
+        return 'time';
       case 'quality-transfer':
         return `quality → ${p.quality_source_static ?? 'normal'}`;
     }

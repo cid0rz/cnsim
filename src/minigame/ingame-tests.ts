@@ -58,7 +58,7 @@ export const INGAME_TESTS: IngameTest[] = [
   {
     id: '01-selector-rocket-capacity',
     title: 'Selector: rocket capacity',
-    purpose: 'Item weights behind `rocket-capacity`. Rocket fuel (10 kg) is exact; the others use my approximation for crafted items, so mismatches tell me which weights to fix.',
+    purpose: 'Item weights behind `rocket-capacity` (taken from the game with `npm run game-data`).',
     howTo: ['Paste, place anywhere (no power needed).', 'Open the lamp on the right of the selector (E) and read the red network signals.', 'Open the selector once to confirm the mode shows "Rocket capacity".'],
     ticks: 3,
     build: (b) => {
@@ -104,11 +104,11 @@ export const INGAME_TESTS: IngameTest[] = [
   {
     id: '03-selector-time',
     title: 'Selector: time',
-    purpose: 'Field names of the `time` mode in a 2.0 blueprint (unverified) and what it outputs.',
-    howTo: ['After pasting, open the selector: it should show mode "Time" with three signals set (T, D, L) and a day length of 1000.', 'Open the probe lamp: L must be 1000, T grows every tick, D = T mod 1000 (the game tick is not zero-based like the simulator, so only compare the relations).', 'If the mode shows something else or the signals are empty, tell me what the game exported for a selector in Time mode (copy it and paste the string to me).'],
+    purpose: 'The `time` mode and what it outputs.',
+    howTo: ['After pasting, open the selector: it should show mode "Time" with three signals set (T, D, L).', 'Open the probe lamp: L is the day length of the planet (25200 on Nauvis), T grows every tick and D follows the time of day (compare how they change, not their absolute values).', 'If the mode shows something else or the signals are empty, tell me what the game exported for a selector in Time mode (copy it and paste the string to me).'],
     ticks: 1234,
     build: (b) => {
-      const s = b.selector(0, 0, { operation: 'time', time_game_tick_signal: V('T'), time_day_tick_signal: V('D'), time_day_length_signal: V('L'), day_length: 1000 });
+      const s = b.selector(0, 0, { operation: 'time', time_game_tick_signal: V('T'), time_day_tick_signal: V('D'), time_day_length_signal: V('L') });
       const p = probe(b, 3, 0);
       b.wire('red', s, b.world.getEntity(p)!, 'output', 'io');
       return { probes: { 'Selector output': p } };
@@ -220,7 +220,7 @@ export const INGAME_TESTS: IngameTest[] = [
   {
     id: '07-lamp-colors',
     title: 'Lamp: colour modes',
-    purpose: 'Blueprint layout of `color_mode` and the colour signals (unverified), and the colours themselves.',
+    purpose: 'The three lamp colour modes and the colours themselves.',
     howTo: ['Place near each other and look at the three lamps (power them with a pole, or just check the colour in their GUI).', 'Expected: left = red-ish (colour mapping), middle = orange (components R255 G128 B0), right = blue-grey (packed RGB 0x336699).', 'Open each lamp: "Use colors" must be on with the right mode. If a mode is wrong tell me which.'],
     ticks: 3,
     build: (b) => {
@@ -277,13 +277,13 @@ export const INGAME_TESTS: IngameTest[] = [
   },
   {
     id: '10-placeholder-settings',
-    title: 'Circuit settings of inserter, train stop, rail signal, gate, power switch',
+    title: 'Circuit settings of inserter, train stop, rail signal, wall, power switch',
     purpose: 'Blueprint control_behavior fields used for the new "circuit side" of placeholder entities: enable / close / open flags, train limit and priority signals, inserter stack size.',
     howTo: [
       'Paste and open each entity\'s GUI (they do not need to be powered or on rails for ghosts to show settings; use cheat mode / build them in the editor if the GUI will not open).',
       'Train stop: enable condition "Signal A > 4", Set train limit = signal L, Set priority = signal P, station name "Test".',
       'Inserter: enable condition "Signal A > 4", Set stack size = signal S.',
-      'Rail signal: close when "Signal A > 4". Gate: open when "Signal A > 4". Power switch: condition "Signal A > 4".',
+      'Rail signal: close when "Signal A > 4". Wall: open gate when "Signal A > 4". Power switch: condition "Signal A > 4".',
       'Wires: all red, from the constant combinator (A=9, L=3, P=2, S=4). Count of wires in the blueprint: 5.'
     ],
     ticks: 3,
@@ -293,7 +293,7 @@ export const INGAME_TESTS: IngameTest[] = [
       const stop = b.generic(2, 0, 'train-stop', { dir: 0, setup: (g) => { g.useCondition = true; g.condition = { ...cond }; g.controlFlags.trains_limit_signal = true; g.controlSignals.trains_limit_signal = V('L'); g.controlFlags.priority_signal = true; g.controlSignals.priority_signal = V('P'); g.raw = { station: 'Test' }; } });
       const ins = b.generic(9, 0, 'inserter', { dir: 4, setup: (g) => { g.useCondition = true; g.condition = { ...cond }; g.controlFlags.stack_control_input_signal = true; g.controlSignals.stack_control_input_signal = V('S'); } });
       const sig = b.generic(9, 3, 'rail-signal', { setup: (g) => { g.useCondition = true; g.condition = { ...cond }; } });
-      const gate = b.generic(9, 6, 'gate', { setup: (g) => { g.useCondition = true; g.condition = { ...cond }; } });
+      const gate = b.generic(9, 6, 'stone-wall', { setup: (g) => { g.useCondition = true; g.condition = { ...cond }; } });
       const sw = b.generic(2, 4, 'power-switch', { setup: (g) => { g.useCondition = true; g.condition = { ...cond }; } });
       for (const e of [stop, ins, sig, gate, sw]) b.wire('red', c, e);
       return { probes: {} };

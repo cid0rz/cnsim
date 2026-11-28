@@ -29,11 +29,12 @@ describe('entity catalogue', () => {
     expect(isWireable('inserter')).toBe(true);
     expect(isWireable('train-stop')).toBe(true);
     expect(isWireable('straight-rail')).toBe(false);
-    expect(isWireable('splitter')).toBe(false);
+    expect(isWireable('splitter')).toBe(true); // since Factorio 2.1
+    expect(isWireable('gate')).toBe(false); // gates are wired through walls
     expect(isWireable('unknown-mod-entity')).toBe(true);
     expect(pins(createEntity('inserter', 1, { x: 0.5, y: 0.5 }))).toHaveLength(2);
     expect(pins(createEntity('straight-rail', 2, { x: 1, y: 1 }))).toHaveLength(0);
-    expect(terminals(createEntity('pipe', 3, { x: 0.5, y: 0.5 }))).toHaveLength(0);
+    expect(terminals(createEntity('gate', 3, { x: 0.5, y: 0.5 }))).toHaveLength(0);
   });
 
   it('logistic chests behave like chests', () => {
@@ -64,7 +65,9 @@ describe('entity catalogue', () => {
     expect(wires).toHaveLength(1);
     const out = exportBlueprint(entities, wires.map((w) => ({ fromEntityId: w.from, fromConnectorId: w.fromConnector, toEntityId: w.to, toConnectorId: w.toConnector })));
     const ins = out.entities!.find((e: any) => e.name === 'inserter') as any;
-    expect(ins.control_behavior.circuit_enable_disable).toBe(true);
+    // the old spelling is still read, and rewritten to the one the game understands
+    expect(ins.control_behavior.circuit_enabled).toBe(true);
+    expect(ins.control_behavior.circuit_enable_disable).toBeUndefined();
     expect(ins.direction).toBe(4);
     expect((out.entities!.find((e: any) => e.name === 'train-stop') as any).station).toBe('Mine');
     expect(out.wires).toHaveLength(1);

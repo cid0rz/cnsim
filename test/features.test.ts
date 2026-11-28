@@ -45,11 +45,12 @@ describe('selector: more modes', () => {
 
   it('time outputs the game tick and the tick of the day', () => {
     const w = new SimulationWorld();
-    w.addEntity(new SelectorCombinator(1, { x: 0, y: 0 }, 0, { operation: 'time', time_game_tick_signal: V('T'), time_day_tick_signal: V('D'), day_length: 10 }));
-    w.run(13);
+    w.addEntity(new SelectorCombinator(1, { x: 0, y: 0 }, 0, { operation: 'time', time_game_tick_signal: V('T'), time_day_tick_signal: V('D'), time_day_length_signal: V('L') }));
+    w.run(25213);
     const o = (w.getEntity(1) as any).currentOutput();
-    expect(o['virtual:signal-T']).toBe(12);
-    expect(o['virtual:signal-D']).toBe(2);
+    expect(o['virtual:signal-T']).toBe(25212);
+    expect(o['virtual:signal-D']).toBe(12);
+    expect(o['virtual:signal-L']).toBe(25200);
   });
 });
 
@@ -188,11 +189,11 @@ describe('placeholder entities with a circuit interface', () => {
     expect(out.control_behavior.set_priority).toBe(true);
     expect(out.control_behavior.set_trains_limit).toBe(true);
     expect(out.control_behavior.trains_limit_signal.name).toBe('signal-L');
-    expect(out.control_behavior.circuit_enable_disable).toBe(true);
+    expect(out.control_behavior.circuit_enabled).toBe(true);
     expect(out.control_behavior.circuit_condition.constant).toBe(9);
     stop.useCondition = false;
     const off = exportBlueprint(entities, []).entities![0] as any;
-    expect(off.control_behavior.circuit_enable_disable).toBeUndefined();
+    expect(off.control_behavior.circuit_enabled).toBeUndefined();
   });
 });
 

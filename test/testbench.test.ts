@@ -42,8 +42,8 @@ describe('test bench', () => {
     const tc = createCase('lamp follows A');
     tc.duration = 20;
     tc.stimuli.push({ id: 's1', enabled: true, target: { entityId: ac.id, connectorId: W.CombinatorInputRed }, signals: [{ signal: V('A'), count: 10 }], schedule: { from: 5, to: 9 } });
-    tc.checks.push({ id: 'c1', enabled: true, target: { entityId: lamp.id, connectorId: 1 }, mode: 'lamp', comparator: '=', value: 1, from: 6, to: 10 });
-    tc.checks.push({ id: 'c2', enabled: true, target: { entityId: lamp.id, connectorId: 1 }, mode: 'lamp', comparator: '=', value: 0, from: 11, to: 20 });
+    tc.checks.push({ id: 'c1', enabled: true, target: { entityId: lamp.id, connectorId: 1 }, mode: 'lamp', comparator: '=', value: 1, from: 7, to: 11 });
+    tc.checks.push({ id: 'c2', enabled: true, target: { entityId: lamp.id, connectorId: 1 }, mode: 'lamp', comparator: '=', value: 0, from: 12, to: 20 });
     tc.checks.push({ id: 'c3', enabled: true, target: { entityId: ac.id, connectorId: W.CombinatorOutputRed }, mode: 'output', signal: V('B'), comparator: '=', value: 20, from: 5 });
     w.bench.cases.push(tc);
     const r = runCase(w, tc.id);

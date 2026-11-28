@@ -41,7 +41,7 @@ export class GenericEntity extends BaseEntity {
   /** Raw blueprint fields preserved for export. */
   public raw: Record<string, any> = {};
 
-  /** Whether the circuit condition is used (circuit_enable_disable / close / open). */
+  /** Whether the circuit condition is used (circuit_enabled / close / open). */
   public useCondition = false;
   public condition: CircuitCondition = { first_signal: undefined, comparator: '>', constant: 0 };
   /** Signals of the "set from circuit" controls, by control_behavior field. */
@@ -87,6 +87,15 @@ export class GenericEntity extends BaseEntity {
       const sig = this.controlSignals[c.field];
       if (this.controlFlags[c.field] && sig) this.controlValues[c.field] = getSignal(inputs, sig);
     }
+  }
+
+  public saveState(): unknown {
+    return { c: this.conditionMet, v: { ...this.controlValues } };
+  }
+  public loadState(s: any): void {
+    if (!s) return;
+    this.conditionMet = s.c;
+    this.controlValues = { ...s.v };
   }
 
   public resetSimulationState(): void {

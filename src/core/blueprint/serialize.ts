@@ -26,6 +26,9 @@ import { isCombinatorName } from '../geometry.js';
 /** 2.0.28 encoded as major<<48 | minor<<32 | patch<<16 | build. */
 export const BLUEPRINT_VERSION_2_0 = 562949955256320;
 
+/** Lamp colour modes in the order of the game's numeric `color_mode`. */
+const LAMP_COLOR_MODES: LampColorMode[] = ['color_mapping', 'components', 'packed_rgb'];
+
 export interface BlueprintEntity {
   entity_number: number;
   name: string;
@@ -178,25 +181,28 @@ export function importBlueprint(bp: BlueprintData): ImportResult {
         random_update_interval: s.random_update_interval ?? 0,
         quality_destination_signal: normalizeSignal(s.quality_destination_signal),
         quality_source_static: typeof s.quality_source_static === 'string' ? s.quality_source_static : s.quality_source_static?.name,
-        quality_source_signal: normalizeSignal(s.quality_source_signal),
+        // the game takes the quality from a signal only when the flag is set
+        quality_source_signal:
+          s.select_quality_from_signal || (s.select_quality_from_signal === undefined && !s.quality_source_static)
+            ? normalizeSignal(s.quality_source_signal)
+            : undefined,
         quality_filter: s.quality_filter
           ? { quality: typeof s.quality_filter.quality === 'string' ? s.quality_filter.quality : s.quality_filter.quality?.name ?? 'normal', comparator: normalizeComparator(s.quality_filter.comparator) }
           : undefined,
         time_game_tick_signal: normalizeSignal(s.game_tick_signal ?? s.time_game_tick_signal),
         time_day_tick_signal: normalizeSignal(s.day_tick_signal ?? s.time_day_tick_signal),
-        time_day_length_signal: normalizeSignal(s.day_length_signal ?? s.time_day_length_signal),
-        day_length: s.day_length
+        time_day_length_signal: normalizeSignal(s.day_length_signal ?? s.time_day_length_signal)
       };
       if (!['select', 'count', 'random', 'stack-size', 'rocket-capacity', 'quality-filter', 'quality-transfer', 'time'].includes(entity.params.operation)) {
         warnings.push(`Selector #${bpe.entity_number}: mode "${entity.params.operation}" is not simulated.`);
       }
     } else if (entity instanceof SmallLamp) {
       entity.condition = cond(cb.circuit_condition);
-      entity.circuitEnableDisable = cb.circuit_enable_disable ?? (legacy || !!cb.circuit_condition);
+      // 1.1 lamps always follow their condition; `circuit_enable_disable` was written by older CNSim versions
+      entity.circuitEnableDisable = !!(cb.circuit_enabled ?? cb.circuit_enable_disable ?? legacy);
       entity.useColors = !!cb.use_colors;
-      const modes: LampColorMode[] = ['color_mapping', 'components', 'packed_rgb'];
-      if (typeof cb.color_mode === 'number') entity.colorMode = modes[cb.color_mode] ?? 'color_mapping';
-      else if (modes.includes(cb.color_mode)) entity.colorMode = cb.color_mode;
+      if (typeof cb.color_mode === 'number') entity.colorMode = LAMP_COLOR_MODES[cb.color_mode] ?? 'color_mapping';
+      else if (LAMP_COLOR_MODES.includes(cb.color_mode)) entity.colorMode = cb.color_mode;
       for (const k of ['red_signal', 'green_signal', 'blue_signal', 'rgb_signal'] as const) {
         const s = normalizeSignal(cb[k]);
         if (s) {
@@ -219,13 +225,14 @@ export function importBlueprint(bp: BlueprintData): ImportResult {
       const eb = enableBehavior(bpe.name);
       if (eb) {
         // 2.0 uses explicit flags; 1.1 used circuit_mode_of_operation (1 = enable/disable, 3 = set filters...)
-        entity.useCondition = cb[eb.flag] ?? (legacy && cb.circuit_mode_of_operation === 1) ?? false;
-        entity.useCondition = !!entity.useCondition;
+        const flag = cb[eb.flag] ?? (eb.flag === 'circuit_enabled' ? cb.circuit_enable_disable : undefined);
+        entity.useCondition = !!(flag ?? (legacy && cb.circuit_mode_of_operation === 1));
         entity.condition = cond(cb.circuit_condition);
       }
       for (const c of controlsFor(bpe.name)) {
-        entity.controlSignals[c.field] = normalizeSignal(cb[c.field]);
         entity.controlFlags[c.field] = !!cb[c.flag];
+        // the game leaves the signal out when it is the default one
+        entity.controlSignals[c.field] = normalizeSignal(cb[c.field] ?? (cb[c.flag] ? c.defaultSignal : undefined));
       }
       if (bpe.cnsim?.readings) {
         entity.readings = bpe.cnsim.readings.map((r: any) => ({ signal: normalizeSignal(r.signal)!, count: r.count })).filter((r: any) => r.signal);
@@ -387,24 +394,31 @@ export function exportEntityControl(entity: BaseEntity, bpe: BlueprintEntity): v
       o.random_update_interval = p.random_update_interval ?? 0;
     } else if (p.operation === 'quality-transfer') {
       o.quality_destination_signal = sig(p.quality_destination_signal);
-      if (p.quality_source_signal) o.quality_source_signal = sig(p.quality_source_signal);
-      else o.quality_source_static = p.quality_source_static ?? 'normal';
+      if (p.quality_source_signal) {
+        o.select_quality_from_signal = true;
+        o.quality_source_signal = sig(p.quality_source_signal);
+      } else o.quality_source_static = p.quality_source_static ?? 'normal';
     } else if (p.operation === 'quality-filter') {
       o.quality_filter = { quality: p.quality_filter?.quality ?? 'normal', comparator: p.quality_filter?.comparator ?? '=' };
     } else if (p.operation === 'time') {
-      // field names for the time mode are unverified against the game
       o.game_tick_signal = p.time_game_tick_signal ? sig(p.time_game_tick_signal) : undefined;
       o.day_tick_signal = p.time_day_tick_signal ? sig(p.time_day_tick_signal) : undefined;
       o.day_length_signal = p.time_day_length_signal ? sig(p.time_day_length_signal) : undefined;
-      o.day_length = p.day_length;
     }
     bpe.control_behavior = clean(o);
   } else if (entity instanceof SmallLamp) {
+    const mode = LAMP_COLOR_MODES.indexOf(entity.colorMode);
+    // colour signals are only written when they differ from the game's defaults
+    const custom = (s: SignalID, fallback: string) => (s.type === 'virtual' && s.name === fallback && !s.quality ? undefined : sig(s));
     bpe.control_behavior = clean({
-      circuit_enable_disable: entity.circuitEnableDisable || undefined,
+      circuit_enabled: entity.circuitEnableDisable || undefined,
       circuit_condition: condOut(entity.condition),
       use_colors: entity.useColors || undefined,
-      color_mode: entity.useColors && entity.colorMode !== 'color_mapping' ? entity.colorMode : undefined
+      color_mode: entity.useColors && mode > 0 ? mode : undefined,
+      red_signal: custom(entity.redSignal, 'signal-red'),
+      green_signal: custom(entity.greenSignal, 'signal-green'),
+      blue_signal: custom(entity.blueSignal, 'signal-blue'),
+      rgb_signal: custom(entity.rgbSignal, 'signal-white')
     });
   } else if (entity instanceof DisplayPanel) {
     if (entity.staticText) bpe.text = entity.staticText;
@@ -420,6 +434,7 @@ export function exportEntityControl(entity: BaseEntity, bpe: BlueprintEntity): v
     const ctl = controlsFor(entity.name);
     if (eb || ctl.length) {
       const cb: any = { ...(entity.raw.control_behavior ?? {}) };
+      delete cb.circuit_enable_disable; // the old, ignored spelling of circuit_enabled
       if (eb) {
         if (entity.useCondition) {
           cb[eb.flag] = true;

@@ -21,7 +21,7 @@ const DEFAULT_LAMP_COLOR = '#fff1a8';
 
 /**
  * Small lamp. When wired and "enable/disable" is set, the lamp is on while its circuit
- * condition holds. It reacts to the network value of the current tick (no combinator delay).
+ * condition holds. On/off follows the network one tick late; the colour follows it at once.
  */
 export class SmallLamp extends BaseEntity {
   readonly kind = 'lamp' as const;
@@ -49,7 +49,16 @@ export class SmallLamp extends BaseEntity {
     const ids = this.inputConnectorIds();
     this.connected = ctx.isWired(this.id, ids.red) || ctx.isWired(this.id, ids.green);
     this.isActive = !this.circuitEnableDisable || !this.connected ? true : evaluateCircuitCondition(this.condition, inputs);
-    this.activeColor = this.isActive && this.useColors ? this.resolveColor(inputs) : DEFAULT_LAMP_COLOR;
+  }
+
+  /** What the lamp is about to show for these input signals (it gets there one tick later). */
+  public stateFor(inputs: SignalMap): string {
+    const on = !this.circuitEnableDisable || evaluateCircuitCondition(this.condition, inputs);
+    return `${on}:${on && this.useColors ? this.resolveColor(inputs) : ''}`;
+  }
+
+  public updateView(ctx: SimulationContext): void {
+    this.activeColor = this.isActive && this.useColors ? this.resolveColor(this.readMerged(ctx)) : DEFAULT_LAMP_COLOR;
   }
 
   private resolveColor(inputs: SignalMap): string {

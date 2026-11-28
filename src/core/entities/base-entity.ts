@@ -106,10 +106,13 @@ export abstract class BaseEntity {
   /** Phase 2: compute next-tick outputs from current network values. */
   public evaluate(_ctx: SimulationContext): void {}
 
-  /** Phase 4: react to the freshly committed network values (lamps, displays). */
+  /** Phase 3: react to the networks the combinators just read (lamp on/off, shown message). */
   public updateSink(_ctx: SimulationContext): void {}
 
-  /** Phase 3: commit computed outputs (1-tick combinator delay). */
+  /** After the tick: refresh what follows the new network values at once (lamp colour...). */
+  public updateView(_ctx: SimulationContext): void {}
+
+  /** Phase 4: commit computed outputs (1-tick combinator delay). */
   public commitOutputs(): void {
     this.activeOutputs = new Map();
     for (const [connId, map] of this.nextTickOutputs) this.activeOutputs.set(connId, cloneSignalMap(map));

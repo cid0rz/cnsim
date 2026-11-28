@@ -5,3 +5,6 @@ dist/
 
 # Factorio art copied from a local install (copyrighted; see scripts/import-factorio-assets.mjs)
 public/factorio/
+
+# private working folder of the headless Factorio test server
+.game-test/

@@ -8,7 +8,9 @@
     "build": "tsc && vite build",
     "test": "vitest run",
     "assets": "node scripts/import-factorio-assets.mjs",
-    "ingame-tests": "GEN_INGAME=1 vitest run test/ingame-tests.test.ts"
+    "ingame-tests": "GEN_INGAME=1 vitest run test/ingame-tests.test.ts",
+    "game-test": "GAME_TEST=1 vitest run test/game.test.ts",
+    "game-data": "GAME_TEST=1 GAME_WRITE_DATA=1 vitest run test/game.test.ts -t regenerates"
   },
   "dependencies": {
     "@types/pako": "^2.0.4",

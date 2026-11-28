@@ -685,7 +685,7 @@ const HelpOverlay: React.FC<{ onClose: () => void }> = ({ onClose }) => {
           <li>Signals are 32-bit signed integers; a signal with value 0 does not exist on a wire.</li>
           <li>All outputs connected by wires of the same colour form one network and are summed. Red and green networks never mix.</li>
           <li>Arithmetic, decider and selector combinators take exactly one tick: they read their input networks and their result appears on the output the next tick.</li>
-          <li>Constant combinators and chests put their signals on the wire immediately; lamps and displays react in the same tick.</li>
+          <li>Constant combinators and chests put their signals on the wire immediately. Lamps, display panels and enable conditions react one tick after the wire changes (lamp colours follow at once).</li>
           <li>Combinators have an input terminal (back) and an output terminal (arrow side). Each terminal has a red and a green connection.</li>
           <li>Radars share one red and one green channel across the whole board (Factorio 2.0).</li>
           <li>Test bench: inject signals into any pin on a schedule (⚡) and assert values or lamp states (✓). Run cases headlessly or watch them live.</li>

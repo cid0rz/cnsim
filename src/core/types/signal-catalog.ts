@@ -1,4 +1,5 @@
 import { SignalID, SignalType, signalKey } from './signal.js';
+import { ITEM_DATA } from './game-data.js';
 
 export interface SignalCatalogEntry {
   id: SignalID;
@@ -16,86 +17,72 @@ const v = (name: string, label: string, colorHex: string, iconText: string): Sig
   iconText
 });
 
-/** [name, label, icon, color, stack size] */
-const ITEMS: [string, string, string, string, number][] = [
-  ['iron-ore', 'Iron ore', 'FeO', '#7c8a9c', 50],
-  ['copper-ore', 'Copper ore', 'CuO', '#c2622d', 50],
-  ['stone', 'Stone', 'Stn', '#a8a29e', 50],
-  ['coal', 'Coal', 'C', '#3f3f46', 50],
-  ['wood', 'Wood', 'Wd', '#a16207', 100],
-  ['uranium-ore', 'Uranium ore', 'UO', '#65a30d', 50],
-  ['iron-plate', 'Iron plate', 'Fe', '#94a3b8', 100],
-  ['copper-plate', 'Copper plate', 'Cu', '#f97316', 100],
-  ['steel-plate', 'Steel plate', 'St', '#cbd5e1', 100],
-  ['stone-brick', 'Stone brick', 'Brk', '#d6d3d1', 100],
-  ['plastic-bar', 'Plastic bar', 'Pl', '#f1f5f9', 100],
-  ['sulfur', 'Sulfur', 'S', '#facc15', 50],
-  ['battery', 'Battery', 'Bat', '#a3e635', 200],
-  ['copper-cable', 'Copper cable', 'Cbl', '#fb923c', 200],
-  ['iron-gear-wheel', 'Iron gear wheel', 'Gr', '#9ca3af', 100],
-  ['iron-stick', 'Iron stick', 'Stk', '#9ca3af', 100],
-  ['electronic-circuit', 'Electronic circuit', 'GC', '#22c55e', 200],
-  ['advanced-circuit', 'Advanced circuit', 'RC', '#ef4444', 200],
-  ['processing-unit', 'Processing unit', 'BC', '#3b82f6', 100],
-  ['engine-unit', 'Engine unit', 'Eng', '#78716c', 50],
-  ['electric-engine-unit', 'Electric engine unit', 'EEn', '#0ea5e9', 50],
-  ['flying-robot-frame', 'Flying robot frame', 'Frm', '#64748b', 50],
-  ['low-density-structure', 'Low density structure', 'LDS', '#eab308', 50],
-  ['rocket-fuel', 'Rocket fuel', 'RF', '#f43f5e', 20],
-  ['solid-fuel', 'Solid fuel', 'SF', '#57534e', 50],
-  ['uranium-235', 'Uranium-235', '235', '#84cc16', 100],
-  ['uranium-238', 'Uranium-238', '238', '#4d7c0f', 100],
-  ['uranium-fuel-cell', 'Uranium fuel cell', 'UFC', '#a3e635', 50],
-  ['automation-science-pack', 'Automation science pack', 'SP1', '#ef4444', 200],
-  ['logistic-science-pack', 'Logistic science pack', 'SP2', '#22c55e', 200],
-  ['military-science-pack', 'Military science pack', 'SPM', '#71717a', 200],
-  ['chemical-science-pack', 'Chemical science pack', 'SP3', '#38bdf8', 200],
-  ['production-science-pack', 'Production science pack', 'SP4', '#a855f7', 200],
-  ['utility-science-pack', 'Utility science pack', 'SP5', '#facc15', 200],
-  ['space-science-pack', 'Space science pack', 'SPS', '#f4f4f5', 2000],
-  ['transport-belt', 'Transport belt', 'Blt', '#eab308', 100],
-  ['inserter', 'Inserter', 'Ins', '#eab308', 50],
-  ['assembling-machine-1', 'Assembling machine 1', 'AM1', '#a1a1aa', 50],
-  ['electric-mining-drill', 'Electric mining drill', 'Drl', '#3b82f6', 50],
-  ['stone-furnace', 'Stone furnace', 'Fur', '#a8a29e', 50],
-  ['pipe', 'Pipe', 'Pip', '#9ca3af', 100],
-  ['rail', 'Rail', 'Rl', '#78716c', 100],
-  ['firearm-magazine', 'Firearm magazine', 'Mag', '#eab308', 200],
-  ['piercing-rounds-magazine', 'Piercing rounds magazine', 'PRM', '#ef4444', 200],
-  ['grenade', 'Grenade', 'Gnd', '#4d7c0f', 100],
-  ['repair-pack', 'Repair pack', 'Rep', '#ef4444', 100],
-  ['construction-robot', 'Construction robot', 'CRb', '#f97316', 50],
-  ['logistic-robot', 'Logistic robot', 'LRb', '#a855f7', 50],
-  ['small-lamp', 'Small lamp', 'Lmp', '#fde68a', 50],
-  ['constant-combinator', 'Constant combinator', 'CC', '#94a3b8', 50],
-  ['arithmetic-combinator', 'Arithmetic combinator', 'AC', '#94a3b8', 50],
-  ['decider-combinator', 'Decider combinator', 'DC', '#94a3b8', 50],
-  ['selector-combinator', 'Selector combinator', 'SC', '#94a3b8', 50],
-  ['red-wire', 'Red wire', 'RW', '#ef4444', 200],
-  ['green-wire', 'Green wire', 'GW', '#22c55e', 200],
-  ['satellite', 'Satellite', 'Sat', '#e5e7eb', 1]
+/** Items offered in the signal picker: [name, label, icon, color] */
+const ITEMS: [string, string, string, string][] = [
+  ['iron-ore', 'Iron ore', 'FeO', '#7c8a9c'],
+  ['copper-ore', 'Copper ore', 'CuO', '#c2622d'],
+  ['stone', 'Stone', 'Stn', '#a8a29e'],
+  ['coal', 'Coal', 'C', '#3f3f46'],
+  ['wood', 'Wood', 'Wd', '#a16207'],
+  ['uranium-ore', 'Uranium ore', 'UO', '#65a30d'],
+  ['iron-plate', 'Iron plate', 'Fe', '#94a3b8'],
+  ['copper-plate', 'Copper plate', 'Cu', '#f97316'],
+  ['steel-plate', 'Steel plate', 'St', '#cbd5e1'],
+  ['stone-brick', 'Stone brick', 'Brk', '#d6d3d1'],
+  ['plastic-bar', 'Plastic bar', 'Pl', '#f1f5f9'],
+  ['sulfur', 'Sulfur', 'S', '#facc15'],
+  ['battery', 'Battery', 'Bat', '#a3e635'],
+  ['copper-cable', 'Copper cable', 'Cbl', '#fb923c'],
+  ['iron-gear-wheel', 'Iron gear wheel', 'Gr', '#9ca3af'],
+  ['iron-stick', 'Iron stick', 'Stk', '#9ca3af'],
+  ['electronic-circuit', 'Electronic circuit', 'GC', '#22c55e'],
+  ['advanced-circuit', 'Advanced circuit', 'RC', '#ef4444'],
+  ['processing-unit', 'Processing unit', 'BC', '#3b82f6'],
+  ['engine-unit', 'Engine unit', 'Eng', '#78716c'],
+  ['electric-engine-unit', 'Electric engine unit', 'EEn', '#0ea5e9'],
+  ['flying-robot-frame', 'Flying robot frame', 'Frm', '#64748b'],
+  ['low-density-structure', 'Low density structure', 'LDS', '#eab308'],
+  ['rocket-fuel', 'Rocket fuel', 'RF', '#f43f5e'],
+  ['solid-fuel', 'Solid fuel', 'SF', '#57534e'],
+  ['uranium-235', 'Uranium-235', '235', '#84cc16'],
+  ['uranium-238', 'Uranium-238', '238', '#4d7c0f'],
+  ['uranium-fuel-cell', 'Uranium fuel cell', 'UFC', '#a3e635'],
+  ['automation-science-pack', 'Automation science pack', 'SP1', '#ef4444'],
+  ['logistic-science-pack', 'Logistic science pack', 'SP2', '#22c55e'],
+  ['military-science-pack', 'Military science pack', 'SPM', '#71717a'],
+  ['chemical-science-pack', 'Chemical science pack', 'SP3', '#38bdf8'],
+  ['production-science-pack', 'Production science pack', 'SP4', '#a855f7'],
+  ['utility-science-pack', 'Utility science pack', 'SP5', '#facc15'],
+  ['space-science-pack', 'Space science pack', 'SPS', '#f4f4f5'],
+  ['transport-belt', 'Transport belt', 'Blt', '#eab308'],
+  ['inserter', 'Inserter', 'Ins', '#eab308'],
+  ['assembling-machine-1', 'Assembling machine 1', 'AM1', '#a1a1aa'],
+  ['electric-mining-drill', 'Electric mining drill', 'Drl', '#3b82f6'],
+  ['stone-furnace', 'Stone furnace', 'Fur', '#a8a29e'],
+  ['pipe', 'Pipe', 'Pip', '#9ca3af'],
+  ['rail', 'Rail', 'Rl', '#78716c'],
+  ['firearm-magazine', 'Firearm magazine', 'Mag', '#eab308'],
+  ['piercing-rounds-magazine', 'Piercing rounds magazine', 'PRM', '#ef4444'],
+  ['grenade', 'Grenade', 'Gnd', '#4d7c0f'],
+  ['repair-pack', 'Repair pack', 'Rep', '#ef4444'],
+  ['construction-robot', 'Construction robot', 'CRb', '#f97316'],
+  ['logistic-robot', 'Logistic robot', 'LRb', '#a855f7'],
+  ['small-lamp', 'Small lamp', 'Lmp', '#fde68a'],
+  ['constant-combinator', 'Constant combinator', 'CC', '#94a3b8'],
+  ['arithmetic-combinator', 'Arithmetic combinator', 'AC', '#94a3b8'],
+  ['decider-combinator', 'Decider combinator', 'DC', '#94a3b8'],
+  ['selector-combinator', 'Selector combinator', 'SC', '#94a3b8'],
+  ['red-wire', 'Red wire', 'RW', '#ef4444'],
+  ['green-wire', 'Green wire', 'GW', '#22c55e'],
+  ['satellite', 'Satellite', 'Sat', '#e5e7eb']
 ];
 
-/**
- * Item weights in game units (1 kg = 1000, a rocket lifts 1 000 000), read from the base game's
- * item prototypes. Items without an explicit weight use the default; crafted items whose weight
- * the game derives from their recipe are approximated here.
- */
+/** Used for items the base game does not have (mods). */
 export const DEFAULT_ITEM_WEIGHT = 100;
+/** Weight a rocket can lift, in grams. */
 export const ROCKET_LIFT_WEIGHT = 1_000_000;
-export const ITEM_WEIGHTS: Record<string, number> = {
-  wood: 2000, coal: 2000, stone: 2000, 'iron-ore': 2000, 'copper-ore': 2000, 'uranium-ore': 5000,
-  'iron-plate': 1000, 'copper-plate': 1000, 'stone-brick': 2000, 'steel-plate': 2500,
-  'copper-cable': 250, 'iron-stick': 500, pipe: 5000, 'engine-unit': 2500, 'solid-fuel': 1000, 'rocket-fuel': 10000,
-  grenade: 10000, sulfur: 1000, 'plastic-bar': 500, explosives: 2000, 'low-density-structure': 5000,
-  'uranium-235': 50000, 'uranium-238': 50000, 'uranium-fuel-cell': 100000, 'firearm-magazine': 10000,
-  'piercing-rounds-magazine': 20000, 'automation-science-pack': 1000, 'logistic-science-pack': 1000,
-  'military-science-pack': 1000, 'chemical-science-pack': 1000, 'production-science-pack': 1000,
-  'utility-science-pack': 1000, 'space-science-pack': 1000, satellite: 1_000_000, roboport: 100000,
-  'selector-combinator': 20000, 'electric-furnace': 20000, 'bulk-inserter': 20000, 'express-transport-belt': 10000
-};
-
-export const ITEM_STACK_SIZES: Record<string, number> = Object.fromEntries(ITEMS.map((i) => [i[0], i[4]]));
+export const ITEM_STACK_SIZES: Record<string, number> = Object.fromEntries(Object.entries(ITEM_DATA).map(([n, d]) => [n, d[0]]));
+export const ITEM_WEIGHTS: Record<string, number> = Object.fromEntries(Object.entries(ITEM_DATA).map(([n, d]) => [n, d[1]]));
 
 const FLUIDS: [string, string, string, string][] = [
   ['water', 'Water', 'H₂O', '#0ea5e9'],

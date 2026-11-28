@@ -4,7 +4,7 @@
  *
  * Stimulus timing: a stimulus active at tick t is present on the network during tick t,
  * exactly like a constant combinator switched on at that tick. Combinators therefore see it
- * immediately and their reaction appears at t+1.
+ * immediately and their reaction appears at t+1. Lamp states are one tick behind the wire.
  */
 import { SignalID, SignalMap, createSignalMap, addKey, signalKey, getSignal } from '../types/signal.js';
 import { Comparator, evaluateComparator } from '../math/conditions.js';

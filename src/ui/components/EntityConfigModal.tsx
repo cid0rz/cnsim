@@ -434,9 +434,8 @@ const SelectorConfig: React.FC<{ c: SelectorCombinator; edit: Edit }> = ({ c, ed
             <SignalPicker value={p.time_day_tick_signal} onChange={(s) => edit(() => (p.time_day_tick_signal = s))} />
             <span className="text-zinc-400">day length</span>
             <SignalPicker value={p.time_day_length_signal} onChange={(s) => edit(() => (p.time_day_length_signal = s))} />
-            <NumberInput value={p.day_length ?? 25000} onChange={(n) => edit(() => (p.day_length = Math.max(1, n)))} className="w-24" />
-            <span className="text-zinc-400">ticks / day</span>
           </div>
+          <p className="text-zinc-500">The day comes from the planet; the simulator uses Nauvis (25 200 ticks).</p>
         </Box>
       )}
       {p.operation === 'quality-transfer' && (
@@ -485,7 +484,7 @@ const LampConfig: React.FC<{ lamp: SmallLamp; edit: Edit }> = ({ lamp, edit }) =
       }
     >
       <ConditionEditor cond={lamp.condition} edit={edit} />
-      <p className="text-zinc-500">The lamp reacts to the network in the same tick. An unwired lamp is always on.</p>
+      <p className="text-zinc-500">The lamp switches one tick after the network changes. An unwired lamp is always on.</p>
     </Box>
     <Box
       title="Colour"

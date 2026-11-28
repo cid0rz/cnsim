@@ -68,10 +68,10 @@ export const ENTITY_CATALOG: CatalogEntry[] = [
   E('solar-panel', 'Solar panel', 3, 3, 'power'),
   E('steam-engine', 'Steam engine', 3, 5, 'power', undefined, { rotatable: true }),
   E('steam-turbine', 'Steam turbine', 3, 5, 'power', undefined, { rotatable: true }),
-  E('boiler', 'Boiler', 3, 2, 'power', undefined, { rotatable: true }),
-  E('heat-exchanger', 'Heat exchanger', 3, 2, 'power', undefined, { rotatable: true }),
+  E('boiler', 'Boiler', 3, 2, 'power', 'Wire connection (Factorio 2.1)', { rotatable: true }),
+  E('heat-exchanger', 'Heat exchanger', 3, 2, 'power', 'Wire connection (Factorio 2.1)', { rotatable: true }),
   E('nuclear-reactor', 'Nuclear reactor', 5, 5, 'power', 'Read temperature / fuel', { style: 'machine' }),
-  E('heat-pipe', 'Heat pipe', 1, 1, 'power'),
+  E('heat-pipe', 'Heat pipe', 1, 1, 'power', 'Wire connection (Factorio 2.1)'),
 
   // ---- belts and inserters
   E('transport-belt', 'Transport belt', 1, 1, 'logistics', 'Read belt contents · enable', { rotatable: true, style: 'belt' }),
@@ -80,15 +80,15 @@ export const ENTITY_CATALOG: CatalogEntry[] = [
   E('underground-belt', 'Underground belt', 1, 1, 'logistics', undefined, { rotatable: true, style: 'belt' }),
   E('fast-underground-belt', 'Fast underground belt', 1, 1, 'logistics', undefined, { rotatable: true, style: 'belt' }),
   E('express-underground-belt', 'Express underground belt', 1, 1, 'logistics', undefined, { rotatable: true, style: 'belt' }),
-  E('splitter', 'Splitter', 2, 1, 'logistics', undefined, { rotatable: true, style: 'splitter' }),
-  E('fast-splitter', 'Fast splitter', 2, 1, 'logistics', undefined, { rotatable: true, style: 'splitter' }),
-  E('express-splitter', 'Express splitter', 2, 1, 'logistics', undefined, { rotatable: true, style: 'splitter' }),
+  E('splitter', 'Splitter', 2, 1, 'logistics', 'Wire connection (Factorio 2.1)', { rotatable: true, style: 'splitter' }),
+  E('fast-splitter', 'Fast splitter', 2, 1, 'logistics', 'Wire connection (Factorio 2.1)', { rotatable: true, style: 'splitter' }),
+  E('express-splitter', 'Express splitter', 2, 1, 'logistics', 'Wire connection (Factorio 2.1)', { rotatable: true, style: 'splitter' }),
   E('loader', 'Loader', 1, 2, 'logistics', 'Enable · set filters', { rotatable: true, style: 'belt' }),
   E('inserter', 'Inserter', 1, 1, 'logistics', 'Read hand · enable · set filter / stack size', { rotatable: true, style: 'inserter' }),
   E('long-handed-inserter', 'Long-handed inserter', 1, 1, 'logistics', 'Read hand · enable · set filter / stack size', { rotatable: true, style: 'inserter' }),
   E('fast-inserter', 'Fast inserter', 1, 1, 'logistics', 'Read hand · enable · set filter / stack size', { rotatable: true, style: 'inserter' }),
   E('bulk-inserter', 'Bulk inserter', 1, 1, 'logistics', 'Read hand · enable · set filter / stack size', { rotatable: true, style: 'inserter' }),
-  E('burner-inserter', 'Burner inserter', 1, 1, 'logistics', undefined, { rotatable: true, style: 'inserter' }),
+  E('burner-inserter', 'Burner inserter', 1, 1, 'logistics', 'Read hand · enable · set stack size', { rotatable: true, style: 'inserter' }),
   E('roboport', 'Roboport', 4, 4, 'logistics', 'Read logistic / robot network stats', { style: 'machine' }),
 
   // ---- production
@@ -103,7 +103,7 @@ export const ENTITY_CATALOG: CatalogEntry[] = [
   E('electric-furnace', 'Electric furnace', 3, 3, 'production', MACHINE_CN, { style: 'machine' }),
   E('lab', 'Lab', 3, 3, 'production', 'Enable', { style: 'machine' }),
   E('beacon', 'Beacon', 3, 3, 'production', undefined, { style: 'machine' }),
-  E('burner-mining-drill', 'Burner mining drill', 2, 2, 'production', undefined, { rotatable: true, style: 'machine' }),
+  E('burner-mining-drill', 'Burner mining drill', 2, 2, 'production', 'Read resources · enable', { rotatable: true, style: 'machine' }),
   E('electric-mining-drill', 'Electric mining drill', 3, 3, 'production', 'Read resources · enable', { rotatable: true, style: 'machine' }),
   E('pumpjack', 'Pumpjack', 3, 3, 'production', 'Read resources · enable', { rotatable: true, style: 'machine' }),
   E('rocket-silo', 'Rocket silo', 9, 9, 'production', 'Read contents · launch on condition', { style: 'machine' }),
@@ -121,10 +121,10 @@ export const ENTITY_CATALOG: CatalogEntry[] = [
 
   // ---- fluids
   E('pump', 'Pump', 1, 2, 'fluids', 'Enable', { rotatable: true, style: 'pipe' }),
-  E('offshore-pump', 'Offshore pump', 1, 2, 'fluids', 'Enable', { rotatable: true, style: 'pipe' }),
+  E('offshore-pump', 'Offshore pump', 1, 1, 'fluids', 'Enable', { rotatable: true, style: 'pipe' }),
   E('storage-tank', 'Storage tank', 3, 3, 'fluids', 'Read fluid level', { rotatable: true, style: 'tank' }),
-  E('pipe', 'Pipe', 1, 1, 'fluids', undefined, { style: 'pipe' }),
-  E('pipe-to-ground', 'Pipe to ground', 1, 1, 'fluids', undefined, { rotatable: true, style: 'pipe' }),
+  E('pipe', 'Pipe', 1, 1, 'fluids', 'Read contents · temperature', { style: 'pipe' }),
+  E('pipe-to-ground', 'Pipe to ground', 1, 1, 'fluids', 'Read contents · temperature', { rotatable: true, style: 'pipe' }),
 
   // ---- defence
   E('gun-turret', 'Gun turret', 2, 2, 'defense', 'Read ammo · enable', { style: 'turret' }),
@@ -132,7 +132,7 @@ export const ENTITY_CATALOG: CatalogEntry[] = [
   E('flamethrower-turret', 'Flamethrower turret', 2, 3, 'defense', 'Read ammo · enable', { rotatable: true, style: 'turret' }),
   E('artillery-turret', 'Artillery turret', 3, 3, 'defense', 'Read ammo · enable', { style: 'turret' }),
   E('stone-wall', 'Wall', 1, 1, 'defense', 'Open gate on a condition · read adjacent', { style: 'wall' }),
-  E('gate', 'Gate', 1, 1, 'defense', 'Open on a condition', { rotatable: true, style: 'wall' })
+  E('gate', 'Gate', 1, 1, 'defense', undefined, { rotatable: true, style: 'wall' })
 ];
 
 const BY_NAME = new Map(ENTITY_CATALOG.map((e) => [e.name, e]));
@@ -170,35 +170,40 @@ export interface ControlDef {
   /** control_behavior flag that turns the control on. */
   flag: string;
   label: string;
+  /** Signal the game assumes (and omits from blueprints) when none is chosen. */
+  defaultSignal?: { type: 'virtual'; name: string };
 }
 
 /** What the circuit condition of an entity means. */
 const ENABLE: Record<string, { kind: EnableKind; flag: string; label: string }> = {};
-const setEnable = (names: string[], kind: EnableKind, label: string, flag = 'circuit_enable_disable') =>
+const setEnable = (names: string[], kind: EnableKind, label: string, flag = 'circuit_enabled') =>
   names.forEach((n) => (ENABLE[n] = { kind, flag, label }));
 
 setEnable(
   [
     'transport-belt', 'fast-transport-belt', 'express-transport-belt', 'loader',
-    'inserter', 'long-handed-inserter', 'fast-inserter', 'bulk-inserter',
+    'inserter', 'burner-inserter', 'long-handed-inserter', 'fast-inserter', 'bulk-inserter',
     'pump', 'offshore-pump', 'lab', 'stone-furnace', 'steel-furnace', 'electric-furnace',
     'assembling-machine-1', 'assembling-machine-2', 'assembling-machine-3', 'chemical-plant', 'oil-refinery', 'centrifuge',
-    'electric-mining-drill', 'pumpjack', 'gun-turret', 'laser-turret', 'flamethrower-turret', 'artillery-turret', 'train-stop'
+    'electric-mining-drill', 'burner-mining-drill', 'pumpjack', 'gun-turret', 'laser-turret', 'flamethrower-turret', 'artillery-turret', 'train-stop'
   ],
   'enable',
   'Enabled'
 );
 setEnable(['rail-signal', 'rail-chain-signal'], 'close', 'Signal closed', 'circuit_close_signal');
-setEnable(['stone-wall', 'gate'], 'open', 'Gate open', 'circuit_open_gate');
+setEnable(['stone-wall'], 'open', 'Gate open', 'circuit_open_gate');
 setEnable(['power-switch'], 'switch', 'Switch on');
 
 export function enableBehavior(name: string) {
   return ENABLE[name];
 }
 
-const INSERTER_CONTROLS: ControlDef[] = [{ field: 'stack_control_input_signal', flag: 'circuit_set_stack_size', label: 'Stack size' }];
+const INSERTER_CONTROLS: ControlDef[] = [
+  { field: 'stack_control_input_signal', flag: 'circuit_set_stack_size', label: 'Stack size', defaultSignal: { type: 'virtual', name: 'signal-S' } }
+];
 const CONTROLS: Record<string, ControlDef[]> = {
   inserter: INSERTER_CONTROLS,
+  'burner-inserter': INSERTER_CONTROLS,
   'long-handed-inserter': INSERTER_CONTROLS,
   'fast-inserter': INSERTER_CONTROLS,
   'bulk-inserter': INSERTER_CONTROLS,

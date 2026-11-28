@@ -8,7 +8,7 @@ import { GenericEntity } from '../core/entities/passive.js';
 
 export interface TestReport {
   passed: boolean;
-  /** Ticks between an input change and the first visible reaction of an output fixture (worst case). */
+  /** Ticks the circuit takes to carry an input change to an output fixture (worst case). */
   latency?: { worst: number; best: number; samples: number };
   /** Human-readable log of each check. */
   log: { ok: boolean; text: string }[];
@@ -30,20 +30,22 @@ export interface PuzzleLevel {
 export class Tester {
   public log: { ok: boolean; text: string }[] = [];
   private failed = false;
-  /** Reaction times (ticks) measured between an input change and the first change on an output fixture. */
+  /** Reaction times (ticks) measured between an input change and the signals changing an output fixture. */
   public latencies: number[] = [];
   private pendingSince: number | null = null;
   private lastPrint = '';
   constructor(public world: SimulationWorld) {}
 
-  /** Observable state of every locked sink fixture (lamps and what pole/stop-like fixtures receive). */
+  /**
+   * What the circuit delivers to every locked sink fixture. A lamp's own one-tick delay is left
+   * out, so the reaction time counts only what the player's circuit adds.
+   */
   private fingerprint(): string {
     const parts: string[] = [];
     for (const e of this.world.entities.values()) {
       if (!e.locked || e.isStaticSource) continue;
-      if (e instanceof SmallLamp) parts.push(`${e.id}:${e.isActive}:${e.activeColor}`);
-      else parts.push(`${e.id}:${JSON.stringify(this.world.getEntityInput(e.id))}`);
-      if (e instanceof GenericEntity) parts.push(`${e.conditionMet}:${JSON.stringify(e.controlValues)}`);
+      const input = this.world.getEntityInput(e.id);
+      parts.push(`${e.id}:${e instanceof SmallLamp ? e.stateFor(input) : JSON.stringify(input)}`);
     }
     return parts.join('|');
   }
@@ -53,7 +55,7 @@ export class Tester {
   private endInputChange() {
     const now = this.fingerprint();
     if (now !== this.lastPrint) {
-      this.latencies.push(0); // reacts in the same tick (direct wire to a sink)
+      this.latencies.push(0); // direct wire from the input to the fixture
       this.pendingSince = null;
     } else {
       this.pendingSince = this.world.currentTick;
