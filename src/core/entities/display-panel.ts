@@ -1,5 +1,6 @@
-import { BaseEntity, Direction, SimulationContext } from './base-entity.js';
+import { BaseEntity, Direction, SimulationContext, StatusAspect, StatusValue } from './base-entity.js';
 import { SignalID, getSignal } from '../types/signal.js';
+import { signalDisplay } from '../types/signal-catalog.js';
 import type { LiveEntity } from '../live.js';
 import { CircuitCondition, evaluateCircuitCondition } from '../math/conditions.js';
 
@@ -23,6 +24,8 @@ export class DisplayPanel extends BaseEntity {
   public shownText = '';
   public shownIcon?: SignalID;
   public shownValue?: number;
+  /** Which message is shown, counted from 1; 0 for none of them. */
+  public shownMessage = 0;
 
   constructor(id: number, position: { x: number; y: number }, direction: Direction = 0, messages?: DisplayMessage[]) {
     super(id, 'display-panel', position, direction);
@@ -42,6 +45,7 @@ export class DisplayPanel extends BaseEntity {
     else msg = { text: this.staticText, icon: this.staticIcon };
     this.shownText = msg?.text ?? '';
     this.shownIcon = msg?.icon;
+    this.shownMessage = msg ? this.messages.indexOf(msg) + 1 : 0;
   }
 
   public updateView(ctx: SimulationContext): void {
@@ -53,17 +57,27 @@ export class DisplayPanel extends BaseEntity {
     // the game names only the icon: take its signal type from the matching message
     const known = [...this.messages.map((m) => m.icon), this.staticIcon].find((i) => i?.name === sample.icon?.name);
     this.shownIcon = sample.icon ? known ?? sample.icon : undefined;
+    this.shownMessage = this.messages.findIndex((m) => m.text === this.shownText && m.icon?.name === this.shownIcon?.name) + 1;
     this.updateView(ctx);
   }
 
   public saveState(): unknown {
-    return { t: this.shownText, i: this.shownIcon, v: this.shownValue };
+    return { t: this.shownText, i: this.shownIcon, v: this.shownValue, m: this.shownMessage };
   }
   public loadState(s: any): void {
     if (!s) return;
     this.shownText = s.t;
     this.shownIcon = s.i;
     this.shownValue = s.v;
+    this.shownMessage = s.m ?? 0;
+  }
+
+  public statusAspects(): StatusAspect[] {
+    return this.messages.length ? [{ key: 'message', label: 'Shown message' }] : [];
+  }
+  public statusFrom(state: any, key: string): StatusValue | undefined {
+    if (key !== 'message' || !state) return undefined;
+    return { value: state.m ?? 0, text: state.t || (state.i ? signalDisplay(state.i).label : 'blank') };
   }
 
   public summary(): string {

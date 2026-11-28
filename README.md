@@ -27,7 +27,8 @@ npm run game-test   # compare the simulator with your installed game (see below)
   - The inspector shows the red/green network for every terminal and the combinator's own output.
   - Hovering a wire or terminal shows a tooltip for that network.
   - Alt mode (Tab) shows each entity's settings and outputs on the board.
-  - The logic analyzer plots the signals you probe: one signal, or a whole pin (every signal it carries, even if it carries none yet). You can set a breakpoint per probe and click the plot to rewind to that tick.
+  - The logic analyzer plots what you probe: one signal, a whole pin (every signal it carries, even if it carries none yet), or a status that follows the circuit, in challenge fixtures too: a lamp (on or off, with its colour), an enable / close / open condition, a train limit, priority or stack size set by signal, or a display panel's message. You can set a breakpoint per probe and click the plot to rewind to that tick.
+  - Each trace keeps the widest range it has had, so it does not move when a large or negative value leaves the window or returns. **Fit scales** fits the traces to the window again.
   - Drag the analyzer's top edge to make it taller. **Record** writes the probes down tick by tick, in the order things happen, until **Stop & save** downloads them as CSV.
   - The right-hand panel folds away to the side.
 - **Test bench:** test cases with ⚡ stimuli (inject signals into any red/green pin, wired or not, from tick A to B or as a repeating pulse) and ✓ checks (a pin's wire value, an entity's own output, or a lamp's state, at a tick or over a tick range). Run cases headlessly with a pass/fail report showing the first failing tick, or watch them live on the board with the debugger. Test cases are saved with the board but are not exported to Factorio.

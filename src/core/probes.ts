@@ -8,8 +8,13 @@ export interface Probe {
   connectorId: number;
   /** Unset: the whole pin, every signal it carries. */
   signal?: SignalID;
-  /** 'network': value on the wire network at that connector; 'output': the entity's own output. */
-  mode: 'network' | 'output';
+  /**
+   * 'network': value on the wire network at that connector; 'output': the entity's own output;
+   * 'status': a state of the entity that follows the circuit (lit, enabled...), with connectorId 0.
+   */
+  mode: 'network' | 'output' | 'status';
+  /** For mode 'status': which state (BaseEntity.statusAspects). */
+  status?: string;
   color: string;
   breakpoint?: { enabled: boolean; comparator: Comparator; value: number };
 }

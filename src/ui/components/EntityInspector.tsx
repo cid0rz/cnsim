@@ -20,6 +20,8 @@ interface Props {
   tick: number;
   /** Without a signal the whole pin is plotted. */
   onProbe: (entityId: number, connectorId: number, signal: SignalID | undefined, mode: 'network' | 'output') => void;
+  /** Plot a state of the entity that follows the circuit (lit, enabled...). */
+  onProbeStatus: (entityId: number, status: string) => void;
   /** Add a ⚡ stimulus / ✓ check for a pin (or the lamp) to the active test case. */
   onStimulus: (entityId: number, connectorId: number) => void;
   onCheck: (entityId: number, connectorId: number, mode: 'network' | 'lamp') => void;
@@ -54,7 +56,7 @@ const SignalTable: React.FC<{ signals: SignalMap; onProbe?: (s: SignalID) => voi
   );
 };
 
-export const EntityInspector: React.FC<Props> = ({ world, entityId, tick, onProbe, onEdit, onRotate, onDelete, onStimulus, onCheck }) => {
+export const EntityInspector: React.FC<Props> = ({ world, entityId, tick, onProbe, onProbeStatus, onEdit, onRotate, onDelete, onStimulus, onCheck }) => {
   const entity: BaseEntity | undefined = entityId !== null ? world.getEntity(entityId) : undefined;
   if (!entity) {
     return (
@@ -65,8 +67,8 @@ export const EntityInspector: React.FC<Props> = ({ world, entityId, tick, onProb
         <p>Click an entity to inspect the live signals on each of its red/green connections.</p>
         <p>Hover a wire or terminal on the board for a quick look at its network.</p>
         <p>
-          Click <LineChart className="inline w-3 h-3 text-amber-400" /> next to a pin (all it carries) or next to one signal to plot it in the logic
-          analyzer, where you can also set breakpoints.
+          Click <LineChart className="inline w-3 h-3 text-amber-400" /> next to a pin (all it carries), one signal, or a status (lamp, enable
+          condition...) to plot it in the logic analyzer, where you can also set breakpoints.
         </p>
       </div>
     );
@@ -139,6 +141,21 @@ export const EntityInspector: React.FC<Props> = ({ world, entityId, tick, onProb
         )}
       </div>
 
+      {entity.statusAspects().length > 0 && (
+        <Section title="Status (follows the circuit)">
+          {entity.statusAspects().map((aspect) => {
+            const now = entity.currentStatus(aspect.key);
+            return (
+              <div key={aspect.key} className="flex items-center gap-1.5 px-3 py-0.5 text-[11px]">
+                {now?.color && <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: now.color }} />}
+                <span className="flex-1 truncate text-zinc-300">{aspect.label}</span>
+                <span className="font-mono text-zinc-100 truncate max-w-32">{now?.text ?? '—'}</span>
+                <PlotButton title={`Plot “${aspect.label}” in the logic analyzer`} onClick={() => onProbeStatus(entity.id, aspect.key)} />
+              </div>
+            );
+          })}
+        </Section>
+      )}
       {entity instanceof CombinatorBase && (
         <Section title="Own output (on the wire now)" action={<PlotButton title="Plot this output in the logic analyzer" onClick={() => onProbe(entity.id, 3, undefined, 'output')} />}>
           <SignalTable signals={entity.currentOutput()} empty="outputs nothing" onProbe={(s) => onProbe(entity.id, 3, s, 'output')} />

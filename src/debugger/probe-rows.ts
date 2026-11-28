@@ -9,7 +9,7 @@ export const PIN_ROW_LIMIT = 12;
 export interface ProbeRow {
   id: string;
   probe: Probe;
-  /** Unset while a watched pin has carried nothing. */
+  /** Unset for a status probe, and while a watched pin has carried nothing. */
   signal?: SignalID;
   /** Place of this row among the rows of its probe. */
   index: number;
@@ -23,15 +23,18 @@ export function probeSignals(world: SimulationWorld, p: Probe, s: WorldSnapshot)
 }
 
 export function sampleRow(world: SimulationWorld, row: ProbeRow, s: WorldSnapshot): number {
+  const p = row.probe;
+  if (p.mode === 'status') return world.sampleStatus(s, p.entityId, p.status!)?.value ?? 0;
   return row.signal ? getSignal(probeSignals(world, row.probe, s), row.signal) : 0;
 }
 
 /**
- * A probe of one signal is one row. A probe of a whole pin gets a row for every signal the pin
+ * A status probe or a probe of one signal is one row. A probe of a whole pin gets a row for every signal the pin
  * carried during `snapshots`, in the game's signal order, and one empty row while it carried none.
  */
 export function probeRows(world: SimulationWorld, probes: Probe[], snapshots: readonly WorldSnapshot[]): ProbeRow[] {
   return probes.flatMap((probe) => {
+    if (probe.mode === 'status') return [{ id: probe.id, probe, index: 0, hidden: 0 }];
     if (probe.signal) return [{ id: probe.id, probe, signal: probe.signal, index: 0, hidden: 0 }];
     const seen = new Set<string>();
     for (const s of snapshots) for (const key in probeSignals(world, probe, s)) seen.add(key);

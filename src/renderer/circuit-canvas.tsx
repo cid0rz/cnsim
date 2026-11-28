@@ -412,6 +412,16 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
     probes.forEach((p) => {
       const e = world.getEntity(p.entityId);
       if (!e) return;
+      if (p.mode === 'status') {
+        // the state of the whole entity: a frame around it
+        const b = bounds(e);
+        const from = toScreen(b.x0, b.y0);
+        ctx.strokeStyle = p.color;
+        ctx.lineWidth = 2;
+        roundRect(ctx, from.x - 3, from.y - 3, (b.x1 - b.x0) * z + 6, (b.y1 - b.y0) * z + 6, 6);
+        ctx.stroke();
+        return;
+      }
       const t = pinPosition(e, p.connectorId);
       if (!t) return;
       const s = toScreen(t.x, t.y);

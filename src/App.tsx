@@ -272,13 +272,14 @@ export const App: React.FC = () => {
   // ---------------------------------------------------------------- breakpoints follow probes
   useEffect(() => {
     world.breakpoints = probes
-      .filter((p): p is Probe & { signal: SignalID } => !!p.breakpoint?.enabled && !!p.signal)
+      .filter((p) => !!p.breakpoint?.enabled && (!!p.signal || p.mode === 'status'))
       .map((p) => ({
         id: p.id,
         entityId: p.entityId,
         connectorId: p.connectorId,
         signal: p.signal,
         mode: p.mode,
+        status: p.status,
         comparator: p.breakpoint!.comparator,
         value: p.breakpoint!.value,
         enabled: true
@@ -303,7 +304,7 @@ export const App: React.FC = () => {
         if (r.breakpoint) {
           setPlaying(false);
           const bp = r.breakpoint;
-          showToast(`Breakpoint hit at tick ${world.currentTick}: ${bp.signal.name} ${bp.comparator} ${bp.value}`, 'bp');
+          showToast(`Breakpoint hit at tick ${world.currentTick}: ${world.describeBreakpoint(bp)}`, 'bp');
           rerender();
           return;
         }
@@ -418,12 +419,12 @@ export const App: React.FC = () => {
     setEditingId(null);
   };
   /** Without a signal the whole pin is plotted. */
-  const addProbe = (entityId: number, connectorId: number, signal: SignalID | undefined, mode: 'network' | 'output') => {
+  const addProbe = (entityId: number, connectorId: number, signal: SignalID | undefined, mode: Probe['mode'], status?: string) => {
     const key = (s?: SignalID) => (s ? signalKey(s) : '');
     setProbes((ps) => {
-      if (ps.some((p) => p.entityId === entityId && p.connectorId === connectorId && p.mode === mode && key(p.signal) === key(signal))) return ps;
+      if (ps.some((p) => p.entityId === entityId && p.connectorId === connectorId && p.mode === mode && p.status === status && key(p.signal) === key(signal))) return ps;
       const color = TRACE_COLORS[ps.length % TRACE_COLORS.length];
-      return [...ps, { id: `p${Date.now()}${Math.random()}`, entityId, connectorId, signal, mode, color }];
+      return [...ps, { id: `p${Date.now()}${Math.random()}`, entityId, connectorId, signal, mode, status, color }];
     });
     setScopeOpen(true);
   };
@@ -482,7 +483,7 @@ export const App: React.FC = () => {
     live.started = true;
     const { breakpoint } = world.applyLiveFrame(frameFromGame(frame));
     if (breakpoint && !live.hit) {
-      showToast(`Breakpoint hit at game tick ${frame.tick}: ${breakpoint.signal.name} ${breakpoint.comparator} ${breakpoint.value}`, 'bp');
+      showToast(`Breakpoint hit at game tick ${frame.tick}: ${world.describeBreakpoint(breakpoint)}`, 'bp');
       if (pauseOnBreakpoint && !frame.paused) askGame({ t: 'pause' });
     }
     live.hit = !!breakpoint;
@@ -873,6 +874,7 @@ export const App: React.FC = () => {
                 entityId={selectedId}
                 tick={tick}
                 onProbe={addProbe}
+                onProbeStatus={(id, status) => addProbe(id, 0, undefined, 'status', status)}
                 onEdit={openEditor}
                 onRotate={(id) => rotate(id)}
                 onDelete={remove}

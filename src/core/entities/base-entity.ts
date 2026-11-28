@@ -48,6 +48,22 @@ export type EntityKind =
   | 'radar'
   | 'generic';
 
+/** A state of an entity that follows the circuit network: lit, enabled, a train limit... */
+export interface StatusAspect {
+  key: string;
+  label: string;
+  /** Only ever 0 or 1. */
+  digital?: boolean;
+}
+
+export interface StatusValue {
+  /** What is plotted, compared by breakpoints and recorded. */
+  value: number;
+  /** What is shown: "on", "red", a panel's message... */
+  text: string;
+  color?: string;
+}
+
 export abstract class BaseEntity {
   public customName?: string;
   /** Quality of the entity itself; undefined means normal. */
@@ -170,6 +186,19 @@ export abstract class BaseEntity {
     return undefined;
   }
   public loadState(_state: unknown): void {}
+
+  /** The states of the entity that follow the circuit network, as the analyzer can plot them. */
+  public statusAspects(): StatusAspect[] {
+    return [];
+  }
+  /** One of those states as `saveState` recorded it; undefined when there is nothing recorded. */
+  public statusFrom(_state: unknown, _key: string): StatusValue | undefined {
+    return undefined;
+  }
+  /** One of those states now. */
+  public currentStatus(key: string): StatusValue | undefined {
+    return this.statusFrom(this.saveState(), key);
+  }
 
   /** Human readable one-line summary of the configuration (alt-mode). */
   public summary(): string {

@@ -48,7 +48,7 @@ function readProbes(raw: unknown, world: SimulationWorld): Probe[] {
       typeof p.id === 'string' &&
       typeof p.color === 'string' &&
       Number.isInteger(p.connectorId) &&
-      (p.mode === 'network' || p.mode === 'output') &&
+      (p.mode === 'network' || p.mode === 'output' || (p.mode === 'status' && typeof p.status === 'string')) &&
       (p.signal === undefined || typeof p.signal?.name === 'string') &&
       !!world.getEntity(p.entityId as number)
   );

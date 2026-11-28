@@ -1,4 +1,4 @@
-import { BaseEntity, SimulationContext } from '../entities/base-entity.js';
+import { BaseEntity, SimulationContext, StatusValue } from '../entities/base-entity.js';
 import { StorageChest } from '../entities/storage-chest.js';
 import { Radar } from '../entities/passive.js';
 import { WireNetworkGraph, WireConnection, makeNodeKey, parseNodeKey } from '../graph/wire-network.js';
@@ -24,12 +24,15 @@ export interface Breakpoint {
   id: string;
   entityId: number;
   connectorId: number;
-  signal: SignalID;
+  /** The signal watched; unused for a status breakpoint. */
+  signal?: SignalID;
   comparator: Comparator;
   value: number;
   enabled: boolean;
-  /** 'network' (default): value on the wire; 'output': the entity's own output. */
-  mode?: 'network' | 'output';
+  /** 'network' (default): value on the wire; 'output': the entity's own output; 'status': a state. */
+  mode?: 'network' | 'output' | 'status';
+  /** For mode 'status': which state of the entity (BaseEntity.statusAspects). */
+  status?: string;
 }
 
 export interface StepResult {
@@ -402,6 +405,11 @@ export class SimulationWorld {
     return snapshot.outputs.get(entityId)?.get(connectorId) ?? EMPTY;
   }
 
+  /** A state of an entity (lit, enabled...) at a past snapshot. */
+  public sampleStatus(snapshot: WorldSnapshot, entityId: number, key: string): StatusValue | undefined {
+    return this.entities.get(entityId)?.statusFrom(snapshot.states.get(entityId), key);
+  }
+
   // ------------------------------------------------------------------ live view of the game
 
   /**
@@ -455,14 +463,30 @@ export class SimulationWorld {
   private checkBreakpoints(): Breakpoint | undefined {
     for (const bp of this.breakpoints) {
       if (!bp.enabled) continue;
-      const src =
-        bp.mode === 'output'
-          ? this.entities.get(bp.entityId)?.getActiveOutputSignals(bp.connectorId) ?? EMPTY
-          : this.getNetworkSignals(bp.entityId, bp.connectorId);
-      const v = getSignal(src, bp.signal);
-      if (evaluateComparator(v, bp.comparator, bp.value)) return bp;
+      const v = this.watchedValue(bp);
+      if (v !== undefined && evaluateComparator(v, bp.comparator, bp.value)) return bp;
     }
     return undefined;
+  }
+
+  private watchedValue(bp: Breakpoint): number | undefined {
+    if (bp.mode === 'status') return this.entities.get(bp.entityId)?.currentStatus(bp.status ?? '')?.value;
+    if (!bp.signal) return undefined;
+    const src =
+      bp.mode === 'output'
+        ? this.entities.get(bp.entityId)?.getActiveOutputSignals(bp.connectorId) ?? EMPTY
+        : this.getNetworkSignals(bp.entityId, bp.connectorId);
+    return getSignal(src, bp.signal);
+  }
+
+  /** The condition of a breakpoint in words. */
+  public describeBreakpoint(bp: Breakpoint): string {
+    let what = bp.signal?.name ?? '';
+    if (bp.mode === 'status') {
+      const label = this.entities.get(bp.entityId)?.statusAspects().find((a) => a.key === bp.status)?.label ?? bp.status;
+      what = `${label} of #${bp.entityId}`;
+    }
+    return `${what} ${bp.comparator} ${bp.value}`;
   }
 
   // ------------------------------------------------------------------ blueprints

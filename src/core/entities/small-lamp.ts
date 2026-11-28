@@ -1,4 +1,4 @@
-import { BaseEntity, Direction, SimulationContext, sigLabel } from './base-entity.js';
+import { BaseEntity, Direction, SimulationContext, StatusAspect, StatusValue, sigLabel } from './base-entity.js';
 import { SignalID, SignalMap, getSignal } from '../types/signal.js';
 import type { LiveEntity } from '../live.js';
 import { CircuitCondition, evaluateCircuitCondition } from '../math/conditions.js';
@@ -100,6 +100,19 @@ export class SmallLamp extends BaseEntity {
     if (!s) return;
     this.isActive = s.a;
     this.activeColor = s.c;
+  }
+
+  public statusAspects(): StatusAspect[] {
+    return [{ key: 'lit', label: 'Lamp', digital: true }];
+  }
+  public statusFrom(state: any, key: string): StatusValue | undefined {
+    if (key !== 'lit' || !state) return undefined;
+    if (!state.a) return { value: 0, text: 'off' };
+    const color: string = this.useColors ? state.c : DEFAULT_LAMP_COLOR;
+    // a lamp that shows colours is described by the one it has
+    const named = LAMP_COLOR_SIGNALS.find((c) => c.css === color)?.name.replace('signal-', '');
+    const text = !this.useColors || color === DEFAULT_LAMP_COLOR ? 'on' : named ?? color;
+    return { value: 1, text, color };
   }
 
   public summary(): string {

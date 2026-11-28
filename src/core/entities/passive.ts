@@ -1,4 +1,4 @@
-import { BaseEntity, Direction } from './base-entity.js';
+import { BaseEntity, Direction, StatusAspect, StatusValue } from './base-entity.js';
 import { catalogEntry, controlsFor, enableBehavior } from '../entity-catalog.js';
 import { SimulationContext } from './base-entity.js';
 import { SignalID, SignalMap, createSignalMap, addKey, signalKey, getSignal } from '../types/signal.js';
@@ -101,6 +101,21 @@ export class GenericEntity extends BaseEntity {
     if (!s) return;
     this.conditionMet = s.c;
     this.controlValues = { ...s.v };
+  }
+
+  public statusAspects(): StatusAspect[] {
+    const out: StatusAspect[] = [];
+    const eb = enableBehavior(this.name);
+    if (eb && this.useCondition) out.push({ key: 'enabled', label: eb.label, digital: true });
+    for (const c of controlsFor(this.name)) if (this.controlFlags[c.field]) out.push({ key: c.field, label: c.label });
+    return out;
+  }
+  public statusFrom(state: any, key: string): StatusValue | undefined {
+    if (!state) return undefined;
+    if (key === 'enabled') return { value: state.c ? 1 : 0, text: state.c ? 'yes' : 'no' };
+    if (!controlsFor(this.name).some((c) => c.field === key)) return undefined;
+    const v: number | undefined = state.v?.[key];
+    return { value: v ?? 0, text: v === undefined ? '—' : String(v) };
   }
 
   public resetSimulationState(): void {
