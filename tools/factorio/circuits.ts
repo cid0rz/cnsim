@@ -1,5 +1,5 @@
 import { SimulationWorld } from '../../src/core/engine/simulation-world.js';
-import { Builder, V, I, EACH, ANYTHING } from '../../src/minigame/builder.js';
+import { Builder, V, I, EACH, ANYTHING, EVERYTHING } from '../../src/minigame/builder.js';
 import { INGAME_TESTS } from '../../src/minigame/ingame-tests.js';
 import { EXAMPLES } from '../../src/minigame/examples.js';
 import { PUZZLE_LEVELS, setupLevel } from '../../src/minigame/puzzle-definitions.js';
@@ -8,8 +8,10 @@ import { LAMP_COLOR_SIGNALS } from '../../src/core/entities/small-lamp.js';
 import { SignalID } from '../../src/core/types/signal.js';
 import { BaseEntity } from '../../src/core/entities/base-entity.js';
 import { SelectorParameters } from '../../src/core/entities/selector-combinator.js';
-import { DeciderParameters } from '../../src/core/entities/decider-combinator.js';
-import { ENTITY_CATALOG, enableBehavior } from '../../src/core/entity-catalog.js';
+import { DeciderParameters, DeciderOutput } from '../../src/core/entities/decider-combinator.js';
+import { Comparator } from '../../src/core/math/conditions.js';
+import { createEntity } from '../../src/core/entities/factory.js';
+import { ENTITY_CATALOG, enableBehavior, wireSelection } from '../../src/core/entity-catalog.js';
 import { footprintFor } from '../../src/core/geometry.js';
 import { CompareOptions } from './compare.js';
 
@@ -332,4 +334,172 @@ const enableConditions: GameCircuit = {
 // (train stops snap to the rail grid; the in-game tests cover them)
 const NEEDS_SPECIAL_GROUND = /drill|pumpjack|offshore-pump|crusher|agricultural-tower|train-stop/;
 
-export const GAME_CIRCUITS: GameCircuit[] = [...inGame, ...examples, ...challenges, ...targeted, enableConditions, ...quality];
+// ---- Factorio 2.1 --------------------------------------------------------------------------------
+
+const INPUTS: [SignalID, number][] = [[V('A'), 10], [V('B'), 3], [V('C'), 20], [I('iron-plate'), 7]];
+
+/** One source feeding a grid of combinators, each with a probe lamp. */
+function deciderBank(variants: DeciderParameters[], inputs = INPUTS) {
+  return () =>
+    world((b) => {
+      let previous: BaseEntity = b.constant(0, 0, inputs);
+      variants.forEach((params, i) => {
+        const x = 2 + (i % 5) * 4;
+        const y = 2 + Math.floor(i / 5) * 3;
+        const d = b.decider(x, y, params, { dir: 8 });
+        const lamp = b.lamp(x + 1, y + 1);
+        lamp.circuitEnableDisable = false;
+        const from = i > 0 && i % 5 === 0 ? b.world.getEntity(d.id - 10)! : previous;
+        b.wire('red', from, d, from.isCombinator ? 'input' : 'io', 'input').wire('red', d, lamp);
+        previous = d;
+      });
+    });
+}
+
+const copy = (signal: SignalID) => ({ signal, copy_count_from_input: true });
+const one = (signal: SignalID) => ({ signal, copy_count_from_input: false, constant: 1 });
+const when = (signal: SignalID, comparator: Comparator, constant: number, outputs: DeciderOutput[], else_outputs: DeciderOutput[]): DeciderParameters => ({
+  conditions: [{ first_signal: signal, comparator, constant }],
+  outputs,
+  else_outputs
+});
+
+const version21: GameCircuit[] = (
+  [
+    {
+      name: 'decider else outputs',
+      build: deciderBank([
+        when(V('A'), '>', 5, [one(V('Y'))], [one(V('N'))]),
+        when(V('A'), '<', 5, [one(V('Y'))], [one(V('N'))]),
+        when(V('A'), '<', 5, [copy(V('A'))], [copy(V('C')), one(V('N')), copy(V('Z'))]),
+        when(V('A'), '<', 5, [], [copy(EVERYTHING)]),
+        when(V('A'), '<', 5, [], [copy(ANYTHING)]),
+        when(V('A'), '<', 5, [], [one(EVERYTHING)]),
+        when(ANYTHING, '>', 15, [copy(ANYTHING)], [one(V('N'))]),
+        when(EVERYTHING, '>', 5, [copy(EVERYTHING)], [copy(V('A'))]),
+        { conditions: [], outputs: [one(V('Y'))], else_outputs: [one(V('N'))] }
+      ])
+    },
+    {
+      name: 'decider else outputs with Each',
+      build: deciderBank([
+        when(EACH, '>', 5, [copy(EACH)], [copy(EACH)]),
+        when(EACH, '>', 5, [copy(EACH)], [one(EACH)]),
+        when(EACH, '>', 5, [one(V('Y'))], [one(V('N'))]),
+        when(EACH, '>', 5, [copy(V('Y'))], [copy(V('N'))]),
+        when(EACH, '>', 5, [copy(EACH)], [copy(ANYTHING)]),
+        when(EACH, '>', 5, [copy(ANYTHING)], [copy(EACH)]),
+        when(EACH, '>', 5, [], [copy(EACH)]),
+        when(EACH, '>', 500, [copy(EACH)], [copy(V('S'))]),
+        when(EACH, '>', 5, [copy(V('S'))], [copy(EACH)])
+      ])
+    },
+    {
+      name: 'selector index comparator',
+      build: selectorBank(
+        [
+          ...(['=', '≠', '<', '≤', '>', '≥'] as const).flatMap((index_comparator) =>
+            [true, false].map((select_max) => ({ operation: 'select' as const, index_comparator, index_constant: 2, select_max }))
+          ),
+          { operation: 'select', index_comparator: '<', index_constant: 0 },
+          { operation: 'select', index_comparator: '>', index_constant: -1 },
+          { operation: 'select', index_comparator: '<', index_signal: V('B') },
+          { operation: 'select', index_signal: V('B') },
+          { operation: 'select', index_signal: V('Z'), index_constant: 1 }
+        ],
+        [...INPUTS, [V('D'), 3]]
+      )
+    },
+    {
+      name: 'selector with a single input, or only the index',
+      build: selectorBank(
+        [
+          { operation: 'select' },
+          { operation: 'select', index_constant: 5 },
+          { operation: 'select', index_comparator: '>', index_constant: 0 },
+          { operation: 'select', index_signal: V('I') },
+          { operation: 'select', index_signal: V('I'), index_comparator: '≤' },
+          { operation: 'select', index_signal: V('A') }
+        ],
+        [[V('A'), 10], [V('I'), 1]]
+      )
+    },
+    {
+      name: 'wire selection: lamps and conditions',
+      ticks: 5,
+      build: () =>
+        world((b) => {
+          const red = b.constant(0, 0, [[V('A'), 10], [V('red'), 1]]);
+          const green = b.constant(0, 2, [[V('B'), 5], [V('blue'), 1]]);
+          const selections = [undefined, { red: false, green: true }, { red: true, green: false }, { red: false, green: false }];
+          let previous: [BaseEntity, BaseEntity] = [red, green];
+          selections.forEach((inputNetworks, i) => {
+            const lamp = b.lamp(2 + i, 1, { first_signal: V('B'), comparator: '>', constant: 0 }, { colors: true });
+            const belt = b.generic(2 + i, 3, 'transport-belt', {
+              setup: (g) => {
+                g.useCondition = true;
+                g.condition = { first_signal: V('B'), comparator: '>', constant: 0 };
+                g.inputNetworks = inputNetworks;
+              }
+            });
+            lamp.inputNetworks = inputNetworks;
+            b.wire('red', previous[0], lamp).wire('green', previous[1], lamp).wire('red', lamp, belt).wire('green', lamp, belt);
+            previous = [lamp, lamp];
+          });
+        })
+    },
+    {
+      name: 'wire selection: chest contents',
+      ticks: 5,
+      build: () =>
+        world((b) => {
+          [undefined, { red: false, green: true }, { red: true, green: false }, { red: false, green: false }].forEach((outputNetworks, i) => {
+            for (const [row, name] of ['steel-chest', 'requester-chest'].entries()) {
+              const chest = b.chest(i * 3, row * 4, [[I('coal'), 3]]);
+              chest.name = name;
+              chest.outputNetworks = outputNetworks;
+              chest.commitOutputs();
+              const left = b.pole(i * 3, row * 4 + 2);
+              const right = b.pole(i * 3 + 1, row * 4 + 2);
+              b.wire('red', chest, left).wire('green', chest, right);
+            }
+          });
+        })
+    },
+    {
+      name: 'wall gate setting, on by default',
+      ticks: 0,
+      build: () =>
+        world((b) => {
+          const c = b.constant(0, 0, [[V('A'), 1]]);
+          const standard = b.generic(2, 0, 'stone-wall', { setup: (g) => (g.condition = { first_signal: V('A'), comparator: '>', constant: 0 }) });
+          const off = b.generic(3, 0, 'stone-wall', { setup: (g) => (g.useCondition = false) });
+          b.wire('red', c, standard).wire('red', standard, off);
+        })
+    },
+    {
+      name: 'wire selection is kept by every entity that offers it',
+      ticks: 0,
+      build: () =>
+        world((b) => {
+          let x = 0;
+          for (const entry of ENTITY_CATALOG) {
+            const select = wireSelection(entry.name);
+            if ((!select.input && !select.output) || NEEDS_SPECIAL_GROUND_21.test(entry.name)) continue;
+            const f = footprintFor(entry.name, 0);
+            // rail-bound entities and landing pads sit on an even grid
+            if (/train-stop|rail|landing-pad/.test(entry.name)) x += x % 2;
+            const e = createEntity(entry.name, b.world.getNextEntityId(), { x: x + f.w / 2, y: f.h / 2 }, 0);
+            if (select.input) e.inputNetworks = { red: false, green: true };
+            if (select.output) e.outputNetworks = { red: true, green: false };
+            b.world.addEntity(e);
+            x += f.w + 1;
+          }
+        })
+    }
+  ] as Omit<GameCircuit, 'group' | 'ticks'>[]
+).map((c) => ({ ticks: 6, ...c, group: 'Factorio 2.1' }));
+
+const NEEDS_SPECIAL_GROUND_21 = /drill|pumpjack|offshore-pump|crusher|asteroid-collector|space-platform-hub|silo/;
+
+export const GAME_CIRCUITS: GameCircuit[] = [...inGame, ...examples, ...challenges, ...targeted, enableConditions, ...quality, ...version21];

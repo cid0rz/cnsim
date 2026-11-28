@@ -1,5 +1,4 @@
 import { BaseEntity, Direction } from './base-entity.js';
-import { WireConnectorId } from '../graph/connector.js';
 import { SignalID, SignalMap, createSignalMap, addKey, signalKey } from '../types/signal.js';
 
 export interface InventoryItem {
@@ -25,6 +24,8 @@ export const CHEST_NAMES = [
 export class StorageChest extends BaseEntity {
   readonly kind = 'chest' as const;
   public inventory: InventoryItem[];
+  /** Blueprint fields the simulator does not model (request filters...), preserved for export. */
+  public raw: Record<string, any> = {};
 
   constructor(id: number, position: { x: number; y: number }, direction: Direction = 0, inventory: InventoryItem[] = [], name = 'steel-chest') {
     super(id, name, position, direction);
@@ -46,9 +47,7 @@ export class StorageChest extends BaseEntity {
   }
 
   public commitOutputs(): void {
-    const emitted = this.getEmittedSignals();
-    this.activeOutputs.set(WireConnectorId.CircuitRed, emitted);
-    this.activeOutputs.set(WireConnectorId.CircuitGreen, emitted);
+    this.writeSource(this.getEmittedSignals());
   }
 
   public resetSimulationState(): void {

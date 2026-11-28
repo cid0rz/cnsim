@@ -51,6 +51,9 @@ export abstract class BaseEntity {
   public customName?: string;
   /** Locked entities (challenge fixtures) cannot be moved, rotated, deleted or reconfigured. */
   public locked = false;
+  /** Wire colours the whole entity reads / writes (Factorio 2.1 option); undefined means both. */
+  public inputNetworks?: NetworkSelection;
+  public outputNetworks?: NetworkSelection;
 
   /** Outputs currently on the wire, per connector. */
   protected activeOutputs: Map<number, SignalMap> = new Map();
@@ -95,7 +98,15 @@ export abstract class BaseEntity {
 
   public readInputs(ctx: SimulationContext): { red: SignalMap; green: SignalMap } {
     const ids = this.inputConnectorIds();
-    return { red: ctx.readNetwork(this.id, ids.red), green: ctx.readNetwork(this.id, ids.green) };
+    const sel = this.inputNetworks ?? BOTH_NETWORKS;
+    return { red: sel.red ? ctx.readNetwork(this.id, ids.red) : {}, green: sel.green ? ctx.readNetwork(this.id, ids.green) : {} };
+  }
+
+  /** Puts the same signals on both wires of a single-terminal source, as far as it writes to them. */
+  protected writeSource(signals: SignalMap): void {
+    const sel = this.outputNetworks ?? BOTH_NETWORKS;
+    this.activeOutputs.set(WireConnectorId.CircuitRed, sel.red ? signals : {});
+    this.activeOutputs.set(WireConnectorId.CircuitGreen, sel.green ? signals : {});
   }
 
   public readMerged(ctx: SimulationContext, sel: NetworkSelection = BOTH_NETWORKS): SignalMap {

@@ -45,11 +45,14 @@ const stable = (v: unknown): string =>
  * ignore what the game fills in or drops by itself.
  */
 function settingsOf(e: BaseEntity, sent: BaseEntity = e): string {
+  // of a chest's settings only the wire selection is modelled
+  if (e instanceof StorageChest) return stable({ inputNetworks: e.inputNetworks, outputNetworks: e.outputNetworks });
   if (e instanceof GenericEntity) {
     const controls = Object.fromEntries(Object.entries(e.controlSignals).filter(([k]) => e.controlFlags[k]));
     // unnamed train stops get a random name from the game
     const station = (sent as GenericEntity).raw.station ? e.raw.station : undefined;
-    return stable({ useCondition: e.useCondition, condition: e.useCondition ? e.condition : undefined, controls, station });
+    const { inputNetworks, outputNetworks } = e;
+    return stable({ useCondition: e.useCondition, condition: e.useCondition ? e.condition : undefined, controls, station, inputNetworks, outputNetworks });
   }
   const bpe: BlueprintEntity = { entity_number: 0, name: e.name, position: { x: 0, y: 0 } };
   exportEntityControl(e, bpe);

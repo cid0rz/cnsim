@@ -46,12 +46,12 @@ File: `01-selector-rocket-capacity.txt`
 
 File: `02-selector-select-count-stack.txt`
 
-**Why:** Sort order for equal values, the 0-based index, ascending mode, an index taken from a signal (is the index signal itself part of the sorted list?), count and stack-size.
+**Why:** Sort order for equal values, the 0-based index, ascending mode, an index taken from a signal (that signal is left out of the sorted list), count and stack-size.
 
 **What to do:**
 - Open each probe lamp and read the signals. Probes are in one column, top to bottom as listed below.
 - The input has two signals with the same value (Copper plate and Coal = 900): note which one the game ranks first.
-- Probe 3 reads its index (2) from a signal on a separate green wire: check whether the game counts that Signal I as an input when sorting.
+- Probe 3 reads its index (2) from a signal on a separate green wire; Signal I itself is not one of the sorted signals.
 
 **Simulator expects (after 3 ticks):**
 

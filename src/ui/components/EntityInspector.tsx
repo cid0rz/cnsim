@@ -154,6 +154,8 @@ export const EntityInspector: React.FC<Props> = ({ world, entityId, tick, onProb
                 <div className="flex items-center justify-between px-2 py-0.5 text-[10px] uppercase tracking-wide" style={{ color: WIRE[color] }}>
                   <span className="flex items-center gap-1">
                     <span className="w-2 h-2 rounded-full" style={{ background: WIRE[color] }} /> {color}
+                    {entity.inputNetworks?.[color] === false && <span className="normal-case text-amber-400">· not read</span>}
+                    {entity.outputNetworks?.[color] === false && <span className="normal-case text-amber-400">· not written</span>}
                   </span>
                   <span className="flex items-center gap-1.5 normal-case">
                     <span className="text-zinc-500 font-mono">{net ? `net #${net.id} · ${net.nodes.size} pin${net.nodes.size === 1 ? '' : 's'}` : 'not connected'}</span>

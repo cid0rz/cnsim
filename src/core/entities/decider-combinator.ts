@@ -41,6 +41,8 @@ export interface DeciderOutput {
 export interface DeciderParameters {
   conditions: DeciderCondition[];
   outputs: DeciderOutput[];
+  /** Sent instead of `outputs` while the conditions are false (Factorio 2.1). */
+  else_outputs?: DeciderOutput[];
 }
 
 /**
@@ -48,7 +50,8 @@ export interface DeciderParameters {
  *
  * Conditions are combined as an OR of AND-groups (AND binds tighter, like the in-game GUI).
  * If any condition references EACH, the conditions are evaluated once per input signal,
- * with EACH standing for that signal. Results appear on both output wires one tick later.
+ * with EACH standing for that signal, and each signal goes to the outputs or the else-outputs.
+ * With no conditions the else-outputs are sent. Results appear on both output wires one tick later.
  */
 export class DeciderCombinator extends CombinatorBase {
   readonly kind = 'decider' as const;
@@ -84,7 +87,8 @@ export class DeciderCombinator extends CombinatorBase {
 
     const out = createSignalMap();
     const conds = this.params.conditions ?? [];
-    if (conds.length === 0) return out;
+    const outputs = this.params.outputs ?? [];
+    const elseOutputs = this.params.else_outputs ?? [];
 
     const hasEach = conds.some((c) => isEach(c.first_signal) || isEach(c.second_signal));
 
@@ -116,6 +120,7 @@ export class DeciderCombinator extends CombinatorBase {
 
     // OR of AND-groups.
     const evalAll = (eachKey?: string): boolean => {
+      if (conds.length === 0) return false;
       let result = false;
       let group = true;
       for (let i = 0; i < conds.length; i++) {
@@ -138,29 +143,25 @@ export class DeciderCombinator extends CombinatorBase {
         if (isEach(c.first_signal)) for (const k in pick(c.first_signal_networks)) candidates.add(k);
         if (isEach(c.second_signal)) for (const k in pick(c.second_signal_networks)) candidates.add(k);
       }
-      const anythingDone = new Set<number>();
+      // an "Anything" output takes one signal, separately for the two lists
+      const anythingDone = new Set<DeciderOutput>();
       for (const key of Array.from(candidates).sort(compareSignalKeys)) {
-        if (!evalAll(key)) continue;
-        this.params.outputs.forEach((o, idx) => {
-          if (!o.signal) return;
+        for (const o of evalAll(key) ? outputs : elseOutputs) {
+          if (!o.signal || isEverything(o.signal)) continue; // Everything is not applicable together with EACH
           if (isEach(o.signal)) addKey(out, key, countFor(o, key));
           else if (isAnything(o.signal)) {
-            // Anything output: one signal that activated the output.
-            if (anythingDone.has(idx)) return;
-            anythingDone.add(idx);
+            if (anythingDone.has(o)) continue;
+            anythingDone.add(o);
             addKey(out, key, countFor(o, key));
-          } else if (isEverything(o.signal)) {
-            return; // not applicable together with EACH
           } else {
             addKey(out, signalKey(o.signal), countFor(o, key));
           }
-        });
+        }
       }
       return out;
     }
 
-    if (!evalAll()) return out;
-    for (const o of this.params.outputs) {
+    for (const o of evalAll() ? outputs : elseOutputs) {
       if (!o.signal || isEach(o.signal)) continue;
       if (isEverything(o.signal)) {
         const src = pick(o.networks);
@@ -186,9 +187,9 @@ export class DeciderCombinator extends CombinatorBase {
         return `${join}${sigLabel(c.first_signal)}${c.comparator}${r}`;
       })
       .join('');
-    const outs = this.params.outputs
-      .map((o) => `${sigLabel(o.signal)}${o.copy_count_from_input ? '' : `=${o.constant ?? 1}`}`)
-      .join(',');
-    return `${conds} → ${outs}`;
+    const list = (outputs: DeciderOutput[]) =>
+      outputs.map((o) => `${sigLabel(o.signal)}${o.copy_count_from_input ? '' : `=${o.constant ?? 1}`}`).join(',');
+    const otherwise = this.params.else_outputs?.length ? ` else ${list(this.params.else_outputs)}` : '';
+    return `${conds} → ${list(this.params.outputs)}${otherwise}`;
   }
 }

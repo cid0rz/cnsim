@@ -71,7 +71,7 @@ export const ENTITY_CATALOG: CatalogEntry[] = [
   E('boiler', 'Boiler', 3, 2, 'power', 'Enable', { rotatable: true }),
   E('heat-exchanger', 'Heat exchanger', 3, 2, 'power', 'Enable', { rotatable: true }),
   E('nuclear-reactor', 'Nuclear reactor', 5, 5, 'power', 'Read temperature / fuel', { style: 'machine' }),
-  E('heat-pipe', 'Heat pipe', 1, 1, 'power', 'Wire connection (Factorio 2.1)'),
+  E('heat-pipe', 'Heat pipe', 1, 1, 'power', 'Read temperature'),
 
   // ---- belts and inserters
   E('transport-belt', 'Transport belt', 1, 1, 'logistics', 'Read belt contents · enable', { rotatable: true, style: 'belt' }),
@@ -213,9 +213,9 @@ export interface ControlDef {
 }
 
 /** What the circuit condition of an entity means. */
-const ENABLE: Record<string, { kind: EnableKind; flag: string; label: string }> = {};
-const setEnable = (names: string[], kind: EnableKind, label: string, flag = 'circuit_enabled') =>
-  names.forEach((n) => (ENABLE[n] = { kind, flag, label }));
+const ENABLE: Record<string, { kind: EnableKind; flag: string; label: string; onByDefault?: boolean }> = {};
+const setEnable = (names: string[], kind: EnableKind, label: string, flag = 'circuit_enabled', onByDefault = false) =>
+  names.forEach((n) => (ENABLE[n] = { kind, flag, label, onByDefault }));
 
 setEnable(
   [
@@ -232,7 +232,8 @@ setEnable(
   'Enabled'
 );
 setEnable(['rail-signal', 'rail-chain-signal'], 'close', 'Signal closed', 'circuit_close_signal');
-setEnable(['stone-wall'], 'open', 'Gate open', 'circuit_open_gate');
+// unlike every other entity, a wall uses its condition unless the blueprint says otherwise
+setEnable(['stone-wall'], 'open', 'Gate open', 'circuit_open_gate', true);
 setEnable(['power-switch'], 'switch', 'Switch on');
 
 export function enableBehavior(name: string) {
@@ -255,6 +256,36 @@ const CONTROLS: Record<string, ControlDef[]> = {
   ]
 };
 
+// ---------------------------------------------------------------------------------------------
+// Per-entity red / green selection (Factorio 2.1), as the game keeps it in blueprints.
+// Entities that need special ground (drills, offshore pump, platform machines) follow their kind.
+// ---------------------------------------------------------------------------------------------
+
+const words = (s: string) => s.split(/\s+/).filter(Boolean);
+const SELECT_BOTH = words(`
+  passive-provider-chest active-provider-chest storage-chest buffer-chest requester-chest boiler
+  transport-belt fast-transport-belt express-transport-belt turbo-transport-belt loader fast-loader express-loader turbo-loader
+  inserter long-handed-inserter fast-inserter bulk-inserter burner-inserter stack-inserter
+  assembling-machine-1 assembling-machine-2 assembling-machine-3 chemical-plant oil-refinery centrifuge
+  stone-furnace steel-furnace electric-furnace lab biolab foundry recycler crusher biochamber electromagnetic-plant cryogenic-plant
+  agricultural-tower cargo-landing-pad space-platform-hub asteroid-collector
+  burner-mining-drill electric-mining-drill big-mining-drill pumpjack
+  rocket-turret railgun-turret gun-turret flamethrower-turret artillery-turret train-stop rail-signal rail-chain-signal stone-wall
+`);
+const SELECT_INPUT = words(`
+  small-lamp power-switch heat-exchanger splitter fast-splitter express-splitter turbo-splitter tesla-turret laser-turret land-mine pump offshore-pump
+`);
+const SELECT_OUTPUT = words(`
+  wooden-chest iron-chest steel-chest accumulator nuclear-reactor heating-tower heat-pipe roboport rocket-silo storage-tank pipe pipe-to-ground
+`);
+const READ_SELECT = new Set([...SELECT_BOTH, ...SELECT_INPUT]);
+const WRITE_SELECT = new Set([...SELECT_BOTH, ...SELECT_OUTPUT]);
+
+/** Which sides of the entity let the player choose the wire colours. */
+export function wireSelection(name: string): { input: boolean; output: boolean } {
+  return { input: READ_SELECT.has(name), output: WRITE_SELECT.has(name) };
+}
+
 /** Values that the entity reads from the network (signal chosen by the player). */
 export function controlsFor(name: string): ControlDef[] {
   return CONTROLS[name] ?? [];
@@ -272,5 +303,6 @@ export function readLabel(name: string): string {
   if (/belt/.test(name)) return 'Belt contents (stand-in values)';
   if (name === 'storage-tank') return 'Fluid level (stand-in values)';
   if (name === 'accumulator') return 'Charge (stand-in values)';
+  if (name === 'heat-pipe') return 'Temperature (stand-in value)';
   return 'Reported values (stand-in values)';
 }

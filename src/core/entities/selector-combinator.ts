@@ -21,7 +21,10 @@ export interface SelectorParameters {
   select_max?: boolean;
   /** select: 0-based index. */
   index_constant?: number;
+  /** select: the signal holding the index; it is then left out of the sorted list. */
   index_signal?: SignalID;
+  /** select: pass every signal whose position compares true against the index (default '='). */
+  index_comparator?: Comparator;
   /** count: signal that receives the number of distinct inputs. */
   count_signal?: SignalID;
   /** random: ticks between picks (0/1 = every tick). */
@@ -42,7 +45,7 @@ export interface SelectorParameters {
 }
 
 /**
- * Selector combinator (Factorio 2.0). Sorting is by value with a deterministic
+ * Selector combinator (Factorio 2.1). Sorting is by value with a deterministic
  * signal-order tie break; input values are passed through unchanged.
  */
 export class SelectorCombinator extends CombinatorBase {
@@ -68,19 +71,18 @@ export class SelectorCombinator extends CombinatorBase {
 
     switch (p.operation) {
       case 'select': {
-        if (keys.length === 0) break;
-        const desc = p.select_max ?? true;
-        const sorted = [...keys].sort((a, b) => {
-          // ascending order is the exact reverse of descending, ties included
-          const d = inputs[b] - inputs[a] || compareSignalKeys(a, b);
-          return desc ? d : -d;
+        const indexKey = p.index_signal ? signalKey(p.index_signal) : undefined;
+        const idx = indexKey ? inputs[indexKey] ?? 0 : p.index_constant ?? 0;
+        const sorted = keys
+          .filter((k) => k !== indexKey)
+          .sort((a, b) => {
+            // ascending order is the exact reverse of descending, ties included
+            const d = inputs[b] - inputs[a] || compareSignalKeys(a, b);
+            return p.select_max ?? true ? d : -d;
+          });
+        sorted.forEach((k, position) => {
+          if (evaluateComparator(position, p.index_comparator ?? '=', idx)) setKey(out, k, inputs[k]);
         });
-        const idx = p.index_signal ? inputs[signalKey(p.index_signal)] ?? 0 : p.index_constant ?? 0;
-        if (sorted.length === 1) {
-          setKey(out, sorted[0], inputs[sorted[0]]); // a single input is always passed through
-        } else if (idx >= 0 && idx < sorted.length) {
-          setKey(out, sorted[idx], inputs[sorted[idx]]);
-        }
         break;
       }
       case 'count': {
@@ -200,8 +202,10 @@ export class SelectorCombinator extends CombinatorBase {
   public summary(): string {
     const p = this.params;
     switch (p.operation) {
-      case 'select':
-        return `${p.select_max ?? true ? 'max' : 'min'}[${p.index_signal ? sigLabel(p.index_signal) : p.index_constant ?? 0}]`;
+      case 'select': {
+        const cmp = p.index_comparator && p.index_comparator !== '=' ? p.index_comparator : '';
+        return `${p.select_max ?? true ? 'max' : 'min'}[${cmp}${p.index_signal ? sigLabel(p.index_signal) : p.index_constant ?? 0}]`;
+      }
       case 'count':
         return `count → ${sigLabel(p.count_signal)}`;
       case 'random':

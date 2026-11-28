@@ -1,7 +1,6 @@
 import { BaseEntity, Direction } from './base-entity.js';
 import { catalogEntry, controlsFor, enableBehavior } from '../entity-catalog.js';
 import { SimulationContext } from './base-entity.js';
-import { WireConnectorId } from '../graph/connector.js';
 import { SignalID, SignalMap, createSignalMap, addKey, signalKey, getSignal } from '../types/signal.js';
 import { CircuitCondition, evaluateCircuitCondition } from '../math/conditions.js';
 
@@ -57,6 +56,7 @@ export class GenericEntity extends BaseEntity {
 
   constructor(id: number, name: string, position: { x: number; y: number }, direction: Direction = 0) {
     super(id, name, position, direction);
+    this.useCondition = !!enableBehavior(name)?.onByDefault;
   }
   get rotatable(): boolean {
     return !!catalogEntry(this.name)?.rotatable;
@@ -72,9 +72,7 @@ export class GenericEntity extends BaseEntity {
   }
 
   public commitOutputs(): void {
-    const emitted = this.getEmittedSignals();
-    this.activeOutputs.set(WireConnectorId.CircuitRed, emitted);
-    this.activeOutputs.set(WireConnectorId.CircuitGreen, emitted);
+    this.writeSource(this.getEmittedSignals());
   }
 
   public updateSink(ctx: SimulationContext): void {

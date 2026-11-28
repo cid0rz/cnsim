@@ -15,7 +15,7 @@ import { SmallLamp, LampColorMode } from '../entities/small-lamp.js';
 import { StorageChest } from '../entities/storage-chest.js';
 import { DisplayPanel, DisplayMessage } from '../entities/display-panel.js';
 import { GenericEntity } from '../entities/passive.js';
-import { enableBehavior, controlsFor } from '../entity-catalog.js';
+import { enableBehavior, controlsFor, wireSelection } from '../entity-catalog.js';
 import { createEntity } from '../entities/factory.js';
 import { CircuitCondition, normalizeComparator } from '../math/conditions.js';
 import { normalizeArithmeticOp } from '../math/int32.js';
@@ -73,12 +73,27 @@ export function blueprintMajorVersion(bp: BlueprintData): number {
 // Import
 // ---------------------------------------------------------------------------------------------
 
+/** Everything in a blueprint entity that the simulator does not rebuild from its own state. */
+function unmodelledFields(bpe: BlueprintEntity): Record<string, any> {
+  const { entity_number, name, position, direction, connections, player_description, cnsim, ...rest } = bpe;
+  return rest;
+}
+
 function cond(raw: any): CircuitCondition {
   return {
     first_signal: normalizeSignal(raw?.first_signal),
     second_signal: normalizeSignal(raw?.second_signal),
     constant: raw?.constant ?? 0,
     comparator: normalizeComparator(raw?.comparator)
+  };
+}
+
+function deciderOutput(o: any): DeciderOutput {
+  return {
+    signal: normalizeSignal(o.signal),
+    copy_count_from_input: o.copy_count_from_input !== false,
+    constant: o.constant ?? 1,
+    networks: normalizeNetworks(o.networks)
   };
 }
 
@@ -149,14 +164,7 @@ export function importBlueprint(bp: BlueprintData): ImportResult {
             compare_type: i === 0 ? undefined : c.compare_type === 'and' ? 'and' : 'or'
           });
         });
-        for (const o of d.outputs ?? []) {
-          outputs.push({
-            signal: normalizeSignal(o.signal),
-            copy_count_from_input: o.copy_count_from_input !== false,
-            constant: o.constant ?? 1,
-            networks: normalizeNetworks(o.networks)
-          });
-        }
+        outputs.push(...(d.outputs ?? []).map(deciderOutput));
       } else if (d.first_signal || d.output_signal) {
         // 1.1 single condition
         conditions.push({
@@ -169,7 +177,8 @@ export function importBlueprint(bp: BlueprintData): ImportResult {
           outputs.push({ signal: normalizeSignal(d.output_signal), copy_count_from_input: d.copy_count_from_input !== false, constant: 1 });
         }
       }
-      entity.params = { conditions, outputs };
+      const else_outputs = Array.isArray(d.else_outputs) ? d.else_outputs.map(deciderOutput) : [];
+      entity.params = { conditions, outputs, else_outputs };
     } else if (entity instanceof SelectorCombinator) {
       const s = cb.selector_conditions ?? cb.parameters ?? cb;
       entity.params = {
@@ -177,6 +186,7 @@ export function importBlueprint(bp: BlueprintData): ImportResult {
         select_max: s.select_max !== false,
         index_constant: s.index_constant ?? 0,
         index_signal: normalizeSignal(s.index_signal),
+        index_comparator: normalizeComparator(s.index_comparator ?? '='),
         count_signal: normalizeSignal(s.count_signal),
         random_update_interval: s.random_update_interval ?? 0,
         quality_destination_signal: normalizeSignal(s.quality_destination_signal),
@@ -219,16 +229,16 @@ export function importBlueprint(bp: BlueprintData): ImportResult {
         (p: any): DisplayMessage => ({ text: p.text ?? '', icon: normalizeSignal(p.icon), condition: p.condition ? cond(p.condition) : undefined })
       );
     } else if (entity instanceof StorageChest) {
-      // Blueprints do not store contents; chests start empty.
+      // Blueprints do not store contents (chests start empty), but they do store logistic settings.
+      entity.raw = unmodelledFields(bpe);
     } else if (entity instanceof GenericEntity) {
-      const { entity_number, name, position, direction, connections, ...rest } = bpe;
-      entity.raw = rest;
+      entity.raw = unmodelledFields(bpe);
       unsupported.add(bpe.name);
       const eb = enableBehavior(bpe.name);
       if (eb) {
         // 2.0 uses explicit flags; 1.1 used circuit_mode_of_operation (1 = enable/disable, 3 = set filters...)
         const flag = cb[eb.flag] ?? (eb.flag === 'circuit_enabled' ? cb.circuit_enable_disable : undefined);
-        entity.useCondition = !!(flag ?? (legacy && cb.circuit_mode_of_operation === 1));
+        entity.useCondition = !!(flag ?? (eb.onByDefault || (legacy && cb.circuit_mode_of_operation === 1)));
         entity.condition = cond(cb.circuit_condition);
       }
       for (const c of controlsFor(bpe.name)) {
@@ -241,6 +251,10 @@ export function importBlueprint(bp: BlueprintData): ImportResult {
         entity.commitOutputs();
       }
     }
+    const select = wireSelection(entity.name);
+    if (select.input && cb.input_networks) entity.inputNetworks = normalizeNetworks(cb.input_networks);
+    if (select.output && cb.output_networks) entity.outputNetworks = normalizeNetworks(cb.output_networks);
+    if (entity.isStaticSource) entity.commitOutputs();
     entities.push(entity);
   }
 
@@ -317,6 +331,21 @@ function clean<T extends Record<string, any>>(o: T): T {
 }
 
 export function exportEntityControl(entity: BaseEntity, bpe: BlueprintEntity): void {
+  exportSettings(entity, bpe);
+  const select = wireSelection(entity.name);
+  if (!select.input && !select.output) return;
+  const cb: any = { ...(bpe.control_behavior ?? {}) };
+  delete cb.input_networks;
+  delete cb.output_networks;
+  const input = select.input ? exportNetworks(entity.inputNetworks) : undefined;
+  const output = select.output ? exportNetworks(entity.outputNetworks) : undefined;
+  if (input) cb.input_networks = input;
+  if (output) cb.output_networks = output;
+  if (Object.keys(cb).length) bpe.control_behavior = cb;
+  else delete bpe.control_behavior;
+}
+
+function exportSettings(entity: BaseEntity, bpe: BlueprintEntity): void {
   if (entity instanceof ConstantCombinator) {
     bpe.control_behavior = clean({
       sections: {
@@ -358,8 +387,16 @@ export function exportEntityControl(entity: BaseEntity, bpe: BlueprintEntity): v
       })
     };
   } else if (entity instanceof DeciderCombinator) {
+    const outputOut = (o: DeciderOutput) =>
+      clean({
+        signal: sig(o.signal),
+        copy_count_from_input: o.copy_count_from_input ? undefined : false,
+        constant: o.copy_count_from_input || (o.constant ?? 1) === 1 ? undefined : o.constant,
+        networks: o.copy_count_from_input ? exportNetworks(o.networks) : undefined
+      });
+    const elseOutputs = (entity.params.else_outputs ?? []).filter((o) => o.signal);
     bpe.control_behavior = {
-      decider_conditions: {
+      decider_conditions: clean({
         conditions: entity.params.conditions.map((c, i) =>
           clean({
             first_signal: sig(c.first_signal),
@@ -371,17 +408,9 @@ export function exportEntityControl(entity: BaseEntity, bpe: BlueprintEntity): v
             compare_type: i === 0 ? undefined : c.compare_type ?? 'or'
           })
         ),
-        outputs: entity.params.outputs
-          .filter((o) => o.signal)
-          .map((o) =>
-            clean({
-              signal: sig(o.signal),
-              copy_count_from_input: o.copy_count_from_input ? undefined : false,
-              constant: o.copy_count_from_input || (o.constant ?? 1) === 1 ? undefined : o.constant,
-              networks: o.copy_count_from_input ? exportNetworks(o.networks) : undefined
-            })
-          )
-      }
+        outputs: entity.params.outputs.filter((o) => o.signal).map(outputOut),
+        else_outputs: elseOutputs.length ? elseOutputs.map(outputOut) : undefined
+      })
     };
   } else if (entity instanceof SelectorCombinator) {
     const p = entity.params;
@@ -390,6 +419,7 @@ export function exportEntityControl(entity: BaseEntity, bpe: BlueprintEntity): v
       o.select_max = p.select_max ?? true;
       if (p.index_signal) o.index_signal = sig(p.index_signal);
       else o.index_constant = p.index_constant ?? 0;
+      if (p.index_comparator && p.index_comparator !== '=') o.index_comparator = p.index_comparator;
     } else if (p.operation === 'count') {
       o.count_signal = sig(p.count_signal);
     } else if (p.operation === 'random') {
@@ -432,6 +462,8 @@ export function exportEntityControl(entity: BaseEntity, bpe: BlueprintEntity): v
         parameters: entity.messages.map((m) => clean({ text: m.text || undefined, icon: sig(m.icon), condition: condOut(m.condition) }))
       };
     }
+  } else if (entity instanceof StorageChest) {
+    Object.assign(bpe, entity.raw);
   } else if (entity instanceof GenericEntity) {
     Object.assign(bpe, entity.raw);
     const eb = enableBehavior(entity.name);
@@ -444,7 +476,8 @@ export function exportEntityControl(entity: BaseEntity, bpe: BlueprintEntity): v
           cb[eb.flag] = true;
           cb.circuit_condition = condOut(entity.condition);
         } else {
-          delete cb[eb.flag];
+          if (eb.onByDefault) cb[eb.flag] = false;
+          else delete cb[eb.flag];
           delete cb.circuit_condition;
           delete cb.circuit_mode_of_operation;
         }

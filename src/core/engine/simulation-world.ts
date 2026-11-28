@@ -186,14 +186,14 @@ export class SimulationWorld {
     return this.getNetworkSignals(entityId, connectorId);
   }
 
-  /** Red+green signals an entity reads on its input. */
+  /** Signals an entity reads on its input (red + green, or only the colours it is set to read). */
   public getEntityInput(entityId: number): SignalMap {
     const e = this.entities.get(entityId);
     if (!e) return createSignalMap();
-    const ids = e.inputConnectorIds();
+    const { red, green } = e.readInputs(this.makeContext());
     const m = createSignalMap();
-    addSignals(m, this.getNetworkSignals(entityId, ids.red));
-    addSignals(m, this.getNetworkSignals(entityId, ids.green));
+    addSignals(m, red);
+    addSignals(m, green);
     return m;
   }
 

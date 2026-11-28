@@ -1,6 +1,6 @@
 import React, { useEffect, useReducer } from 'react';
 import { GenericEntity } from '../../core/entities/passive.js';
-import { catalogEntry, enableBehavior, controlsFor, canRead, readLabel, isWireable } from '../../core/entity-catalog.js';
+import { catalogEntry, enableBehavior, controlsFor, canRead, readLabel, isWireable, wireSelection } from '../../core/entity-catalog.js';
 import { BaseEntity } from '../../core/entities/base-entity.js';
 import { ConstantCombinator } from '../../core/entities/constant-combinator.js';
 import { ArithmeticCombinator } from '../../core/entities/arithmetic-combinator.js';
@@ -69,10 +69,11 @@ export const EntityConfigModal: React.FC<Props> = ({ entity, onClose, onUpdate }
           {entity instanceof StorageChest && <ChestConfig chest={entity} edit={edit} />}
           {entity instanceof DisplayPanel && <DisplayConfig d={entity} edit={edit} />}
           {entity instanceof GenericEntity && <GenericConfig e={entity} edit={edit} />}
+          <WireSelectionConfig e={entity} edit={edit} />
           {['pole', 'radar'].includes(entity.kind) && (
             <p className="text-zinc-400">
               {entity.kind === 'radar'
-                ? 'Radars share one red and one green wireless channel with every other radar (Factorio 2.0). Wire signals into one radar and read them from any other.'
+                ? 'Radars share one red and one green wireless channel with every other radar. Wire signals into one radar and read them from any other.'
                 : entity.kind === 'pole'
                   ? 'Electric poles are passive junctions: they join wires of the same colour into one network.'
                   : ''}
@@ -249,6 +250,43 @@ const ArithmeticConfig: React.FC<{ c: ArithmeticCombinator; edit: Edit }> = ({ c
 
 // ------------------------------------------------------------------ decider
 
+const DeciderOutputs: React.FC<{ title: string; list: DeciderOutput[]; edit: Edit }> = ({ title, list, edit }) => (
+  <Box
+    title={title}
+    right={
+      <SmallBtn onClick={() => edit(() => list.push({ signal: undefined, copy_count_from_input: false, constant: 1 }))}>
+        <Plus className="w-3 h-3" /> Add output
+      </SmallBtn>
+    }
+  >
+    {list.length === 0 && <p className="text-zinc-500 italic">None.</p>}
+    {list.map((o, i) => (
+      <div key={i} className="flex items-center gap-2 bg-zinc-900 rounded p-1.5">
+        <SignalPicker value={o.signal} wildcards="output" onChange={(s) => edit(() => (o.signal = s))} />
+        <Select
+          value={o.copy_count_from_input ? 'input' : 'const'}
+          options={[
+            { v: 'input', l: 'Input count' },
+            { v: 'const', l: 'Constant' }
+          ]}
+          onChange={(v) => edit(() => (o.copy_count_from_input = v === 'input'))}
+        />
+        {o.copy_count_from_input ? (
+          <span className="flex items-center gap-1 text-zinc-500">
+            from <NetworkToggle value={o.networks} onChange={(n) => edit(() => (o.networks = n))} title="Input networks the count is copied from" />
+          </span>
+        ) : (
+          <NumberInput value={o.constant ?? 1} onChange={(n) => edit(() => (o.constant = n))} className="w-20" />
+        )}
+        <div className="flex-1" />
+        <button onClick={() => edit(() => list.splice(i, 1))} className="text-zinc-500 hover:text-red-400 p-1">
+          <Trash2 className="w-3.5 h-3.5" />
+        </button>
+      </div>
+    ))}
+  </Box>
+);
+
 const DeciderConfig: React.FC<{ c: DeciderCombinator; edit: Edit }> = ({ c, edit }) => {
   const p = c.params;
   const hasEach = p.conditions.some((x) => isEach(x.first_signal) || isEach(x.second_signal));
@@ -298,43 +336,13 @@ const DeciderConfig: React.FC<{ c: DeciderCombinator; edit: Edit }> = ({ c, edit
         ))}
         <p className="text-zinc-500">AND binds tighter than OR: indented rows form AND-groups, groups are OR-ed together.</p>
       </Box>
-      <Box
-        title="Outputs"
-        right={
-          <SmallBtn onClick={() => edit(() => p.outputs.push({ signal: undefined, copy_count_from_input: false, constant: 1 }))}>
-            <Plus className="w-3 h-3" /> Add output
-          </SmallBtn>
-        }
-      >
-        {p.outputs.map((o: DeciderOutput, i) => (
-          <div key={i} className="flex items-center gap-2 bg-zinc-900 rounded p-1.5">
-            <SignalPicker value={o.signal} wildcards={hasEach ? 'output' : 'output'} onChange={(s) => edit(() => (o.signal = s))} />
-            <Select
-              value={o.copy_count_from_input ? 'input' : 'const'}
-              options={[
-                { v: 'input', l: 'Input count' },
-                { v: 'const', l: 'Constant' }
-              ]}
-              onChange={(v) => edit(() => (o.copy_count_from_input = v === 'input'))}
-            />
-            {o.copy_count_from_input ? (
-              <span className="flex items-center gap-1 text-zinc-500">
-                from <NetworkToggle value={o.networks} onChange={(n) => edit(() => (o.networks = n))} title="Input networks the count is copied from" />
-              </span>
-            ) : (
-              <NumberInput value={o.constant ?? 1} onChange={(n) => edit(() => (o.constant = n))} className="w-20" />
-            )}
-            <div className="flex-1" />
-            <button onClick={() => edit(() => p.outputs.splice(i, 1))} className="text-zinc-500 hover:text-red-400 p-1">
-              <Trash2 className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        ))}
-      </Box>
+      <DeciderOutputs title="Outputs" list={p.outputs} edit={edit} />
+      <DeciderOutputs title="Else outputs (sent while the conditions are false)" list={(p.else_outputs ??= [])} edit={edit} />
       <p className="text-zinc-500 leading-relaxed">
         <b>Anything</b>: true if any input signal matches. <b>Everything</b>: true if all match (also true with no signals). <b>Each</b>: the conditions are
         evaluated per input signal; output <b>Each</b> passes the matching signals, a specific output is summed over them. Output <b>Everything</b> copies all
-        inputs. Outputs appear one tick later on both output wires.
+        inputs; output <b>Anything</b> takes the first one in the game's order. With <b>Each</b> in the conditions, every signal goes either to the outputs or to the
+        else outputs. Results appear one tick later on both output wires.
       </p>
     </>
   );
@@ -372,6 +380,7 @@ const SelectorConfig: React.FC<{ c: SelectorCombinator; edit: Edit }> = ({ c, ed
               onChange={(v) => edit(() => (p.select_max = v === 'max'))}
             />
             <span className="text-zinc-400">index</span>
+            <CompSelect value={p.index_comparator ?? '='} onChange={(v) => edit(() => (p.index_comparator = v))} />
             <Operand
               signal={p.index_signal}
               constant={p.index_constant}
@@ -379,7 +388,7 @@ const SelectorConfig: React.FC<{ c: SelectorCombinator; edit: Edit }> = ({ c, ed
               onConstant={(n) => edit(() => { p.index_signal = undefined; p.index_constant = n; })}
             />
           </div>
-          <p className="text-zinc-500">Index is 0-based. The selected signal is passed through with its value. A single input is always passed through.</p>
+          <p className="text-zinc-500">Positions are counted from 0. Every signal whose position matches is passed through with its value, so &lt; 3 gives the first three. A signal used as the index is left out of the list.</p>
         </Box>
       )}
       {p.operation === 'count' && (
@@ -468,6 +477,30 @@ const SelectorConfig: React.FC<{ c: SelectorCombinator; edit: Edit }> = ({ c, ed
         </Box>
       )}
     </>
+  );
+};
+
+// ------------------------------------------------------------------ wire selection
+
+/** Factorio 2.1: which wire colours an entity reads and writes. */
+const WireSelectionConfig: React.FC<{ e: BaseEntity; edit: Edit }> = ({ e, edit }) => {
+  const select = wireSelection(e.name);
+  if (!select.input && !select.output) return null;
+  return (
+    <Box title="Wires used">
+      <div className="flex items-center gap-6">
+        {select.input && (
+          <span className="flex items-center gap-2 text-zinc-300">
+            Read <NetworkToggle value={e.inputNetworks} onChange={(n) => edit(() => (e.inputNetworks = n))} title="Wires this entity reads" />
+          </span>
+        )}
+        {select.output && (
+          <span className="flex items-center gap-2 text-zinc-300">
+            Write <NetworkToggle value={e.outputNetworks} onChange={(n) => edit(() => (e.outputNetworks = n))} title="Wires this entity writes to" />
+          </span>
+        )}
+      </div>
+    </Box>
   );
 };
 
