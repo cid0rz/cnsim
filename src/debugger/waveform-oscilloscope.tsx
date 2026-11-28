@@ -5,7 +5,8 @@ import { signalDisplay } from '../core/types/signal-catalog.js';
 import { COMPARATORS, Comparator } from '../core/math/conditions.js';
 import { Probe, prettyName } from '../renderer/circuit-canvas.js';
 import { SignalIcon, SignalPicker, NumberInput } from '../ui/components/SignalPicker.js';
-import { Activity, ChevronDown, ChevronUp, Trash2, OctagonPause, Download, Ruler } from 'lucide-react';
+import { Activity, ChevronDown, ChevronUp, Trash2, OctagonPause, Ruler, Circle, Square } from 'lucide-react';
+import { Recording } from './recorder.js';
 
 export const TRACE_COLORS = ['#38bdf8', '#fbbf24', '#f472b6', '#34d399', '#a78bfa', '#fb7185', '#22d3ee', '#facc15'];
 
@@ -19,8 +20,90 @@ interface Props {
   onRewind: (tick: number) => void;
 }
 
-const ROW = 46;
+/** Smallest and largest height of one trace; between them traces grow with the panel. */
+const MIN_ROW = 46;
+const MAX_ROW = 400;
+const MIN_HEIGHT = 92;
+/** Room always left for the toolbar and the board above the analyzer. */
+const KEEP_ABOVE = 220;
+const HEIGHT_KEY = 'cnsim.analyzer.height';
 const WINDOWS = [60, 120, 300, 600, 1800];
+
+function savedHeight(): number | null {
+  try {
+    const v = Number(localStorage.getItem(HEIGHT_KEY));
+    return v >= MIN_HEIGHT ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The height of the trace area, dragged by the analyzer's top edge. null: fit the traces. */
+function useResizableHeight(body: React.RefObject<HTMLDivElement | null>) {
+  const [height, setHeight] = useState(savedHeight);
+  const start = useRef<{ y: number; height: number } | null>(null);
+  const keep = (value: number | null) => {
+    setHeight(value);
+    try {
+      if (value === null) localStorage.removeItem(HEIGHT_KEY);
+      else localStorage.setItem(HEIGHT_KEY, String(value));
+    } catch {
+      /* storage unavailable: the size lasts until reload */
+    }
+  };
+  const handle = {
+    onPointerDown: (e: React.PointerEvent<HTMLElement>) => {
+      if (e.button !== 0) return;
+      e.currentTarget.setPointerCapture(e.pointerId);
+      start.current = { y: e.clientY, height: body.current?.offsetHeight ?? MIN_HEIGHT };
+    },
+    onPointerMove: (e: React.PointerEvent) => {
+      const s = start.current;
+      if (!s) return;
+      const max = Math.max(MIN_HEIGHT, window.innerHeight - KEEP_ABOVE);
+      keep(Math.round(Math.min(max, Math.max(MIN_HEIGHT, s.height + s.y - e.clientY))));
+    },
+    onPointerUp: () => (start.current = null),
+    onPointerCancel: () => (start.current = null),
+    onDoubleClick: () => keep(null)
+  };
+  // a height saved on a larger window must still leave room for the board
+  return { height: height === null ? null : Math.min(height, Math.max(MIN_HEIGHT, window.innerHeight - KEEP_ABOVE)), handle };
+}
+
+/** Records the probes tick by tick, from "Record" until "Stop". */
+function useRecording(world: SimulationWorld, probes: Probe[]) {
+  const [active, setActive] = useState<Recording | null>(null);
+  const latest = useRef(probes);
+  latest.current = probes;
+  useEffect(() => {
+    if (!active) return;
+    world.onSample = (snapshot) => active.add(world, latest.current, snapshot);
+    return () => {
+      world.onSample = undefined;
+    };
+  }, [world, active]);
+  return {
+    active,
+    start: () => {
+      const recording = new Recording();
+      const history = world.getHistory();
+      recording.add(world, probes, history[history.length - 1]); // the tick on screen now
+      setActive(recording);
+    },
+    discard: () => setActive(null),
+    save: () => {
+      if (!active) return;
+      const url = URL.createObjectURL(new Blob([active.toCsv()], { type: 'text/csv' }));
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'cnsim-recording.csv';
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setActive(null);
+    }
+  };
+}
 
 export const WaveformOscilloscope: React.FC<Props> = ({ world, tick, probes, setProbes, expanded, onToggle, onRewind }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -30,6 +113,10 @@ export const WaveformOscilloscope: React.FC<Props> = ({ world, tick, probes, set
   const [cursor, setCursor] = useState<number | null>(null); // x in px
   /** Measurement marker A (tick), placed with Shift+click; hover gives B. */
   const [markA, setMarkA] = useState<number | null>(null);
+
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const size = useResizableHeight(bodyRef);
+  const recording = useRecording(world, probes);
 
   useEffect(() => {
     if (!boxRef.current) return;
@@ -42,6 +129,7 @@ export const WaveformOscilloscope: React.FC<Props> = ({ world, tick, probes, set
   const visible = history.slice(Math.max(0, history.length - windowTicks));
   const rows = probeRows(world, probes, visible);
   const series = rows.map((r) => visible.map((s) => sampleRow(world, r, s)));
+  const ROW = size.height === null ? MIN_ROW : Math.min(MAX_ROW, Math.max(MIN_ROW, Math.floor(size.height / Math.max(1, rows.length))));
   const height = Math.max(ROW, rows.length * ROW);
   /** A watched pin's traces take successive colours, starting with its own. */
   const colorOf = (r: ProbeRow) => TRACE_COLORS[(Math.max(0, TRACE_COLORS.indexOf(r.probe.color)) + r.index) % TRACE_COLORS.length];
@@ -171,30 +259,20 @@ export const WaveformOscilloscope: React.FC<Props> = ({ world, tick, probes, set
     }
   });
 
-  const exportCsv = () => {
-    const all = probeRows(world, probes, history);
-    const header = [
-      'tick',
-      ...all.map((r) => `${r.signal ? signalDisplay(r.signal).label : 'no signal'} [${r.probe.mode === 'output' ? 'out' : 'net'} #${r.probe.entityId}.${r.probe.connectorId}]`)
-    ];
-    const lines = history.map((s) => [s.tick, ...all.map((r) => sampleRow(world, r, s))]);
-    const esc = (v: string | number) => (/[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v));
-    const csv = [header, ...lines].map((r) => r.map(esc).join(',')).join('\n');
-    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'cnsim-trace.csv';
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-  };
-
   const markSnap = markA === null ? null : visible.find((s) => s.tick === markA) ?? null;
   const markIndex = markA === null ? -1 : visible.findIndex((s) => s.tick === markA);
 
   const update = (id: string, patch: Partial<Probe>) => setProbes(probes.map((p) => (p.id === id ? { ...p, ...patch } : p)));
 
   return (
-    <div className="border-t border-zinc-800 bg-zinc-950 text-zinc-200">
+    <div className="relative border-t border-zinc-800 bg-zinc-950 text-zinc-200">
+      {expanded && (
+        <div
+          {...size.handle}
+          title="Drag to resize · double-click to fit the traces"
+          className="absolute -top-1 left-0 right-0 h-2 z-10 cursor-ns-resize touch-none hover:bg-amber-500/50"
+        />
+      )}
       <div className="h-8 px-3 flex items-center gap-3 bg-zinc-900 border-b border-zinc-800 text-xs">
         <Activity className="w-4 h-4 text-amber-500" />
         <span className="font-semibold uppercase tracking-wider text-[11px]">Logic analyzer</span>
@@ -224,9 +302,31 @@ export const WaveformOscilloscope: React.FC<Props> = ({ world, tick, probes, set
             </select>
           </label>
         )}
-        {expanded && probes.length > 0 && (
-          <button onClick={exportCsv} title="Download all recorded ticks of the probes as CSV" className="flex items-center gap-1 text-[11px] text-zinc-400 hover:text-zinc-100">
-            <Download className="w-3.5 h-3.5" /> CSV
+        {recording.active ? (
+          <span className="flex items-center gap-1.5 text-[11px]">
+            <button
+              onClick={recording.save}
+              title="Stop recording and download the CSV file"
+              className="flex items-center gap-1.5 px-2 py-0.5 rounded bg-red-600 hover:bg-red-500 text-white font-semibold"
+            >
+              <Square className="w-2.5 h-2.5 fill-current" /> Stop & save
+            </button>
+            <span className="font-mono text-red-300" title={recording.active.full ? 'The recording is full' : 'Ticks recorded'}>
+              {recording.active.length} tick{recording.active.length === 1 ? '' : 's'}
+              {recording.active.full && ' (full)'}
+            </span>
+            <button onClick={recording.discard} title="Discard the recording" className="text-zinc-500 hover:text-zinc-100">
+              ✕
+            </button>
+          </span>
+        ) : (
+          <button
+            onClick={recording.start}
+            disabled={probes.length === 0}
+            title={probes.length ? 'Record the probes tick by tick, then save them as CSV' : 'Add a probe to record'}
+            className="flex items-center gap-1 text-[11px] text-zinc-400 hover:text-zinc-100 disabled:opacity-40 disabled:hover:text-zinc-400"
+          >
+            <Circle className="w-3 h-3 fill-red-500 text-red-500" /> Record
           </button>
         )}
         <button onClick={onToggle} className="flex items-center gap-1 text-[11px] text-zinc-400 hover:text-zinc-100">
@@ -235,10 +335,10 @@ export const WaveformOscilloscope: React.FC<Props> = ({ world, tick, probes, set
         </button>
       </div>
       {expanded && (
-        <div className="flex max-h-56 overflow-y-auto">
+        <div ref={bodyRef} className={`flex overflow-y-auto ${size.height === null ? 'max-h-56' : ''}`} style={{ height: size.height ?? undefined }}>
           <div className="w-72 shrink-0 border-r border-zinc-800 bg-zinc-900/50">
             {probes.length === 0 && (
-              <div className="p-3 text-[11px] text-zinc-500 leading-relaxed" style={{ height: ROW * 2 }}>
+              <div className="p-3 text-[11px] text-zinc-500 leading-relaxed" style={{ height: MIN_ROW * 2 }}>
                 No probes yet. Select an entity and click a chart icon in the inspector: next to a pin to plot whatever it carries, or next to one signal.
               </div>
             )}

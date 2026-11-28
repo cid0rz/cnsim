@@ -67,6 +67,8 @@ export class SimulationWorld {
   public live = false;
   /** Live view: the value the game reports on each connector of this board. */
   private liveValues?: Map<string, SignalMap>;
+  /** Told about every tick as it is computed or shown live (not about replays after undo). */
+  public onSample?: (snapshot: WorldSnapshot) => void;
   /** `revision` when the newest snapshot was taken. */
   private recordedRevision = 0;
 
@@ -277,6 +279,7 @@ export class SimulationWorld {
     if (this.revision !== this.recordedRevision) {
       if (this.history[this.history.length - 1]?.tick === this.currentTick) this.history.pop();
       this.recordSnapshot();
+      this.emitSample();
     }
     const ctx = this.makeContext();
     for (const e of this.entities.values()) e.evaluate(ctx);
@@ -286,6 +289,7 @@ export class SimulationWorld {
     this.aggregateWireNetworks();
     this.updateViews();
     this.recordSnapshot();
+    this.emitSample();
     const bp = this.checkBreakpoints();
     return bp ? { breakpoint: bp } : {};
   }
@@ -322,8 +326,12 @@ export class SimulationWorld {
     this.aggregateWireNetworks();
     this.refreshSinks();
     this.updateViews();
-    this.recordSnapshot();
     this.revision++;
+    this.recordSnapshot();
+  }
+
+  private emitSample(): void {
+    this.onSample?.(this.history[this.history.length - 1]);
   }
 
   private recordSnapshot(): void {
@@ -437,6 +445,7 @@ export class SimulationWorld {
     }
     this.recordSnapshot();
     this.history[this.history.length - 1].networks = networks;
+    this.emitSample();
     const breakpoint = this.checkBreakpoints();
     return breakpoint ? { breakpoint } : {};
   }
@@ -535,7 +544,10 @@ export class SimulationWorld {
 
   /** Runs silently (breakpoints ignored) until the given tick. */
   public replayTo(tick: number): void {
+    const listener = this.onSample;
+    this.onSample = undefined;
     while (this.currentTick < tick) this.step();
+    this.onSample = listener;
   }
 
   /** Independent copy of the circuit (used to run challenge tests without touching the board). */

@@ -21,11 +21,14 @@ import { EXAMPLES, loadExample } from './minigame/examples.js';
 import { SignalID, signalKey } from './core/types/signal.js';
 import { Direction } from './core/entities/base-entity.js';
 import {
-  Play, Pause, StepForward, StepBack, RotateCcw, FileCode, MousePointer2, Scissors, Undo2, Redo2, Eye, EyeOff, HelpCircle, Trash2, FastForward, Spline
+  Play, Pause, StepForward, StepBack, RotateCcw, FileCode, MousePointer2, Scissors, Undo2, Redo2, Eye, EyeOff, HelpCircle, Trash2, FastForward, Spline, PanelRightClose, PanelRightOpen
 } from 'lucide-react';
 
 const SPEEDS = [1, 5, 15, 30, 60, 120, 300, 600, 3000];
 const BOARD_KEY = 'cnsim.board.v2';
+const PANEL_KEY = 'cnsim.panel';
+const SIDE_TABS = ['inspect', 'tests', 'challenges', 'game'] as const;
+const SIDE_TAB_LABELS = { inspect: 'Inspector', tests: 'Test bench', challenges: 'Challenges', game: 'Game' };
 
 export const App: React.FC = () => {
   const worldRef = useRef<SimulationWorld | null>(null);
@@ -81,6 +84,22 @@ export const App: React.FC = () => {
   const [probes, setProbes] = useState<Probe[]>([]);
   const [scopeOpen, setScopeOpen] = useState(true);
   const [sideTab, setSideTab] = useState<'inspect' | 'tests' | 'challenges' | 'game'>('inspect');
+  /** The right-hand panel can be folded away to give the board its room. */
+  const [panelOpen, setPanelOpen] = useState(() => {
+    try {
+      return localStorage.getItem(PANEL_KEY) !== 'folded';
+    } catch {
+      return true;
+    }
+  });
+  const foldPanel = (open: boolean) => {
+    setPanelOpen(open);
+    try {
+      localStorage.setItem(PANEL_KEY, open ? 'open' : 'folded');
+    } catch {
+      /* storage unavailable */
+    }
+  };
   /** The bridge connects when the Game tab is first opened and then stays connected. */
   const [bridgeOn, setBridgeOn] = useState(false);
   const [watching, setWatchingState] = useState<number | null>(null);
@@ -406,6 +425,13 @@ export const App: React.FC = () => {
     if (liveRef.current.started && !world.live) stopWatching();
   });
 
+  /** Shows a tab of the right-hand panel, unfolding it if need be. */
+  const openTab = (tab: (typeof SIDE_TABS)[number]) => {
+    setSideTab(tab);
+    if (tab === 'game') setBridgeOn(true);
+    foldPanel(true);
+  };
+
   // ---------------------------------------------------------------- keyboard
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -648,7 +674,7 @@ export const App: React.FC = () => {
               onToolDone={() => setTool({ mode: 'select' })}
               onLocked={lockedNotice}
             />
-            <ChallengeBanner world={world} onOpen={() => setSideTab('challenges')} onLeave={leaveChallenge} />
+            <ChallengeBanner world={world} onOpen={() => openTab('challenges')} onLeave={leaveChallenge} />
             <div className="absolute top-2 left-2 text-[11px] text-zinc-400 bg-zinc-900/85 border border-zinc-800 rounded px-2 py-1 pointer-events-none">
               {tool.mode === 'select' && (selection.length > 1 ? `${selection.length} selected · drag to move · R rotates · Ctrl+C / X copy / cut · Del removes · Esc clears` : 'Drag to move · Shift+drag box-selects · Ctrl+click adds · Ctrl+C/V copy & paste · double-click configures · right-click removes')}
               {tool.mode === 'paste' && 'Click to paste (repeat as often as you like) · right-click / Esc to stop'}
@@ -670,18 +696,35 @@ export const App: React.FC = () => {
         </main>
 
         {/* ---------------------------------------------------------------- sidebar */}
-        <aside className="w-80 bg-zinc-900 border-l border-zinc-800 flex flex-col shrink-0">
-          <div className="flex border-b border-zinc-800 text-xs">
-            {(['inspect', 'tests', 'challenges', 'game'] as const).map((t) => (
+        {!panelOpen && (
+          <aside className="w-8 bg-zinc-900 border-l border-zinc-800 flex flex-col items-center shrink-0 overflow-y-auto">
+            <button onClick={() => foldPanel(true)} title="Show the panel" className="w-full h-9 shrink-0 flex items-center justify-center text-zinc-400 hover:text-amber-300 border-b border-zinc-800">
+              <PanelRightOpen className="w-4 h-4" />
+            </button>
+            {SIDE_TABS.map((t) => (
               <button
                 key={t}
-                onClick={() => {
-                  setSideTab(t);
-                  if (t === 'game') setBridgeOn(true);
-                }}
+                onClick={() => openTab(t)}
+                className={`pt-3 pb-3 w-full shrink-0 text-[11px] [writing-mode:vertical-rl] border-b border-b-zinc-800 border-r-2 ${sideTab === t ? 'border-r-amber-500 text-amber-300' : 'border-r-transparent text-zinc-400 hover:text-zinc-200'}`}
+              >
+                {SIDE_TAB_LABELS[t]}
+              </button>
+            ))}
+          </aside>
+        )}
+        {/* folded, the panel stays mounted so that hints, reports and drafts survive */}
+        <aside className={`w-80 bg-zinc-900 border-l border-zinc-800 flex-col shrink-0 ${panelOpen ? 'flex' : 'hidden'}`}>
+          <div className="flex border-b border-zinc-800 text-xs">
+            <button onClick={() => foldPanel(false)} title="Fold the panel to the right" className="px-2 text-zinc-500 hover:text-amber-300">
+              <PanelRightClose className="w-4 h-4" />
+            </button>
+            {SIDE_TABS.map((t) => (
+              <button
+                key={t}
+                onClick={() => openTab(t)}
                 className={`flex-1 py-2 border-b-2 ${sideTab === t ? 'border-amber-500 text-amber-300' : 'border-transparent text-zinc-400 hover:text-zinc-200'}`}
               >
-                {t === 'inspect' ? 'Inspector' : t === 'tests' ? 'Test bench' : t === 'challenges' ? 'Challenges' : 'Game'}
+                {SIDE_TAB_LABELS[t]}
               </button>
             ))}
           </div>
