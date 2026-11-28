@@ -1,6 +1,6 @@
 # CNSim — Factorio circuit network simulator & debugger
 
-A browser sandbox and puzzle game for Factorio 2.x circuit networks, checked against the game itself. You can build circuits or paste a blueprint, then step tick by tick, inspect every network, plot signals and rewind time.
+A browser sandbox and puzzle game for Factorio 2.x circuit networks, checked against the game itself. An unofficial fan project, not affiliated with Wube Software. You can build circuits or paste a blueprint, then step tick by tick, inspect every network, plot signals and rewind time.
 
 ```bash
 ./start.sh       # install if needed, start the app and open the browser (--prod, --port N, --no-open)
@@ -10,7 +10,7 @@ Or run the steps yourself:
 
 ```bash
 npm install
-npm run dev      # http://localhost:3000
+npm run dev      # http://localhost:3000 (this computer only)
 npm test         # engine + challenge tests (vitest)
 npm run build
 npm run game-test   # compare the simulator with your installed game (see below)
@@ -34,11 +34,30 @@ npm run game-test   # compare the simulator with your installed game (see below)
 - **Display:** separate red and green pins on every terminal; labels and badges are drawn above the wires; wire display modes (W): all, dimmed, or focus on the selected/hovered entity.
 - **Space Age:** quality on any signal (pick it in the signal picker), all selector quality modes, and the expansion's items, signals and entities.
 - **Blueprints:** imports Factorio 2.0 and 1.1 strings (including blueprint books) and exports 2.0 strings. Entities the simulator doesn't model (inserters, belts, train stops, machines, rails…) are placed as placeholders with the right footprint, wire pins (only where the real entity has a circuit connector) and their blueprint settings, and are re-exported unchanged.
-- **Factorio art (optional):** `npm run assets` copies signal/item/entity icons (base game and expansions) from your own Factorio install into `public/factorio/` (git-ignored; the game's art is not redistributed). Without it the UI falls back to text badges. Pass the install path as an argument or set `FACTORIO_PATH` if it is not in a default Steam location.
+- **Factorio icons (optional):** read straight from your installed game, or from a folder you choose; without them the UI shows text badges. See [Icons](#icons).
 - **Live link to your game:** send the board into Factorio, bring circuits back, watch their signals tick by tick on the board, slow down, pause and step. Needs the included mod: see [factorio-mod/README.md](factorio-mod/README.md).
 - **Checked against the game:** `npm run game-test` runs the simulator and Factorio side by side and compares them tick by tick.
 - **Challenges:** 16 levels, ordered from beginner to expert. A badge over the board names the active level, says which pieces are locked and lets you leave it (also after a reload). Tests run on a copy of your board, and each level has a reference solution in `test/minigame.test.ts`.
 - **Examples:** 12 circuits: clock, SR latch, edge detector, Each filter + selector, radar link, tick counter, memory register, blinkers, multiplexer, stock status display, RGB colour cycle, rising-edge counter.
+
+## Icons
+
+The app does not contain the game's art. While it runs, its server reads the icons from wherever `cnsim.config.json` in the project folder says. To change that, copy the example and edit it, then restart the app:
+
+```bash
+cp cnsim.config.example.json cnsim.config.json
+```
+
+| `"assets"` | Icons come from |
+|---|---|
+| `"auto"` (default, also without the file) | The installed game, found through `FACTORIO_PATH` or the usual Steam and standalone locations. Without a game, `factorio-assets/` if it exists. |
+| A path to Factorio | That installation (the game folder, its `data` folder or the macOS app) |
+| A path to a folder of icons | A folder with a `manifest.json` and the pictures it lists |
+| `"none"` | Nowhere: text badges |
+
+Relative paths start at the project folder, and `~` is your home folder. On Windows, write paths with `/` or `\\`. The app says at startup which source it uses.
+
+The game is not needed to run the simulator. To have icons on a computer without it, run `npm run assets` where the game is installed (Node 22.18 or newer), copy the resulting `factorio-assets/` folder over, and put it in the project folder or point `"assets"` at it. The icons are Wube Software's art, so keep such a copy to yourself. Builds in `dist/` never include them: a build served by something other than this app shows text badges.
 
 ## Simulated semantics
 
@@ -58,7 +77,7 @@ npm run game-test   # compare the simulator with your installed game (see below)
 
 ## Comparing with the game
 
-`npm run game-test` needs Factorio 2.1 installed (found in the usual Steam locations, or set `FACTORIO_PATH`). It starts a private headless server that listens only on this computer, loads the small mod in `factorio-mod/cnsim-bridge`, and for every circuit checks:
+`npm run game-test` needs Factorio 2.1 installed (found in the usual Steam locations, or set `FACTORIO_PATH`). It starts a private headless server that listens only on this computer, loads the mod in `factorio-mod/cnsim-bridge` with the test commands of `factorio-mod/test-runner`, and for every circuit checks:
 
 - the blueprint imports, every entity is placed where the simulator put it, and wires and settings survive;
 - the signals on every wired connector, lamp states and colours, display messages and enable conditions, at every tick;
@@ -99,8 +118,9 @@ src/debugger/waveform-oscilloscope.tsx  logic analyzer
 src/ui/components/*            inspector, config dialogs, signal picker, modals
 src/minigame/*                 Builder helper, examples, challenge levels
 src/core/live.ts, src/bridge/  live bridge messages and the browser's end of it
-factorio-mod/cnsim-bridge/     Factorio mod: live bridge (live.lua) and test operations (test.lua)
-tools/factorio/                headless server, comparison, game data; UDP relay served by Vite
+factorio-mod/cnsim-bridge/     Factorio mod: the live bridge, as released
+factorio-mod/test-runner/      test commands the headless server adds to its copy of the mod
+tools/factorio/                headless server, comparison, game data; icon and UDP relay served by Vite
 ```
 
 **Tick pipeline** (`SimulationWorld.step`):
@@ -129,3 +149,7 @@ tools/factorio/                headless server, comparison, game data; UDP relay
 - Group rotation (R with several selected) rotates 90° about the selection centre; there is no mirror.
 - Curved rails are drawn as straight rails.
 - No browser end-to-end tests yet; the UI is verified by hand and the engine by vitest.
+
+## Licence
+
+MIT, Copyright © 2026 cid0rz: see [LICENSE](LICENSE). It covers CNSim's own work only. Factorio, its art, names and data belong to Wube Software Ltd.: see [NOTICE.md](NOTICE.md).

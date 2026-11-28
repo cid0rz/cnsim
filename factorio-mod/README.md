@@ -2,6 +2,8 @@
 
 The `cnsim-bridge` mod connects the app to the Factorio you are playing, on the same computer.
 
+It is an unofficial mod, not affiliated with or endorsed by Wube Software. MIT licence, Copyright © 2026 cid0rz ([LICENSE](cnsim-bridge/LICENSE)).
+
 ## Setup
 
 1. Install the mod (run it again after updating the app):
@@ -42,7 +44,7 @@ Hotkeys can be changed under Settings → Controls.
 - Ghosts in a selection are drawn washed out in blue and carry no signals; they switch to live values as soon as they are built. Removed entities show in red.
 - Constant combinators and chests show what they hold in the game, even if you change them after selecting. Their settings on the board stay as loaded, and wires or other settings changed in game need a new selection.
 - If the app is closed while the game is in slow motion, the game returns to normal speed by itself.
-- In multiplayer only admins can slow or pause the game. Multiplayer is untested.
+- In multiplayer only admins can slow, pause or resume the game, judged by who sends the request; a blueprint from the app goes to its sender's cursor. If several players run the app, selections and live frames go to whichever app was heard last. These rules are tested against a stand-in for the game; real multiplayer is untested.
 - Factorio treats a game with any mod as modded, which affects achievements.
 - The game listens on a local UDP port, so another program on your computer could send it the same few requests (a blueprint for your cursor, watch, speed, pause). The mod never runs code it receives. The app's relay answers only a browser on this computer, showing the app.
 
@@ -57,3 +59,20 @@ The automated test (`npm run game-test`) covers the relay, area capture, live fr
 - [ ] `Ctrl+Alt+P` and `Ctrl+Alt+O` work, **including while paused**. If they do not, `/cnsim-resume` and `/cnsim-step` do the same.
 - [ ] The speed buttons slow your game.
 - [ ] **Resume game** in the app continues your paused game.
+
+## Publishing the mod
+
+The folder `cnsim-bridge/` is the release: it holds no test commands and none of the game's files.
+
+1. For a new release, raise `version` in `info.json` and add a section to `changelog.txt`.
+2. Package it, naming the file after that version:
+
+   ```bash
+   cd factorio-mod && zip -r ../cnsim-bridge_0.4.0.zip cnsim-bridge
+   ```
+
+3. Upload it at <https://mods.factorio.com>, choosing the MIT licence and saying in the description that it needs the CNSim app and the launch option above.
+
+Before uploading, read the mod portal section of the [Factorio Terms of Service](https://www.factorio.com/terms-of-service): uploading grants Wube Software rights over the upload, and it may edit or remove a listing.
+
+`test-runner/` is not part of the mod. `npm run game-test` copies it over a private copy of the mod.

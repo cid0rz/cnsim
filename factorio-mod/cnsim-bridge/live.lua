@@ -23,29 +23,33 @@ local function state()
   return storage.live
 end
 
-local function target_player()
-  local s = state()
-  local player = s.player and s.player > 0 and game.get_player(s.player)
-  if player and player.connected then return player end
-  return game.connected_players[1]
+--- The player at whose game instance a packet from an app arrived; nil for the server's own (0).
+local function sender(event)
+  local index = event.player_index
+  if index and index > 0 then return game.get_player(index) end
 end
 
 local function notify(player, text)
   if player and player.valid then player.print({ "", "[CNSim] ", text }) end
 end
 
-local function send(message)
+--- Sends to the app that asked (`to`, its packet), else to the app that said hello last.
+local function send(message, to)
   local s = state()
-  if not s.port then return false end
+  local port = to and to.source_port or s.port
+  if not port then return false end
   local text = helpers.table_to_json(message)
   s.sent = s.sent + 1
   local parts = math.max(1, math.ceil(#text / PART))
   -- in multiplayer only the instance next to the app may send
   local only = nil
-  if game.is_multiplayer() then only = s.player end
+  if game.is_multiplayer() then
+    only = s.player
+    if to then only = to.player_index end
+  end
   for i = 1, parts do
     local packet = "CNS1 " .. s.sent .. " " .. i .. " " .. parts .. " " .. text:sub((i - 1) * PART + 1, i * PART)
-    helpers.send_udp(s.port, packet, only)
+    helpers.send_udp(port, packet, only)
   end
   return true
 end
@@ -212,6 +216,21 @@ local function allowed(player)
   return not game.is_multiplayer() or #game.connected_players == 0 or (player ~= nil and player.admin)
 end
 
+-- A request from an app is judged by who sent it, never by whose app was heard last. One from the
+-- server's own instance comes from whoever runs the game.
+local function may_control(event)
+  return (event.player_index or 0) == 0 or allowed(sender(event))
+end
+
+--- Whose cursor a blueprint from an app goes to.
+local function cursor_of(event)
+  if (event.player_index or 0) > 0 then return sender(event) end
+  for _, player in pairs(game.connected_players) do
+    if player.admin then return player end
+  end
+  return game.connected_players[1]
+end
+
 --- Runs `action` for a player in the game (nil: the server console).
 local function player_control(player, action)
   if player and not allowed(player) then return notify(player, "Only an admin can pause or step the game.") end
@@ -230,9 +249,9 @@ function requests.hello(_, event)
   status()
 end
 
-function requests.blueprint(message)
-  local player = target_player()
-  if not player then return send({ t = "error", re = "blueprint", message = "no player is in the game" }) end
+function requests.blueprint(message, event)
+  local player = cursor_of(event)
+  if not player then return send({ t = "error", re = "blueprint", message = "no player is in the game" }, event) end
   local inventory = game.create_inventory(1)
   local stack = inventory[1]
   local ok = stack.import_stack(message.bp) >= 0 and stack.valid_for_read and (stack.is_blueprint or stack.is_blueprint_book)
@@ -242,15 +261,15 @@ function requests.blueprint(message)
     player.activate_paste()
   end
   inventory.destroy()
-  if not ok then return send({ t = "error", re = "blueprint", message = "the game rejected the blueprint" }) end
+  if not ok then return send({ t = "error", re = "blueprint", message = "the game rejected the blueprint" }, event) end
   notify(player, "The blueprint from the app is in your cursor.")
-  send({ t = "done", re = "blueprint" })
+  send({ t = "done", re = "blueprint" }, event)
 end
 
-function requests.watch(message)
+function requests.watch(message, event)
   local s = state()
   if not s.capture or s.capture.id ~= message.capture then
-    return send({ t = "error", re = "watch", message = "that selection is gone: select the area in the game again" })
+    return send({ t = "error", re = "watch", message = "that selection is gone: select the area in the game again" }, event)
   end
   local every = math.max(1, math.floor(tonumber(message.every) or 1), math.ceil(#s.capture.entities / WATCH_LIMIT))
   -- frames start with the next tick, so that each one shows a different state
@@ -262,28 +281,26 @@ function requests.unwatch()
   status()
 end
 
-function requests.speed(message)
-  if not allowed(target_player()) then return send({ t = "error", re = "speed", message = "only an admin can change the speed" }) end
+function requests.speed(message, event)
+  if not may_control(event) then return send({ t = "error", re = "speed", message = "only an admin can change the speed" }, event) end
   local speed = math.min(1, math.max(0.01, tonumber(message.speed) or 1))
   game.speed = speed
   state().slowed = speed < 1
   status()
 end
 
-function requests.pause()
-  local player = target_player()
-  if not allowed(player) then return send({ t = "error", re = "pause", message = "only an admin can pause the game" }) end
+function requests.pause(_, event)
+  if not may_control(event) then return send({ t = "error", re = "pause", message = "only an admin can pause the game" }, event) end
   if game.tick_paused then return status() end
   pause_after(0)
-  notify(player, "Paused by the app. Resume there, or with /cnsim-resume; /cnsim-step runs one tick.")
+  notify(sender(event) or game.connected_players[1], "Paused by the app. Resume there, or with /cnsim-resume; /cnsim-step runs one tick.")
 end
 
-function requests.resume()
-  local player = target_player()
-  if not allowed(player) then return send({ t = "error", re = "resume", message = "only an admin can resume the game" }) end
+function requests.resume(_, event)
+  if not may_control(event) then return send({ t = "error", re = "resume", message = "only an admin can resume the game" }, event) end
   if not game.tick_paused then return status() end
   resume()
-  notify(player, "Resumed by the app.")
+  notify(sender(event) or game.connected_players[1], "Resumed by the app.")
 end
 
 local function receive(event)
@@ -308,7 +325,7 @@ local function receive(event)
   local request = decoded and type(message) == "table" and requests[message.t]
   if not request then return end
   local ok, problem = pcall(request, message, event)
-  if not ok then send({ t = "error", re = message.t, message = tostring(problem) }) end
+  if not ok then send({ t = "error", re = message.t, message = tostring(problem) }, event) end
 end
 
 -- ---------------------------------------------------------------------------------------------

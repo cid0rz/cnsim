@@ -3,8 +3,9 @@
  *   GET  /bridge/events   server-sent events: what the game says, and whether it answers
  *   POST /bridge/send     one message for the game
  *
- * The app's server also listens on the local network, so these two answer only to a browser on this
- * computer showing the app itself.
+ * The app's server listens on this computer only, but can be started for the local network
+ * (`--host`), and any web page can try to reach a local server: so these two answer only to a browser
+ * on this computer showing the app itself.
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Plugin } from 'vite';

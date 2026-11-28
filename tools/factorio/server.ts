@@ -1,29 +1,21 @@
 import fs from 'node:fs';
-import os from 'node:os';
 import net from 'node:net';
 import dgram from 'node:dgram';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { ChildProcess, execFileSync, spawn } from 'node:child_process';
 import { Rcon } from './rcon.js';
+import { installCandidates } from './assets.js';
 
 const PROJECT = path.resolve(import.meta.dirname, '..', '..');
 // Everything the test server reads or writes lives in its working folder inside the project:
 // the player's saves and mods are never touched.
 const MOD = path.join(PROJECT, 'factorio-mod', 'cnsim-bridge');
+/** The test commands, laid over the test server's own copy of the mod. */
+const TEST_RUNNER = path.join(PROJECT, 'factorio-mod', 'test-runner');
 
 export function findFactorio(): { root: string; binary: string } {
-  const home = os.homedir();
-  const roots = [
-    process.env.FACTORIO_PATH,
-    `${home}/.steam/steam/steamapps/common/Factorio`,
-    `${home}/.local/share/Steam/steamapps/common/Factorio`,
-    `${home}/factorio`,
-    '/opt/factorio',
-    '/Applications/factorio.app/Contents',
-    'C:/Program Files (x86)/Steam/steamapps/common/Factorio',
-    'C:/Program Files/Factorio'
-  ].filter((r): r is string => !!r);
+  const roots = installCandidates();
   const binaries = ['bin/x64/factorio', 'bin/x64/factorio.exe', 'MacOS/factorio'];
   for (const root of roots) {
     const binary = binaries.map((b) => path.join(root, b)).find((b) => fs.existsSync(b));
@@ -66,6 +58,8 @@ export interface ServerOptions {
   udpPort?: number;
   /** Working folder, so that two servers do not share one. */
   folder?: string;
+  /** The mod exactly as players get it, without the test commands (so `call` does not work). */
+  released?: boolean;
 }
 
 /** Starts a private headless Factorio server (localhost only, installed expansions + cnsim-bridge). */
@@ -77,6 +71,7 @@ export async function startServer(options: ServerOptions = {}): Promise<GameServ
   fs.rmSync(WORK, { recursive: true, force: true });
   fs.mkdirSync(path.join(WORK, 'write'), { recursive: true });
   fs.cpSync(MOD, path.join(WORK, 'mods', 'cnsim-bridge'), { recursive: true });
+  if (!options.released) fs.cpSync(TEST_RUNNER, path.join(WORK, 'mods', 'cnsim-bridge'), { recursive: true });
   const config = path.join(WORK, 'config.ini');
   fs.writeFileSync(config, `[path]\nread-data=${data}\nwrite-data=${path.join(WORK, 'write')}\n`);
   const settings = path.join(WORK, 'server-settings.json');

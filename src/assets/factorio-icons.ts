@@ -2,8 +2,9 @@ import type React from 'react';
 import type { SignalID } from '../core/types/signal.js';
 
 /**
- * Optional Factorio icons, copied from the user's own installation by `npm run assets`
- * into public/factorio/. Everything degrades to text badges when they are missing.
+ * Optional Factorio icons, served by the app's server under factorio/ from the user's own game or
+ * the folder set in cnsim.config.json (tools/factorio/assets.ts). Everything degrades to text badges
+ * when there are none.
  */
 interface Manifest {
   signal: Record<string, string>;

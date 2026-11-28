@@ -1,4 +1,4 @@
--- Helpers shared by the test runner (test.lua) and the live bridge (live.lua).
+-- Helpers of the live bridge (live.lua), also used by the automated tests.
 local common = {}
 
 -- Empty Lua tables serialise as {}, so lists are always returned inside a keyed object

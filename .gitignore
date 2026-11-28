@@ -3,8 +3,15 @@ dist/
 .DS_Store
 *.log
 
-# Factorio art copied from a local install (copyrighted; see scripts/import-factorio-assets.mjs)
+# Factorio art copied from a local install (copyrighted, never committed)
+factorio-assets/
 public/factorio/
+
+# this computer's settings (see cnsim.config.example.json)
+cnsim.config.json
+
+# packaged mod releases
+cnsim-bridge_*.zip
 
 # private working folder of the headless Factorio test server
 .game-test/

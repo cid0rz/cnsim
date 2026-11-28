@@ -10,6 +10,7 @@ import { compareWithGame } from '../tools/factorio/compare.js';
 import { GAME_CIRCUITS } from '../tools/factorio/circuits.js';
 import { gameDataSource, GameInfo, Prototypes } from '../tools/factorio/game-data.js';
 import { compareReach } from '../tools/factorio/reach.js';
+import { GameLink } from '../tools/factorio/link.js';
 
 /**
  * Compares the simulator with the real game (`npm run game-test`, needs Factorio installed).
@@ -100,6 +101,24 @@ describe.skipIf(!enabled)('simulator against the real game', () => {
   }
 
   describe('live bridge', () => liveBridgeTests(() => ({ game, gamePort })));
+
+  describe('released mod', () => {
+    it('answers the app and has no test commands', async () => {
+      const udpPort = await freeUdpPort();
+      const server = await startServer({ udpPort, folder: '.game-test/release', released: true });
+      const link = new GameLink({ gamePort: udpPort, heartbeatMs: 200 });
+      try {
+        const status = new Promise<any>((resolve) => link.on('message', (m) => m.t === 'status' && resolve(m)));
+        await link.start();
+        const version = JSON.parse(fs.readFileSync('factorio-mod/cnsim-bridge/info.json', 'utf8')).version;
+        expect((await status).mod).toBe(version);
+        await expect(server.call('info')).rejects.toThrow(/unexpected reply/);
+      } finally {
+        link.stop();
+        await server.stop();
+      }
+    }, 150000);
+  });
 
   if (files.length) {
     describe('your blueprints', () => {

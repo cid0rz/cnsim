@@ -47,12 +47,6 @@ if [[ ! -f node_modules/.package-lock.json || package-lock.json -nt node_modules
   npm install
 fi
 
-# optional Factorio icons: the app works without them
-if [[ ! -f public/factorio/manifest.json ]]; then
-  echo "Importing icons from your Factorio installation..."
-  npm run assets || echo "Icons not imported; continuing with text badges. (Set FACTORIO_PATH to point at the game.)"
-fi
-
 if [[ $mode == prod ]]; then
   npm run build
   exec npx vite preview --port "$port" "${open[@]}"

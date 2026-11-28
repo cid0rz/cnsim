@@ -1,0 +1,12 @@
+---------------------------------------------------------------------------------------------------
+Version: 0.4.0
+Date: 2026-11-28
+  Features:
+    - Send circuits between the CNSim app and your game, both ways.
+    - Watch a selection live, with ghosts and removed entities shown.
+    - Slow down, pause, step and resume the game.
+  Bugfixes:
+    - In multiplayer, requests to pause, resume or change the speed are checked against the admin rights of whoever sent them.
+    - In multiplayer, a blueprint from an app goes to the cursor of its sender.
+  Changes:
+    - The commands used by the automated tests are no longer part of the mod.

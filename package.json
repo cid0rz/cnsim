@@ -3,11 +3,17 @@
   "version": "1.0.0",
   "description": "Factorio Circuit Network Simulator and Debugger",
   "type": "module",
+  "private": true,
+  "author": "cid0rz",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.18"
+  },
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
     "test": "vitest run",
-    "assets": "node scripts/import-factorio-assets.mjs",
+    "assets": "node scripts/export-assets.mjs",
     "install-mod": "node scripts/install-mod.mjs",
     "ingame-tests": "GEN_INGAME=1 vitest run test/ingame-tests.test.ts",
     "game-test": "GAME_TEST=1 vitest run test/game.test.ts",

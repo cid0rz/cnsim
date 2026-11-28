@@ -964,7 +964,7 @@ const HelpOverlay: React.FC<{ onClose: () => void }> = ({ onClose }) => {
   ];
   return (
     <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4" onMouseDown={onClose}>
-      <div className="bg-zinc-900 border border-zinc-600 rounded-lg p-5 max-w-xl w-full text-xs text-zinc-200 space-y-4" onMouseDown={(e) => e.stopPropagation()}>
+      <div className="bg-zinc-900 border border-zinc-600 rounded-lg p-5 max-w-xl w-full max-h-full overflow-y-auto text-xs text-zinc-200 space-y-4" onMouseDown={(e) => e.stopPropagation()}>
         <h2 className="text-sm font-bold text-amber-300">How the simulator works</h2>
         <ul className="list-disc pl-4 space-y-1 text-zinc-300 leading-relaxed">
           <li>Signals are 32-bit signed integers; a signal with value 0 does not exist on a wire.</li>
@@ -985,6 +985,9 @@ const HelpOverlay: React.FC<{ onClose: () => void }> = ({ onClose }) => {
             ))}
           </tbody>
         </table>
+        <p className="text-[10px] text-zinc-500 leading-relaxed">
+          CNSim © 2026 cid0rz, MIT licence. An unofficial fan project, not affiliated with or endorsed by Wube Software. Factorio, its art and its game data belong to Wube Software Ltd.
+        </p>
         <div className="text-right">
           <button onClick={onClose} className="px-3 py-1 rounded bg-amber-600 text-zinc-950 font-semibold">
             Got it
