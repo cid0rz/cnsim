@@ -50,6 +50,7 @@ function readProbes(raw: unknown, world: SimulationWorld): Probe[] {
       Number.isInteger(p.connectorId) &&
       (p.mode === 'network' || p.mode === 'output' || (p.mode === 'status' && typeof p.status === 'string')) &&
       (p.signal === undefined || typeof p.signal?.name === 'string') &&
+      (p.names === undefined || (isObject(p.names) && Object.values(p.names).every((n) => typeof n === 'string'))) &&
       !!world.getEntity(p.entityId as number)
   );
 }

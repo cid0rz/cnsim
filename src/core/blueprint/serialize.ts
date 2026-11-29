@@ -79,6 +79,16 @@ function unmodelledFields(bpe: BlueprintEntity): Record<string, any> {
   return rest;
 }
 
+/** The items a blueprint asks to have put into a container. */
+function requestedItems(plans: any): { signal: SignalID; count: number }[] {
+  if (!Array.isArray(plans)) return [];
+  return plans.flatMap((plan) => {
+    const signal = normalizeSignal({ ...plan.id, type: 'item' });
+    const count = (plan.items?.in_inventory ?? []).reduce((sum: number, at: any) => sum + (at.count ?? 1), 0);
+    return signal && count > 0 ? [{ signal, count }] : [];
+  });
+}
+
 function cond(raw: any): CircuitCondition {
   return {
     first_signal: normalizeSignal(raw?.first_signal),
@@ -230,8 +240,11 @@ export function importBlueprint(bp: BlueprintData): ImportResult {
         (p: any): DisplayMessage => ({ text: p.text ?? '', icon: normalizeSignal(p.icon), condition: p.condition ? cond(p.condition) : undefined })
       );
     } else if (entity instanceof StorageChest) {
-      // Blueprints do not store contents (chests start empty), but they do store logistic settings.
+      // Blueprints do not store contents, but they keep logistic settings and the items a chest
+      // should be given when built: those are what it starts with here.
       entity.raw = unmodelledFields(bpe);
+      entity.inventory = requestedItems(bpe.items);
+      entity.commitOutputs();
     } else if (entity instanceof GenericEntity) {
       entity.raw = unmodelledFields(bpe);
       unsupported.add(bpe.name);
@@ -530,7 +543,8 @@ export function exportBlueprint(
       const sim: any = {};
       if (e.locked) sim.locked = true;
       if (e instanceof GenericEntity && e.readings.length) sim.readings = e.readings.map((r) => ({ signal: r.signal, count: r.count }));
-      if (e instanceof StorageChest && e.inventory.length) {
+      // also when emptied, or the items the blueprint asks for would come back
+      if (e instanceof StorageChest && (e.inventory.length || e.raw.items)) {
         sim.inventory = e.inventory.map((i) => ({ signal: i.signal, count: i.count }));
       }
       if (Object.keys(sim).length) bpe.cnsim = sim;

@@ -611,30 +611,43 @@ const LampConfig: React.FC<{ lamp: SmallLamp; edit: Edit }> = ({ lamp, edit }) =
   </>
 );
 
-const ChestConfig: React.FC<{ chest: StorageChest; edit: Edit }> = ({ chest, edit }) => (
+const ChestConfig: React.FC<{ chest: StorageChest; edit: Edit }> = ({ chest, edit }) => {
+  /** A change by hand replaces whatever trains left in the chest. */
+  const change = (fn: () => void) =>
+    edit(() => {
+      fn();
+      chest.held = undefined;
+    });
+  return (
   <Box
     title="Contents (read onto the wire)"
     right={
-      <SmallBtn onClick={() => edit(() => chest.inventory.push({ signal: { type: 'item', name: 'iron-plate' }, count: 100 }))}>
+      <SmallBtn onClick={() => change(() => chest.inventory.push({ signal: { type: 'item', name: 'iron-plate' }, count: 100 }))}>
         <Plus className="w-3 h-3" /> Add item
       </SmallBtn>
     }
   >
+    {chest.held && (
+      <p className="text-amber-400">
+        Trains have moved items: it now holds {chest.held.reduce((sum, i) => sum + i.count, 0)}. What you set here is what a reset starts with; changing it also refills the chest now.
+      </p>
+    )}
     {chest.inventory.length === 0 && <p className="text-zinc-500 italic">Empty. Add items to use the chest as a test input.</p>}
     <div className="grid grid-cols-2 gap-2">
       {chest.inventory.map((it, i) => (
         <div key={i} className="flex items-center gap-1.5 bg-zinc-900 rounded p-1">
-          <SignalPicker value={it.signal} allowEmpty={false} onChange={(s) => s && edit(() => (it.signal = s))} />
-          <NumberInput value={it.count} onChange={(n) => edit(() => (it.count = Math.max(0, n)))} className="flex-1 min-w-0" />
-          <button onClick={() => edit(() => chest.inventory.splice(i, 1))} className="text-zinc-500 hover:text-red-400 p-1">
+          <SignalPicker value={it.signal} allowEmpty={false} onChange={(s) => s && change(() => (it.signal = s))} />
+          <NumberInput value={it.count} onChange={(n) => change(() => (it.count = Math.max(0, n)))} className="flex-1 min-w-0" />
+          <button onClick={() => change(() => chest.inventory.splice(i, 1))} className="text-zinc-500 hover:text-red-400 p-1">
             <Trash2 className="w-3.5 h-3.5" />
           </button>
         </div>
       ))}
     </div>
-    <p className="text-zinc-500">Contents are simulator-only (blueprints do not store chest contents).</p>
+    <p className="text-zinc-500">Contents are simulator-only. A blueprint only says which items to put into a chest when it is built.</p>
   </Box>
-);
+  );
+};
 
 const GenericConfig: React.FC<{ e: GenericEntity; edit: Edit }> = ({ e, edit }) => {
   const cat = catalogEntry(e.name);

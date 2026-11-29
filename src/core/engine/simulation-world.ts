@@ -7,8 +7,9 @@ import { decodeBlueprintString, encodeBlueprintString, extractBlueprints } from 
 import { BlueprintData, importBlueprint, exportBlueprint, ExportOptions } from '../blueprint/serialize.js';
 import { SignalID, SignalMap, createSignalMap, cloneSignalMap, getSignal, addSignals, normalizeSignal } from '../types/signal.js';
 import { Comparator, evaluateComparator } from '../math/conditions.js';
-import { TestBench, createBench, activeCase, injectedAt } from './test-bench.js';
+import { TestBench, createBench, activeCase, injectedAt, injectionsDiffer } from './test-bench.js';
 import type { LiveFrame } from '../live.js';
+import { TrainSystem, TrainSnapshot, DEFAULT_TRAIN_SETTINGS, railDataOf, renumberRailData } from '../trains/train-system.js';
 
 /** Everything needed to restore the simulation to a given tick (configuration excluded). */
 export interface WorldSnapshot {
@@ -18,6 +19,8 @@ export interface WorldSnapshot {
   states: Map<number, unknown>;
   /** Network values reported by the game (live view): they cannot be recomputed from outputs. */
   networks?: Map<string, SignalMap>;
+  /** Where the simulated trains were and what they and the chests they serve held. */
+  trains?: TrainSnapshot;
 }
 
 export interface Breakpoint {
@@ -33,6 +36,8 @@ export interface Breakpoint {
   mode?: 'network' | 'output' | 'status';
   /** For mode 'status': which state of the entity (BaseEntity.statusAspects). */
   status?: string;
+  /** The name the watched trace was given, used instead of the signal's. */
+  name?: string;
 }
 
 export interface StepResult {
@@ -46,7 +51,7 @@ export interface StepResult {
  *   1. networks hold the outputs committed last tick (+ live sources)
  *   2. every combinator reads its input networks and computes its next output
  *   3. sinks (lamps, displays, enable conditions) react to those same networks, so what they
- *      show is always one tick behind the wire, as in the game
+ *      show is always one tick behind the wire, as in the game; then the trains move on
  *   4. outputs are committed (=> the 1-tick combinator delay) and the networks re-summed
  *   5. a snapshot is pushed to the history ring buffer; breakpoints are checked
  */
@@ -58,6 +63,8 @@ export class SimulationWorld {
   public maxHistoryLength = 3600;
   /** Programmable stimuli and checks (simulator-only, saved with the board). */
   public bench: TestBench = createBench();
+  /** Trains following the schedules of the loaded blueprint. */
+  public readonly trains = new TrainSystem(this);
 
   private nextEntityId = 1;
   private history: WorldSnapshot[] = [];
@@ -88,6 +95,8 @@ export class SimulationWorld {
     this.entities.clear();
     this.wireGraph.clear();
     this.nextEntityId = 1;
+    this.trains.data = {};
+    this.trains.settings = { ...DEFAULT_TRAIN_SETTINGS };
     this.resetSimulation();
   }
 
@@ -142,6 +151,7 @@ export class SimulationWorld {
     if (this.live) this.resetSimulation();
     this.revision++;
     this.wireGraph.markDirty();
+    this.trains.sync();
     for (const e of this.entities.values()) if (e.isStaticSource) e.commitOutputs();
     this.aggregateWireNetworks();
     this.refreshSinks();
@@ -258,7 +268,7 @@ export class SimulationWorld {
   }
 
   /** The value a network had when a snapshot was taken (current wiring). */
-  private recordedNetwork(snapshot: WorldSnapshot, entityId: number, connectorId: number): SignalMap {
+  public recordedNetwork(snapshot: WorldSnapshot, entityId: number, connectorId: number): SignalMap {
     const net = this.wireGraph.getNetworkForNode(entityId, connectorId);
     if (!net) return EMPTY;
     const m = createSignalMap();
@@ -287,6 +297,7 @@ export class SimulationWorld {
     const ctx = this.makeContext();
     for (const e of this.entities.values()) e.evaluate(ctx);
     this.updateSinks(ctx);
+    this.trains.step(ctx);
     for (const e of this.entities.values()) e.commitOutputs();
     this.currentTick++;
     this.aggregateWireNetworks();
@@ -326,6 +337,8 @@ export class SimulationWorld {
     for (const e of this.entities.values()) e.resetSimulationState();
     this.history = [];
     this.wireGraph.markDirty();
+    this.trains.reset();
+    for (const e of this.entities.values()) if (e.isStaticSource) e.commitOutputs();
     this.aggregateWireNetworks();
     this.refreshSinks();
     this.updateViews();
@@ -348,13 +361,14 @@ export class SimulationWorld {
       if (s !== undefined) states.set(id, s);
     }
     this.recordedRevision = this.revision;
-    this.history.push({ tick: this.currentTick, rng: this.rngState, outputs, states });
+    this.history.push({ tick: this.currentTick, rng: this.rngState, outputs, states, trains: this.trains.snapshot() });
     if (this.history.length > this.maxHistoryLength) this.history.shift();
   }
 
   private restoreSnapshot(s: WorldSnapshot): void {
     this.currentTick = s.tick;
     this.rngState = s.rng;
+    this.trains.restore(s.trains);
     for (const [id, e] of this.entities) {
       e.setActiveOutputs(s.outputs.get(id) ?? new Map());
       if (s.states.has(id)) e.loadState(s.states.get(id));
@@ -387,7 +401,7 @@ export class SimulationWorld {
       const { entityId: eid, connectorId: cid } = parseNodeKey(nodeKey);
       const e = this.entities.get(eid);
       // live sources reflect their current configuration
-      const sig = e && e.isStaticSource ? e.getActiveOutputSignals(cid) : snapshot.outputs.get(eid)?.get(cid);
+      const sig = e && e.isStaticSource && !e.driven ? e.getActiveOutputSignals(cid) : snapshot.outputs.get(eid)?.get(cid);
       if (sig) addSignals(m, sig);
     }
     const inj = this.injections(snapshot.tick);
@@ -401,7 +415,7 @@ export class SimulationWorld {
   /** An entity's own output at a past snapshot. */
   public sampleOutput(snapshot: WorldSnapshot, entityId: number, connectorId: number): SignalMap {
     const e = this.entities.get(entityId);
-    if (e && e.isStaticSource && !snapshot.networks) return e.getActiveOutputSignals(connectorId);
+    if (e && e.isStaticSource && !e.driven && !snapshot.networks) return e.getActiveOutputSignals(connectorId);
     return snapshot.outputs.get(entityId)?.get(connectorId) ?? EMPTY;
   }
 
@@ -481,8 +495,8 @@ export class SimulationWorld {
 
   /** The condition of a breakpoint in words. */
   public describeBreakpoint(bp: Breakpoint): string {
-    let what = bp.signal?.name ?? '';
-    if (bp.mode === 'status') {
+    let what = bp.name ?? bp.signal?.name ?? '';
+    if (bp.mode === 'status' && !bp.name) {
       const label = this.entities.get(bp.entityId)?.statusAspects().find((a) => a.key === bp.status)?.label ?? bp.status;
       what = `${label} of #${bp.entityId}`;
     }
@@ -499,6 +513,8 @@ export class SimulationWorld {
     const warnings = this.loadBlueprintData(choice.data);
     this.bench = createBench();
     this.resetSimulation();
+    const unknown = this.trains.unsupported();
+    if (unknown.length) warnings.push(`Train conditions that are never met here: ${unknown.join(', ')}.`);
     if (choices.length > 1) warnings.unshift(`Blueprint book: loaded "${choice.label}" (${index + 1} of ${choices.length}).`);
     return warnings;
   }
@@ -510,6 +526,8 @@ export class SimulationWorld {
     this.entities.clear();
     this.wireGraph.clear();
     this.nextEntityId = 1;
+    this.trains.data = railDataOf(bp);
+    this.trains.settings = { ...DEFAULT_TRAIN_SETTINGS, ...bp.cnsim_trains };
     const simState = new Map((bp.entities ?? []).filter((e) => e.cnsim).map((e) => [e.entity_number, e.cnsim]));
     for (const e of entities) {
       const s = simState.get(e.id);
@@ -526,7 +544,12 @@ export class SimulationWorld {
   }
 
   public toBlueprintData(opts: ExportOptions = {}): BlueprintData {
-    return exportBlueprint(Array.from(this.entities.values()), this.getAllWires(), opts);
+    const entities = Array.from(this.entities.values()).sort((a, b) => a.id - b.id);
+    const data = exportBlueprint(entities, this.getAllWires(), opts);
+    const numberOf = new Map(entities.map((e, i) => [e.id, opts.preserveIds ? e.id : i + 1]));
+    Object.assign(data, renumberRailData(this.trains.data, numberOf));
+    if (opts.includeSimState && this.trains.data.schedules) data.cnsim_trains = { ...this.trains.settings };
+    return data;
   }
 
   /** Exports the circuit as a Factorio 2.0 blueprint string. */
@@ -564,6 +587,25 @@ export class SimulationWorld {
     this.challenge = typeof data.cnsim_level === 'string' ? data.cnsim_level : undefined;
     this.resetSimulation();
     if (replayToTick > 0) this.replayTo(Math.min(replayToTick, MAX_REPLAY_TICKS));
+  }
+
+  /**
+   * Applies an edit of the test bench while a test is being stepped through. If it changes what was
+   * injected before the current tick, the board is run again from tick 0 up to here, so that it shows
+   * what a run of the case as it now is would show. Returns whether that happened.
+   */
+  public editTest(fn: () => void): boolean {
+    const before = this.liveCase() && structuredClone(this.liveCase());
+    const tick = this.currentTick;
+    fn();
+    const after = this.liveCase();
+    if (before && after?.id === before.id && injectionsDiffer(before, after, tick)) {
+      this.resetSimulation();
+      this.replayTo(Math.min(tick, MAX_REPLAY_TICKS));
+      return true;
+    }
+    this.touch();
+    return false;
   }
 
   /** Runs silently (breakpoints ignored) until the given tick. */

@@ -1,0 +1,107 @@
+import React from 'react';
+import { SimulationWorld } from '../../core/engine/simulation-world.js';
+import { TestCase, CheckProgress, caseLength, injectedAt } from '../../core/engine/test-bench.js';
+import { signalMapEntries } from '../../core/types/signal.js';
+import { signalDisplay } from '../../core/types/signal-catalog.js';
+import { parseNodeKey } from '../../core/graph/wire-network.js';
+import { prettyName } from '../../renderer/circuit-canvas.js';
+import { pinLabel } from './TestBenchPanel.js';
+import { RotateCcw, StepBack, StepForward, Play, Pause, SkipForward, X, Zap } from 'lucide-react';
+
+interface Props {
+  world: SimulationWorld;
+  testCase: TestCase;
+  progress: CheckProgress[];
+  playing: boolean;
+  onRestart: () => void;
+  onBack: () => void;
+  onStep: () => void;
+  onPlay: () => void;
+  onToEnd: () => void;
+  onStop: () => void;
+}
+
+/** The controls of a test being stepped through, over the board, with what happens at this tick. */
+export const TestRunBar: React.FC<Props> = ({ world, testCase, progress, playing, onRestart, onBack, onStep, onPlay, onToEnd, onStop }) => {
+  const tick = world.currentTick;
+  const end = caseLength(testCase);
+  const count = (...states: CheckProgress['state'][]) => progress.filter((p) => states.includes(p.state)).length;
+  const passed = count('passed');
+  const failed = count('failed');
+  const open = count('pending', 'running');
+  const unchecked = count('unchecked');
+  const injected = Array.from(injectedAt(testCase, tick)).filter(([, signals]) => Object.keys(signals).length);
+
+  return (
+    <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 w-[30rem] max-w-[calc(100%-2rem)] rounded-lg border border-sky-700 bg-zinc-900/95 shadow-xl text-xs text-zinc-100">
+      <div className="flex items-center gap-1.5 px-2 pt-1.5">
+        <span className="font-semibold text-sky-300 truncate flex-1 min-w-0" title={testCase.name}>
+          {testCase.name}
+        </span>
+        <span className="font-mono whitespace-nowrap">
+          tick {tick} / {end}
+        </span>
+        <div className="flex items-center gap-0.5 ml-1">
+          <Control title="Back to tick 0" onClick={onRestart} disabled={tick === 0}>
+            <RotateCcw className="w-3.5 h-3.5" />
+          </Control>
+          <Control title="One tick back (, or ←)" onClick={onBack} disabled={tick === 0}>
+            <StepBack className="w-3.5 h-3.5" />
+          </Control>
+          <Control title="One tick on (. or →)" onClick={onStep} disabled={tick >= end} primary>
+            <StepForward className="w-3.5 h-3.5" />
+          </Control>
+          <Control title={playing ? 'Pause (Space)' : 'Play to the end at the chosen speed (Space)'} onClick={onPlay} disabled={tick >= end && !playing}>
+            {playing ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+          </Control>
+          <Control title="Run to the end now" onClick={onToEnd} disabled={tick >= end}>
+            <SkipForward className="w-3.5 h-3.5" />
+          </Control>
+          <Control title="Stop stepping" onClick={onStop}>
+            <X className="w-3.5 h-3.5" />
+          </Control>
+        </div>
+      </div>
+      <div className="mx-2 mt-1 h-1 rounded bg-zinc-800 overflow-hidden">
+        <div className={`h-full ${failed ? 'bg-red-500' : 'bg-sky-500'}`} style={{ width: `${Math.min(100, (tick / Math.max(1, end)) * 100)}%` }} />
+      </div>
+      <div className="flex items-start gap-3 px-2 py-1.5 text-[11px]">
+        <div className="flex-1 min-w-0 max-h-16 overflow-y-auto">
+          {injected.length === 0 && <span className="text-zinc-500">No stimulus at this tick</span>}
+          {injected.map(([node, signals]) => {
+            const { entityId, connectorId } = parseNodeKey(node);
+            const entity = world.getEntity(entityId);
+            return (
+              <div key={node} className="flex items-center gap-1 text-amber-300">
+                <Zap className="w-3 h-3 shrink-0" />
+                <span className="font-mono">{signalMapEntries(signals).map((s) => `${signalDisplay(s.signal).label} = ${s.count}`).join(', ')}</span>
+                <span className="truncate text-zinc-400">
+                  → {entity ? entity.customName || prettyName(entity) : 'missing'} · {pinLabel(world, entityId, connectorId)}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+        <div className="whitespace-nowrap font-mono">
+          {progress.length === 0 && <span className="text-zinc-500">no checks</span>}
+          {passed > 0 && <span className="text-emerald-400 ml-2">✓ {passed} passed</span>}
+          {failed > 0 && <span className="text-red-400 ml-2">✗ {failed} failed</span>}
+          {open > 0 && <span className="text-zinc-400 ml-2">{open} open</span>}
+          {unchecked > 0 && (
+            <span className="text-amber-400 ml-2" title="Some of their ticks are older than the history the simulator keeps">
+              {unchecked} partly checked
+            </span>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+const Control: React.FC<React.ButtonHTMLAttributes<HTMLButtonElement> & { primary?: boolean }> = ({ primary, ...props }) => (
+  <button
+    {...props}
+    aria-label={props.title}
+    className={`p-1 rounded disabled:opacity-30 ${primary ? 'bg-sky-600 hover:bg-sky-500 text-white' : 'bg-zinc-800 hover:bg-zinc-700 text-zinc-200'}`}
+  />
+);

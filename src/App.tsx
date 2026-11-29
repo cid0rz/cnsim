@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { SimulationWorld } from './core/engine/simulation-world.js';
 import { CircuitCanvas, Tool, WireView } from './renderer/circuit-canvas.js';
-import type { Probe } from './core/probes.js';
+import { Probe, channelOf } from './core/probes.js';
 import { openBoard, packBoard, boardInfo, hasContent } from './core/board.js';
 import { BOARD_KEY, browserStore, keepCopy, putSave, listSaves, startBoard, Startup } from './core/board-store.js';
 import { BoardsModal } from './ui/components/BoardsModal.js';
@@ -25,6 +25,10 @@ import { longWires, longWireWarning } from './core/wire-reach.js';
 import { LongWireNotice } from './ui/components/LongWireNotice.js';
 import { Clip, copySelection, clipToString, clipFromText, rotateGroup } from './core/engine/clipboard.js';
 import { EXAMPLES, loadExample } from './minigame/examples.js';
+import { TrainsPanel } from './ui/components/TrainsPanel.js';
+import { Pacer } from './core/pacer.js';
+import { activeCase, caseLength, checkProgress } from './core/engine/test-bench.js';
+import { TestRunBar } from './ui/components/TestRunBar.js';
 import { SignalID, signalKey } from './core/types/signal.js';
 import { Direction } from './core/entities/base-entity.js';
 import {
@@ -33,8 +37,9 @@ import {
 
 const SPEEDS = [1, 5, 15, 30, 60, 120, 300, 600, 3000];
 const PANEL_KEY = 'cnsim.panel';
-const SIDE_TABS = ['inspect', 'tests', 'challenges', 'game'] as const;
-const SIDE_TAB_LABELS = { inspect: 'Inspector', tests: 'Test bench', challenges: 'Challenges', game: 'Game' };
+const SIDE_TABS = ['inspect', 'tests', 'challenges', 'game', 'trains'] as const;
+type SideTab = (typeof SIDE_TABS)[number];
+const SIDE_TAB_LABELS: Record<SideTab, string> = { inspect: 'Inspector', tests: 'Test bench', challenges: 'Challenges', game: 'Game', trains: 'Trains' };
 
 export const App: React.FC = () => {
   const worldRef = useRef<SimulationWorld | null>(null);
@@ -53,6 +58,10 @@ export const App: React.FC = () => {
   const rerender = useCallback(() => setFrame((f) => f + 1), []);
   const [playing, setPlaying] = useState(false);
   const [tps, setTps] = useState(60);
+  /** The test being stepped through on the board, and whether its stimuli were live before. */
+  const [testRun, setTestRun] = useState<{ caseId: string; wasLive: boolean } | null>(null);
+  /** Set while the board cannot keep up with `tps`. */
+  const [reached, setReached] = useState<number>();
   const [tool, setTool] = useState<Tool>({ mode: 'select' });
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [placeDir, setPlaceDir] = useState<Direction>(4);
@@ -82,7 +91,8 @@ export const App: React.FC = () => {
   const [notices, setNotices] = useState(startup.notices);
   const notify = (notice: string) => setNotices((n) => (n.includes(notice) ? n : [...n, notice]));
   const [scopeOpen, setScopeOpen] = useState(true);
-  const [sideTab, setSideTab] = useState<'inspect' | 'tests' | 'challenges' | 'game'>('inspect');
+  const [chosenTab, setSideTab] = useState<SideTab>('inspect');
+  const [centerOn, setCenterOn] = useState<{ x: number; y: number }>();
   /** The right-hand panel can be folded away to give the board its room. */
   const [panelOpen, setPanelOpen] = useState(() => {
     try {
@@ -280,6 +290,7 @@ export const App: React.FC = () => {
         signal: p.signal,
         mode: p.mode,
         status: p.status,
+        name: p.names?.[channelOf(p.mode === 'status' ? undefined : p.signal)],
         comparator: p.breakpoint!.comparator,
         value: p.breakpoint!.value,
         enabled: true
@@ -292,29 +303,35 @@ export const App: React.FC = () => {
     if (world.live) return setPlaying(false);
     let raf = 0;
     let last = performance.now();
-    let acc = 0;
+    const pacer = new Pacer();
+    // playing a stepped test stops at its end; played on from there it is the plain simulation
+    const stopAt = () => {
+      const tc = testRun && activeCase(world.bench);
+      return tc ? caseLength(tc) : Infinity;
+    };
+    const toEnd = world.currentTick < stopAt();
     const loop = (now: number) => {
-      acc += ((now - last) / 1000) * tps;
+      const r = pacer.frame(world, now - last, tps, toEnd ? stopAt() : Infinity);
       last = now;
-      const n = Math.min(Math.floor(acc), 5000);
-      acc -= n;
-      if (acc > 50) acc = 0; // fell behind: drop
-      if (n > 0) {
-        const r = world.run(n);
-        if (r.breakpoint) {
-          setPlaying(false);
-          const bp = r.breakpoint;
-          showToast(`Breakpoint hit at tick ${world.currentTick}: ${world.describeBreakpoint(bp)}`, 'bp');
-          rerender();
-          return;
-        }
-        rerender();
+      setReached(pacer.reached);
+      if (r.ran > 0) rerender();
+      if (r.breakpoint) {
+        setPlaying(false);
+        showToast(`Breakpoint hit at tick ${world.currentTick}: ${world.describeBreakpoint(r.breakpoint)}`, 'bp');
+        return;
+      }
+      if (toEnd && world.currentTick >= stopAt()) {
+        setPlaying(false);
+        return;
       }
       raf = requestAnimationFrame(loop);
     };
     raf = requestAnimationFrame(loop);
-    return () => cancelAnimationFrame(raf);
-  }, [playing, tps, world, rerender]);
+    return () => {
+      cancelAnimationFrame(raf);
+      setReached(undefined);
+    };
+  }, [playing, tps, testRun, world, rerender]);
 
   const step = (n = 1) => {
     setPlaying(false);
@@ -435,17 +452,51 @@ export const App: React.FC = () => {
       return next;
     });
   };
-  const benchEdit = (fn: () => void) => {
-    fn();
-    world.touch();
-    setSideTab('tests');
+  // ---------------------------------------------------------------- stepping through a test
+  /** The case being stepped through, as long as the board still runs it. */
+  const stepped = testRun && !world.live && world.bench.live && world.bench.activeCaseId === testRun.caseId ? activeCase(world.bench) : undefined;
+  const progress = stepped ? checkProgress(world, stepped) : [];
+  // another case chosen, stimuli switched off, another board or the live view: the stepping is over
+  useEffect(() => {
+    if (!testRun || stepped) return;
+    // choosing another case leaves the stimuli as they were set before the stepping
+    const chosen = world.bench.activeCaseId !== testRun.caseId && world.bench.cases.some((c) => c.id === testRun.caseId);
+    if (chosen && !world.live) {
+      world.bench.live = testRun.wasLive;
+      world.touch();
+      rerender();
+    }
+    setTestRun(null);
+  });
+  /** An edit of the test bench; during a stepped test the run follows it. */
+  const editBench = (fn: () => void) => {
+    if (stepped && world.editTest(fn)) showToast(`The test was run again up to tick ${world.currentTick} with the changed stimuli`);
+    else if (!stepped) {
+      fn();
+      world.touch();
+    }
     rerender();
   };
-  const watchCase = (caseId: string) => {
+  const benchEdit = (fn: () => void) => {
+    editBench(fn);
+    openTab('tests');
+  };
+  const stepThrough = (caseId: string) => {
+    const wasLive = stepped ? testRun!.wasLive : world.bench.live;
+    stopWatching();
+    setPlaying(false);
     world.bench.activeCaseId = caseId;
     world.bench.live = true;
     world.resetSimulation();
-    setPlaying(true);
+    setTestRun({ caseId, wasLive });
+    rerender();
+  };
+  const stopStepping = () => {
+    if (!testRun) return;
+    setPlaying(false);
+    world.bench.live = testRun.wasLive;
+    world.touch();
+    setTestRun(null);
     rerender();
   };
   const clearBoard = () => {
@@ -531,8 +582,13 @@ export const App: React.FC = () => {
     if (liveRef.current.started && !world.live) stopWatching();
   });
 
+  // the Trains tab is there only for boards with trains
+  const hasTrains = world.trains.trains.length > 0;
+  const tabs = SIDE_TABS.filter((t) => t !== 'trains' || hasTrains);
+  const sideTab: SideTab = tabs.includes(chosenTab) ? chosenTab : 'inspect';
+
   /** Shows a tab of the right-hand panel, unfolding it if need be. */
-  const openTab = (tab: (typeof SIDE_TABS)[number]) => {
+  const openTab = (tab: SideTab) => {
     setSideTab(tab);
     if (tab === 'game') setBridgeOn(true);
     foldPanel(true);
@@ -671,6 +727,11 @@ export const App: React.FC = () => {
               </option>
             ))}
           </select>
+          {reached !== undefined && (
+            <span className="text-[11px] font-mono text-amber-400 whitespace-nowrap" title="This board is too large for that speed here: it runs as fast as it can">
+              runs {reached}
+            </span>
+          )}
           <div className="px-2 font-mono text-[11px] text-zinc-400 min-w-[110px]">
             {world.live && <span className="mr-1 px-1 rounded bg-red-600 text-white text-[9px] font-bold">LIVE</span>}
             tick <span className="text-amber-400 font-bold">{tick}</span>
@@ -786,6 +847,7 @@ export const App: React.FC = () => {
               wireView={wireView}
               probes={probes}
               focusRequest={focusReq}
+              centerOn={centerOn}
               onSelect={(id) => {
                 setSelectedId(id);
                 if (id !== null) setSideTab('inspect');
@@ -799,6 +861,20 @@ export const App: React.FC = () => {
             />
             <ChallengeBanner world={world} onOpen={() => openTab('challenges')} onLeave={leaveChallenge} />
             <LongWireNotice world={world} onShow={selectMany} />
+            {stepped && (
+              <TestRunBar
+                world={world}
+                testCase={stepped}
+                progress={progress}
+                playing={playing}
+                onRestart={() => stepThrough(stepped.id)}
+                onBack={stepBack}
+                onStep={() => step(1)}
+                onPlay={() => setPlaying(!playing)}
+                onToEnd={() => step(Math.max(0, caseLength(stepped) - world.currentTick))}
+                onStop={stopStepping}
+              />
+            )}
             <NoticeList notices={notices} onDismiss={(n) => setNotices((all) => all.filter((x) => x !== n))} />
             <div className="absolute top-2 left-2 text-[11px] text-zinc-400 bg-zinc-900/85 border border-zinc-800 rounded px-2 py-1 pointer-events-none">
               {tool.mode === 'select' && (selection.length > 1 ? `${selection.length} selected · drag to move · R rotates · Ctrl+C / X copy / cut · Del removes · Esc clears` : 'Drag to move · Shift+drag box-selects · Ctrl+click adds · Ctrl+C/V copy & paste · double-click configures · right-click removes')}
@@ -826,7 +902,7 @@ export const App: React.FC = () => {
             <button onClick={() => foldPanel(true)} title="Show the panel" className="w-full h-9 shrink-0 flex items-center justify-center text-zinc-400 hover:text-amber-300 border-b border-zinc-800">
               <PanelRightOpen className="w-4 h-4" />
             </button>
-            {SIDE_TABS.map((t) => (
+            {tabs.map((t) => (
               <button
                 key={t}
                 onClick={() => openTab(t)}
@@ -843,11 +919,11 @@ export const App: React.FC = () => {
             <button onClick={() => foldPanel(false)} title="Fold the panel to the right" className="px-2 text-zinc-500 hover:text-amber-300">
               <PanelRightClose className="w-4 h-4" />
             </button>
-            {SIDE_TABS.map((t) => (
+            {tabs.map((t) => (
               <button
                 key={t}
                 onClick={() => openTab(t)}
-                className={`flex-1 py-2 border-b-2 ${sideTab === t ? 'border-amber-500 text-amber-300' : 'border-transparent text-zinc-400 hover:text-zinc-200'}`}
+                className={`flex-auto px-1 py-2 whitespace-nowrap border-b-2 ${sideTab === t ? 'border-amber-500 text-amber-300' : 'border-transparent text-zinc-400 hover:text-zinc-200'}`}
               >
                 {SIDE_TAB_LABELS[t]}
               </button>
@@ -878,11 +954,20 @@ export const App: React.FC = () => {
                 onEdit={openEditor}
                 onRotate={(id) => rotate(id)}
                 onDelete={remove}
-                onStimulus={(id, conn) => benchEdit(() => addStimulus(world, id, conn))}
-                onCheck={(id, conn, mode) => benchEdit(() => addCheck(world, id, conn, mode))}
+                onStimulus={(id, conn) => benchEdit(() => addStimulus(world, id, conn, stepped ? world.currentTick : 0))}
+                onCheck={(id, conn, mode) => benchEdit(() => addCheck(world, id, conn, mode, stepped ? world.currentTick : undefined))}
               />
+            ) : sideTab === 'trains' ? (
+              <TrainsPanel world={world} tick={tick} onChange={changed} onShow={(at) => setCenterOn({ ...at })} />
             ) : sideTab === 'tests' ? (
-              <TestBenchPanel world={world} tick={tick} onChange={changed} onWatch={watchCase} onSelectEntity={(id) => setSelectedId(id)} />
+              <TestBenchPanel
+                world={world}
+                tick={tick}
+                onEdit={editBench}
+                onStepThrough={stepThrough}
+                run={stepped ? { caseId: stepped.id, progress } : undefined}
+                onSelectEntity={(id) => setSelectedId(id)}
+              />
             ) : (
               <MinigamePanel
                 world={world}

@@ -1,171 +1,101 @@
 import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { SimulationWorld } from '../src/core/engine/simulation-world.js';
+import { BaseEntity } from '../src/core/entities/base-entity.js';
+import { ConstantCombinator } from '../src/core/entities/constant-combinator.js';
+import { GenericEntity } from '../src/core/entities/passive.js';
+import { StorageChest } from '../src/core/entities/storage-chest.js';
 import { longWires } from '../src/core/wire-reach.js';
-import { signalKey, compareSignalKeys, parseSignalKey } from '../src/core/types/signal.js';
+import { signalKey } from '../src/core/types/signal.js';
 import { I } from '../src/minigame/builder.js';
-import { buildDispatcher, BuiltStation, Dispatcher, ITEMS, SETTINGS, TRAIN_ID } from '../src/minigame/showcase/rail-dispatcher.js';
+import { buildDispatcher, ITEMS, SETTINGS } from '../src/minigame/showcase/rail-dispatcher.js';
 
 /**
- * Stand-in trains: they follow the schedule of the showcase's trains with the rules measured in
- * the game (the first positive signal on the stop's red wire names the destination), without rails.
+ * The handed-out blueprint run in the simulator, with its simulated trains. The same file runs with
+ * real trains in `test/rail-dispatcher.game.ts`.
  */
-const TRAVEL = 400;
-/** Ticks for one inserter to move one item. */
-const SWING = 26;
+const BLUEPRINT = fs.readFileSync('showcases/rail-dispatcher/blueprint.txt', 'utf8').trim();
 
-type Cargo = Map<string, number>[];
-interface Train {
-  id: number;
-  at: string;
-  /** Destination while under way. */
-  to?: string;
-  arrives: number;
-  cargo: Cargo;
-}
-
-class Rail {
-  tick = 0;
-  trains: Train[];
-  trips: { train: number; from: string; to: string; items: number }[] = [];
-  maxOverLoad = 0;
-  constructor(public world: SimulationWorld, public d: Dispatcher, trains = 2) {
-    this.trains = Array.from({ length: trains }, (_, i) => ({ id: 101 + i, at: String(i + 1), arrives: 0, cargo: [0, 1, 2, 3].map(() => new Map()) }));
-  }
-
-  fill(station: string, item: string, count: number) {
-    const chests = this.d.stations[station].chests;
-    chests.forEach((c, i) => {
-      const n = Math.floor(count / 4) + (i < count % 4 ? 1 : 0);
-      c.inventory = n ? [{ signal: I(item), count: n }] : [];
-      c.commitOutputs();
-    });
-  }
-  stock(station: string, item: string): number {
-    return this.d.stations[station].chests.reduce((sum, c) => sum + c.inventory.filter((s) => s.signal.name === item).reduce((a, s) => a + s.count, 0), 0);
-  }
-  total(item: string): number {
-    const stored = Object.keys(this.d.stations).reduce((sum, id) => sum + this.stock(id, item), 0);
-    return stored + this.trains.reduce((sum, t) => sum + t.cargo.reduce((a, w) => a + (w.get(item) ?? 0), 0), 0);
-  }
-  command(s: BuiltStation): [string, number][] {
-    return Object.entries(this.world.getNetworkSignals(s.stop.id, 1));
-  }
-  private move(from: Map<string, number>, to: Map<string, number>, item: string) {
-    from.set(item, from.get(item)! - 1);
-    if (!from.get(item)) from.delete(item);
-    to.set(item, (to.get(item) ?? 0) + 1);
-  }
-  private chestMap(s: BuiltStation, i: number) {
-    return new Map(s.chests[i].inventory.map((x) => [x.signal.name, x.count]));
-  }
-  private writeChest(s: BuiltStation, i: number, m: Map<string, number>) {
-    s.chests[i].inventory = [...m].map(([name, count]) => ({ signal: I(name), count }));
-    s.chests[i].commitOutputs();
-  }
-
-  step() {
-    // what the stops read from their trains
-    for (const s of Object.values(this.d.stations)) {
-      const train = this.trains.find((t) => !t.to && t.at === s.station.id);
-      const readings: { signal: any; count: number }[] = [];
-      if (train && s.station.role === 'provider') {
-        for (const item of ITEMS) {
-          const n = train.cargo.reduce((a, w) => a + (w.get(item) ?? 0), 0);
-          if (n) readings.push({ signal: I(item), count: n });
-        }
-      } else if (train) readings.push({ signal: TRAIN_ID, count: train.id });
-      s.stop.readings = readings;
-      s.stop.commitOutputs();
-    }
-    this.world.step();
-    this.tick++;
-
-    for (const t of this.trains) {
-      if (t.to) {
-        if (this.tick >= t.arrives) [t.at, t.to] = [t.to, undefined];
-        continue;
-      }
-      const s = this.d.stations[t.at];
-      const role = s.station.role;
-      if (role === 'provider') {
-        if (this.tick % SWING === 0)
-          s.inserters.forEach((inserter, i) => {
-            const chest = this.chestMap(s, i);
-            const item = [...chest.keys()][0];
-            if (!inserter.conditionMet || !item) return;
-            this.move(chest, t.cargo[i], item);
-            this.writeChest(s, i, chest);
-          });
-      }
-      if (role === 'requester') {
-        if (this.tick % SWING === 0)
-          t.cargo.forEach((wagon, i) => {
-            const item = [...wagon.keys()][0];
-            if (!item) return;
-            const chest = this.chestMap(s, i);
-            this.move(wagon, chest, item);
-            this.writeChest(s, i, chest);
-          });
-        if (t.cargo.every((w) => !w.size)) this.leaveForDepot(t);
-        continue;
-      }
-      const positive = this.command(s).filter(([, v]) => v > 0);
-      if (!positive.length) continue;
-      // a provider or depot may only ever hand out one destination
-      expect(positive.length, `signals on the stop wire of ${t.at}: ${JSON.stringify(positive)}`).toBe(1);
-      const to = parseSignalKey(positive.sort((a, b) => compareSignalKeys(a[0], b[0]))[0][0]).name.replace('signal-', '');
-      const wanted = role === 'depot' ? 'provider' : 'requester';
-      expect(this.d.stations[to]?.station.role, `train at ${t.at} sent to ${to}`).toBe(wanted);
-      expect(this.trains.some((o) => o !== t && (o.to ?? o.at) === to), `two trains for station ${to}`).toBe(false);
-      const items = t.cargo.reduce((a, w) => a + [...w.values()].reduce((x, y) => x + y, 0), 0);
-      if (role === 'provider') {
-        const ordered = this.world.getNetworkSignals(s.job.id, 3)[signalKey({ type: 'virtual', name: 'signal-N' })] ?? 0;
-        this.maxOverLoad = Math.max(this.maxOverLoad, items - ordered);
-        expect(items).toBeGreaterThan(0);
-      } else expect(items).toBe(0);
-      this.go(t, to, items);
-    }
-  }
-  private go(t: Train, to: string, items: number) {
-    this.trips.push({ train: t.id, from: t.at, to, items });
-    t.to = to;
-    t.arrives = this.tick + TRAVEL;
-  }
-  private leaveForDepot(t: Train) {
-    const free = ['1', '2'].find((d) => !this.trains.some((o) => o !== t && (o.to ?? o.at) === d))!;
-    this.go(t, free, 0);
-  }
-  run(ticks: number) {
-    for (let i = 0; i < ticks; i++) this.step();
-  }
-  get idle() {
-    return this.trains.every((t) => !t.to && this.d.stations[t.at].station.role === 'depot');
-  }
-}
-
-function setUp(trains = 2, stock = SETTINGS.stock) {
+function setUp(trains = 2, stock: Record<string, { item: string; count: number }> = SETTINGS.stock) {
   const world = new SimulationWorld();
   world.maxHistoryLength = 2;
-  const d = buildDispatcher(world);
-  const rail = new Rail(world, d, trains);
-  for (const [id, s] of Object.entries(stock)) rail.fill(id, s.item, s.count);
-  return { world, d, rail };
+  world.loadBlueprint(BLUEPRINT);
+  // the generator says where each station is; the blueprint may have its origin elsewhere
+  const d = buildDispatcher(new SimulationWorld());
+  const landmark = [...world.entities.values()].find((e) => e.customName === d.landmark.customName)!;
+  const shift = { x: landmark.position.x - d.landmark.position.x, y: landmark.position.y - d.landmark.position.y };
+  const here = (e: BaseEntity) =>
+    [...world.entities.values()].find((o) => o.name === e.name && o.position.x === e.position.x + shift.x && o.position.y === e.position.y + shift.y)!;
+  const stations = Object.fromEntries(
+    Object.entries(d.stations).map(([id, s]) => [
+      id,
+      { role: s.station.role, stop: here(s.stop) as GenericEntity, job: here(s.job), chests: s.chests.map((c) => here(c) as StorageChest), target: s.target && (here(s.target) as ConstantCombinator) }
+    ])
+  );
+  for (const e of world.trains.trains.slice(trains).flatMap((t) => t.cars)) world.removeEntity(e.id);
+
+  const fill = (station: string, item: string, count: number) =>
+    stations[station].chests.forEach((c, i) => {
+      const n = Math.floor(count / 4) + (i < count % 4 ? 1 : 0);
+      c.inventory = n ? [{ signal: I(item), count: n }] : [];
+      c.held = undefined;
+    });
+  for (const id of Object.keys(stations)) fill(id, 'iron-plate', 0);
+  for (const [id, s] of Object.entries(stock)) fill(id, s.item, s.count);
+  world.resetSimulation();
+
+  const stockOf = (station: string, item: string) =>
+    stations[station].chests.reduce((sum, c) => sum + c.contents().filter((s) => s.signal.name === item).reduce((a, s) => a + s.count, 0), 0);
+  const total = (item: string) =>
+    Object.keys(stations).reduce((sum, id) => sum + stockOf(id, item), 0) +
+    world.trains.states.reduce((sum, _, n) => sum + (world.trains.cargo(n)[`item:${item}`] ?? 0), 0);
+
+  const stationAt = (stop: number | undefined) => Object.keys(stations).find((id) => stations[id].stop.id === stop)!;
+  const trips: { train: number; from: string; to: string; items: number }[] = [];
+  let maxOverLoad = 0;
+  const run = (ticks: number) => {
+    for (let i = 0; i < ticks; i++) {
+      const before = world.trains.states.map((s) => s.status);
+      world.step();
+      world.trains.states.forEach((state, n) => {
+        expect(state.status, `train ${n + 1}`).not.toBe('no-path');
+        if (state.status !== 'moving' || before[n] === 'moving') return;
+        const from = stationAt(state.from);
+        const to = stationAt(state.target);
+        const items = Object.values(world.trains.cargo(n)).reduce((a, b) => a + b, 0);
+        const wanted = { depot: 'provider', provider: 'requester', requester: 'depot' }[stations[from].role];
+        expect(stations[to].role, `train at ${from} sent to ${to}`).toBe(wanted);
+        expect(world.trains.trainsAt(state.target!), `trains for station ${to}`).toBe(1);
+        if (stations[from].role === 'provider') {
+          const ordered = world.getNetworkSignals(stations[from].job.id, 3)[signalKey({ type: 'virtual', name: 'signal-N' })] ?? 0;
+          maxOverLoad = Math.max(maxOverLoad, items - ordered);
+          expect(items).toBeGreaterThan(0);
+        } else expect(items).toBe(0);
+        trips.push({ train: n + 1, from, to, items });
+      });
+    }
+  };
+  const idle = () => world.trains.states.every((s) => s.status === 'waiting' && stations[stationAt(s.stop)].role === 'depot');
+  return { world, stations, fill, stock: stockOf, total, trips, run, idle, overLoad: () => maxOverLoad };
 }
 
 describe('rail dispatcher showcase', { timeout: 60000 }, () => {
   it('fits the game: no wire is too long', () => {
-    const { world } = setUp();
+    const world = new SimulationWorld();
+    buildDispatcher(world);
     expect(longWires(world)).toEqual([]);
   });
 
   it('is what the handed-out blueprint contains', () => {
-    // chests are empty in both: a blueprint does not say what is in them
     const made = new SimulationWorld();
     buildDispatcher(made);
     const shipped = new SimulationWorld();
-    shipped.loadBlueprint(fs.readFileSync('showcases/rail-dispatcher/blueprint.txt', 'utf8').trim());
+    shipped.loadBlueprint(BLUEPRINT);
     expect(longWires(shipped)).toEqual([]);
+    // compare the circuits alone: no trains, nothing in the chests
+    shipped.trains.settings.enabled = false;
+    for (const e of shipped.entities.values()) if (e instanceof StorageChest) e.inventory = [];
+    shipped.resetSimulation();
     const combinators = (w: SimulationWorld) =>
       Object.fromEntries(
         [...w.entities.values()]
@@ -188,61 +118,66 @@ describe('rail dispatcher showcase', { timeout: 60000 }, () => {
   });
 
   it('does nothing without a request', () => {
-    const { rail, d } = setUp();
-    for (const s of ['W', 'X', 'Y']) d.stations[s].target!.sections[0].filters = [];
-    for (const s of ['W', 'X', 'Y']) d.stations[s].target!.commitOutputs();
-    rail.run(1000);
-    expect(rail.trips).toEqual([]);
+    const { world, stations, run, trips } = setUp();
+    for (const s of ['W', 'X', 'Y']) stations[s].target!.sections[0].filters = [];
+    world.touch();
+    run(1000);
+    expect(trips).toEqual([]);
   });
 
   it('supplies every requester from the right providers and brings the trains home', () => {
-    const { rail } = setUp();
-    const before = ITEMS.map((i) => rail.total(i));
-    rail.run(20000);
+    const { world, run, stock, total, trips, idle, overLoad, stations } = setUp();
+    const before = ITEMS.map(total);
+    run(8000);
     for (const [station, wanted] of Object.entries(SETTINGS.targets))
       for (const [item, target] of Object.entries(wanted)) {
         if (!target) continue;
-        const have = rail.stock(station, item);
+        const have = stock(station, item);
         expect(have, `${station} ${item}`).toBeGreaterThan(target - SETTINGS.minLoad);
         expect(have, `${station} ${item}`).toBeLessThanOrEqual(target + 4);
       }
-    expect(ITEMS.map((i) => rail.total(i))).toEqual(before);
-    expect(rail.idle).toBe(true);
+    expect(ITEMS.map(total)).toEqual(before);
+    expect(idle()).toBe(true);
+    // the run ends as it did with real trains in the game
+    expect([stock('W', 'iron-plate'), stock('X', 'copper-plate'), stock('Y', 'iron-plate')]).toEqual([120, 80, 40]);
+    expect([stock('A', 'iron-plate'), stock('B', 'copper-plate'), stock('C', 'iron-plate')]).toEqual([80, 120, 120]);
     // the inserters stop at the ordered amount, give or take what they have in hand
-    expect(rail.maxOverLoad).toBeLessThanOrEqual(4);
+    expect(overLoad()).toBeLessThanOrEqual(4);
     // every job is depot -> provider -> requester -> depot
-    for (const train of rail.trains) {
-      const legs = rail.trips.filter((t) => t.train === train.id).map((t) => rail.d.stations[t.to].station.role);
+    for (const train of world.trains.trains) {
+      const legs = trips.filter((t) => t.train === train.number).map((t) => stations[t.to].role);
       expect(legs.length).toBeGreaterThan(0);
       legs.forEach((role, i) => expect(role).toBe(['provider', 'requester', 'depot'][i % 3]));
     }
     // both trains worked, and the iron came first from the provider with the most
-    expect(new Set(rail.trips.map((t) => t.train)).size).toBe(2);
-    expect(rail.trips[0].to).toBe('C');
+    expect(new Set(trips.map((t) => t.train)).size).toBe(2);
+    expect(trips[0].to).toBe('C');
   });
 
   it('picks a new job when a requester is emptied', () => {
-    const { rail } = setUp();
-    rail.run(20000);
-    const done = rail.trips.length;
-    rail.fill('X', 'copper-plate', 0);
-    rail.run(4000);
-    expect(rail.trips.slice(done).map((t) => t.to).slice(0, 2)).toEqual(['B', 'X']);
-    expect(rail.stock('X', 'copper-plate')).toBeGreaterThanOrEqual(80);
+    const { world, run, fill, stock, trips } = setUp();
+    run(8000);
+    const done = trips.length;
+    fill('X', 'copper-plate', 0);
+    world.touch();
+    run(3000);
+    expect(trips.slice(done).map((t) => t.to).slice(0, 2)).toEqual(['B', 'X']);
+    expect(stock('X', 'copper-plate')).toBeGreaterThanOrEqual(80);
   });
 
   it('sends only what the providers have, and waits when there is nothing', () => {
-    const { rail } = setUp(2, { A: { item: 'iron-plate', count: 30 }, B: { item: 'copper-plate', count: 0 }, C: { item: 'iron-plate', count: 0 } });
-    rail.run(10000);
-    expect(rail.stock('W', 'iron-plate') + rail.stock('Y', 'iron-plate')).toBe(30);
-    expect(rail.trips.some((t) => t.to === 'B' || t.to === 'C' || t.to === 'X')).toBe(false);
-    expect(rail.idle).toBe(true);
+    const { run, stock, trips, idle } = setUp(2, { A: { item: 'iron-plate', count: 30 } });
+    run(5000);
+    expect(stock('W', 'iron-plate') + stock('Y', 'iron-plate')).toBe(30);
+    expect(trips.some((t) => t.to === 'B' || t.to === 'C' || t.to === 'X')).toBe(false);
+    expect(idle()).toBe(true);
   });
 
   it('works with a single train', () => {
-    const { rail } = setUp(1);
-    rail.run(30000);
-    expect(rail.stock('X', 'copper-plate')).toBeGreaterThan(70);
-    expect(rail.stock('W', 'iron-plate')).toBeGreaterThan(110);
+    const { world, run, stock } = setUp(1);
+    expect(world.trains.trains.length).toBe(1);
+    run(15000);
+    expect(stock('X', 'copper-plate')).toBeGreaterThan(70);
+    expect(stock('W', 'iron-plate')).toBeGreaterThan(110);
   });
 });

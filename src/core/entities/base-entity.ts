@@ -77,6 +77,8 @@ export abstract class BaseEntity {
   public liveOutput?: SignalMap;
   /** Live view only: the entity is not built in the game. */
   public unbuilt?: 'ghost' | 'missing';
+  /** The train model changes what this entity puts out, so its history is not its configuration. */
+  public driven = false;
 
   /** Outputs currently on the wire, per connector. */
   protected activeOutputs: Map<number, SignalMap> = new Map();

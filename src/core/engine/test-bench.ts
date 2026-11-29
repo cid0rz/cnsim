@@ -5,10 +5,13 @@
  * Stimulus timing: a stimulus active at tick t is present on the network during tick t,
  * exactly like a constant combinator switched on at that tick. Combinators therefore see it
  * immediately and their reaction appears at t+1. Lamp states are one tick behind the wire.
+ *
+ * A case can be run all at once (`runCase`, on a copy of the board) or stepped on the board itself,
+ * where `checkProgress` tells how its checks stand at the tick on screen.
  */
-import { SignalID, SignalMap, createSignalMap, addKey, signalKey, getSignal } from '../types/signal.js';
+import { SignalID, SignalMap, createSignalMap, addKey, signalKey, getSignal, signalMapsEqual } from '../types/signal.js';
 import { Comparator, evaluateComparator } from '../math/conditions.js';
-import type { SimulationWorld } from './simulation-world.js';
+import type { SimulationWorld, WorldSnapshot } from './simulation-world.js';
 
 export interface PinRef {
   entityId: number;
@@ -178,6 +181,73 @@ export function runCase(world: SimulationWorld, caseId: string): CaseResult {
   }
   const list = checks.map((c) => results.get(c.id)!);
   return { caseId, passed: list.length > 0 && list.every((r) => r.passed), results: list };
+}
+
+/** Whether two versions of a case inject something different at any tick before `tick`. */
+export function injectionsDiffer(before: TestCase | undefined, after: TestCase | undefined, tick: number): boolean {
+  for (let t = 0; t < tick; t++) {
+    const a = injectedAt(before, t);
+    const b = injectedAt(after, t);
+    for (const key of new Set([...a.keys(), ...b.keys()])) if (!signalMapsEqual(a.get(key) ?? {}, b.get(key) ?? {})) return true;
+  }
+  return false;
+}
+
+/** What a check compares, as it was at a recorded tick. */
+function recordedValue(world: SimulationWorld, c: Check, snapshot: WorldSnapshot): number {
+  if (c.mode === 'lamp') return world.sampleStatus(snapshot, c.target.entityId, 'lit')?.value ? 1 : 0;
+  if (!c.signal) return 0;
+  const src =
+    c.mode === 'output'
+      ? snapshot.outputs.get(c.target.entityId)?.get(c.target.connectorId) ?? {}
+      : world.recordedNetwork(snapshot, c.target.entityId, c.target.connectorId);
+  return getSignal(src, c.signal);
+}
+
+/**
+ * pending: its first tick is still to come. running: holding so far. unchecked: holding, but some of
+ * its ticks are older than the history the simulator keeps.
+ */
+export type CheckState = 'pending' | 'running' | 'passed' | 'failed' | 'unchecked';
+
+export interface CheckProgress {
+  checkId: string;
+  state: CheckState;
+  /** Ticks compared so far. */
+  evaluated: number;
+  /** First failing tick; unset when the checked entity is gone. */
+  failTick?: number;
+  actual?: number;
+  /** The checked value at the tick on screen. */
+  now?: number;
+}
+
+/** How the enabled checks of a case stand on a board that has run it up to the current tick. */
+export function checkProgress(world: SimulationWorld, tc: TestCase): CheckProgress[] {
+  const tick = world.currentTick;
+  const recorded = new Map(world.getHistory().map((s) => [s.tick, s]));
+  return tc.checks
+    .filter((c) => c.enabled)
+    .map((c): CheckProgress => {
+      if (!world.getEntity(c.target.entityId)) return { checkId: c.id, state: 'failed', evaluated: 0 };
+      const now = checkValue(world, c);
+      const to = c.to ?? c.from;
+      let evaluated = 0;
+      let skipped = false;
+      for (let t = c.from; t <= Math.min(to, tick); t++) {
+        const snapshot = recorded.get(t);
+        // the current tick is read from the board: it shows edits made since it was recorded
+        if (t !== tick && !snapshot) {
+          skipped = true;
+          continue;
+        }
+        const actual = t === tick ? now : recordedValue(world, c, snapshot!);
+        evaluated++;
+        if (!evaluateComparator(actual, c.comparator, c.value)) return { checkId: c.id, state: 'failed', evaluated, failTick: t, actual, now };
+      }
+      const state = tick < c.from ? 'pending' : tick < to ? 'running' : skipped ? 'unchecked' : 'passed';
+      return { checkId: c.id, state, evaluated, now };
+    });
 }
 
 export function cloneBench(b: TestBench): TestBench {

@@ -22,25 +22,29 @@ npm run game-test   # compare the simulator with your installed game (see below)
 - **Wire reach:** wires are limited to what the game allows (9 tiles for most entities; poles differ, and reach farther with quality). A longer wire cannot be drawn. One that results from moving entities or importing is marked **too long**, with a notice on the board and warnings when you export or send it to the game.
 - **Boards:** the board is autosaved. **Boards** (Ctrl+S) saves it under a name in the browser, or downloads and opens it as a file, with its test cases, probes and breakpoints. **Share** copies a link that contains all of that; opening a link first keeps a copy of your board among the saves.
 - **Safety nets:** an autosave that cannot be read is copied among the saves before anything replaces it; if the app fails, it offers to download the board or set it aside; and closing the page during a recording asks first.
-- **Simulation:** run at 1–3000 UPS, step forward, step backward (3600 ticks of history), or reset to tick 0. The random number generator is seeded, so time travel is exact.
+- **Simulation:** run at 1–3000 UPS (a board too large for the speed asked runs as fast as it can, and the speed reached is shown beside the setting), step forward, step backward (3600 ticks of history), or reset to tick 0. The random number generator is seeded, so time travel is exact.
 - **Debugger:**
   - The inspector shows the red/green network for every terminal and the combinator's own output.
   - Hovering a wire or terminal shows a tooltip for that network.
   - Alt mode (Tab) shows each entity's settings and outputs on the board.
   - The logic analyzer plots what you probe: one signal, a whole pin (every signal it carries, even if it carries none yet), or a status that follows the circuit, in challenge fixtures too: a lamp (on or off, with its colour), an enable / close / open condition, a train limit, priority or stack size set by signal, or a display panel's message. You can set a breakpoint per probe and click the plot to rewind to that tick.
   - Each trace keeps the widest range it has had, so it does not move when a large or negative value leaves the window or returns. **Fit scales** fits the traces to the window again.
+  - Click a trace's name to rename it. The name stays with the board, is used in breakpoint messages and heads that series in the CSV.
   - Drag the analyzer's top edge to make it taller. **Record** writes the probes down tick by tick, in the order things happen, until **Stop & save** downloads them as CSV.
   - The right-hand panel folds away to the side.
-- **Test bench:** test cases with ⚡ stimuli (inject signals into any red/green pin, wired or not, from tick A to B or as a repeating pulse) and ✓ checks (a pin's wire value, an entity's own output, or a lamp's state, at a tick or over a tick range). Run cases headlessly with a pass/fail report showing the first failing tick, or watch them live on the board with the debugger. Test cases are saved with the board but are not exported to Factorio.
+- **Test bench:** test cases with ⚡ stimuli (inject signals into any red/green pin, wired or not, from tick A to B or as a repeating pulse) and ✓ checks (a pin's wire value, an entity's own output, or a lamp's state, at a tick or over a tick range). Run cases all at once on a copy of the board, with a pass/fail report showing the first failing tick, or **Step through** one on the board itself. Test cases are saved with the board but are not exported to Factorio.
+  - Stepping starts at tick 0. A bar over the board goes a tick back or on, plays at the chosen speed up to the end, or runs there at once; it shows what is injected at this tick and how many checks have passed, failed or are still open. On the board, active stimuli are written beside their pins, and a check's mark turns into a green ✓ or a red ✗ while the tick is in its range.
+  - Stimuli, checks and probes can be added and changed while stepping. New ones start at the current tick. A change to what was injected before that tick runs the case again from 0 up to it, so the board always shows what a full run would. Checks on ticks older than the 3600 of history are reported as partly checked.
 - **Display:** separate red and green pins on every terminal; labels and badges are drawn above the wires; wire display modes (W): all, dimmed, or focus on the selected/hovered entity.
 - **Space Age:** quality on any signal (pick it in the signal picker), all selector quality modes, and the expansion's items, signals and entities.
 - **Blueprints:** imports Factorio 2.0 and 1.1 strings (including blueprint books) and exports 2.0 strings. Entities the simulator doesn't model (inserters, belts, train stops, machines, rails…) are placed as placeholders with the right footprint, wire pins (only where the real entity has a circuit connector) and their blueprint settings, and are re-exported unchanged.
 - **Factorio icons (optional):** read straight from your installed game, or from a folder you choose; without them the UI shows text badges. See [Icons](#icons).
 - **Live link to your game:** send the board into Factorio, bring circuits back, watch their signals tick by tick on the board, slow down, pause and step. Needs the included mod: see [factorio-mod/README.md](factorio-mod/README.md).
 - **Checked against the game:** `npm run game-test` runs the simulator and Factorio side by side and compares them tick by tick.
+- **Trains:** a blueprint with trains and schedules runs: trains travel between named stops, follow wait conditions and interrupts, and inserters move items between chests and wagons. There is no track simulation. See [Trains](#trains).
 - **Challenges:** 16 levels, ordered from beginner to expert. A badge over the board names the active level, says which pieces are locked and lets you leave it (also after a reload). Tests run on a copy of your board, and each level has a reference solution in `test/minigame.test.ts`.
 - **Examples:** 12 circuits: clock, SR latch, edge detector, Each filter + selector, radar link, tick counter, memory register, blinkers, multiplexer, stock status display, RGB colour cycle, rising-edge counter.
-- **Showcase:** a [rail dispatcher](showcases/rail-dispatcher/README.md) as one blueprint: depots, providers and requesters on a one-way loop, polled over radar and served by four-wagon trains, checked with real trains in the game.
+- **Showcase:** a [rail dispatcher](showcases/rail-dispatcher/README.md) as one blueprint: depots, providers and requesters on a one-way loop, polled over radar and served by four-wagon trains, checked with real trains in the game. It is also in the app, under **Examples**, and runs there.
 
 ## Icons
 
@@ -76,6 +80,23 @@ The game is not needed to run the simulator. To have icons on a computer without
 | Lamp | Circuit condition plus colour modes: mapping (red > green > blue > yellow > pink > cyan > white > grey > black), RGB components, packed RGB. An unwired lamp is always on. |
 | Display panel | Shows the first message whose condition holds, or the static text/icon when unwired. |
 | Radar | All radars share one red and one green channel (FFF #402). |
+
+## Trains
+
+A blueprint that carries train schedules gets a **Trains** tab: what each train is doing, what it holds, its schedule, a switch to turn the simulation off and the number of ticks a trip takes (300 unless changed). Trains are drawn where they are; between stops, a numbered marker moves along a straight line. Reset, step back, undo and saved boards include them. Exported blueprints keep the schedules and couplings.
+
+| Topic | Behaviour |
+|---|---|
+| Start | A train begins at the stop it stands at in the blueprint. The first car of a train is 3 tiles behind its stop, the track 2 tiles to its left, and cars are 7 tiles apart. Only north, east, south and west. |
+| Travel | Every trip takes the same number of ticks. No rails, signals, blocks, collisions, speed or fuel. |
+| Wait conditions | Circuit, item count, empty, not empty, full, time, inactivity, at / not at station, specific destination full or not. "And" binds tighter than "or". Other types are never met, and the app names them. |
+| Interrupts | Checked when a train leaves a stop; their stops come before the schedule goes on. While such stops remain, only an interrupt that allows it cuts in. Wildcards take the first matching signal in the game's order and are written into the station name. |
+| Stops | Several stops may share a name: a train takes one with room, by priority, then distance. Train limit and priority can be fixed or come from the circuit (missing limit signal = 0). A stop sends its signals to the train, and can report the train's contents, its ID (1, 2…) and the number of trains. A disabled stop takes no trains. |
+| Waiting for room | If every stop of the next name is full, the train stays where it is and tries again each tick. |
+| Inserters | Move items between a chest and a stopped wagon, once per swing: 26 ticks for fast, bulk and stack inserters, 50 long-handed, 72 basic, 76 burner. Hand size is the override, a "set stack size" signal, or 1 (bulk 2, stack 6). Enable conditions and filters apply. |
+| Chests | Start with their set contents; a blueprint's item requests fill them. Reset puts the contents back. |
+
+Not simulated: inserters between anything but a chest and a wagon, belts, fluids, fuel, passengers, and editing schedules in the app. Timing is an approximation, so compare ticks with the game with care.
 
 ## Comparing with the game
 
@@ -115,7 +136,10 @@ src/core/                      pure, headless engine (no DOM)
   blueprint/decoder.ts         string ⇄ JSON (pako), blueprint books
   blueprint/serialize.ts       JSON ⇄ entities (1.1 + 2.0 import, 2.0 export)
   engine/simulation-world.ts   tick pipeline, history/time travel, breakpoints
-  engine/test-bench.ts         stimuli, checks and the headless test runner
+  engine/test-bench.ts         stimuli, checks, the headless test runner and stepped runs
+  pacer.ts                     real-time speed, a frame at a time
+  trains/schedule.ts           wait conditions, interrupts, station wildcards
+  trains/train-system.ts       trains between stops and inserters at the wagons
 src/renderer/circuit-canvas.tsx  canvas board (rAF render, interaction)
 src/debugger/waveform-oscilloscope.tsx  logic analyzer
 src/ui/components/*            inspector, config dialogs, signal picker, modals
@@ -123,7 +147,7 @@ src/minigame/*                 Builder helper, examples, challenge levels
 src/core/live.ts, src/bridge/  live bridge messages and the browser's end of it
 factorio-mod/cnsim-bridge/     Factorio mod: the live bridge, as released
 factorio-mod/test-runner/      test commands the headless server adds to its copy of the mod
-src/minigame/showcase/         the rail dispatcher showcase: its circuit and positions
+src/minigame/showcase/         the rail dispatcher showcase: its circuit, positions and app entry
 tools/factorio/                headless server, comparison, game data; icon and UDP relay served by Vite
 ```
 
@@ -131,7 +155,7 @@ tools/factorio/                headless server, comparison, game data; icon and 
 
 1. The engine sums the networks.
 2. Every combinator evaluates its inputs.
-3. The sinks (lamps, displays, enable conditions) react to those same networks.
+3. The sinks (lamps, displays, enable conditions) react to those same networks, then the trains move on.
 4. The engine commits the outputs (this is where the 1-tick delay comes from) and re-sums the networks.
 5. The engine pushes a snapshot and checks breakpoints.
 
@@ -145,7 +169,7 @@ tools/factorio/                headless server, comparison, game data; icon and 
 
 ## Known gaps / ideas
 
-- Physical behaviour of inserters, belts, trains, machines and turrets is not simulated. Their circuit side is: enable / close / open conditions, "set from circuit" controls (train limit, priority, inserter stack size) and editable stand-in readings that drive the wires.
+- Physical behaviour of belts, machines and turrets is not simulated, nor that of inserters and trains beyond what [Trains](#trains) describes. Their circuit side is: enable / close / open conditions, "set from circuit" controls (train limit, priority, inserter stack size) and editable stand-in readings that drive the wires.
 - Radar "universe" mode (signals across planets) is not simulated: the board is a single surface. What pipes, labs, heat pipes and other placeholders read from the world is entered by hand as stand-in values.
 - Wire selection of drills, offshore pumps and platform machines follows their kind; they need special ground, so the game comparison cannot place them.
 - Space Age machines are placeholders like the base ones: spoilage, asteroid filters, platform and landing-pad requests are not modelled.

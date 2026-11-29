@@ -1,7 +1,7 @@
 import { BaseEntity, Direction, StatusAspect, StatusValue } from './base-entity.js';
 import { catalogEntry, controlsFor, enableBehavior } from '../entity-catalog.js';
 import { SimulationContext } from './base-entity.js';
-import { SignalID, SignalMap, createSignalMap, addKey, signalKey, getSignal } from '../types/signal.js';
+import { SignalID, SignalMap, createSignalMap, addKey, addSignals, signalKey, getSignal } from '../types/signal.js';
 import type { LiveEntity } from '../live.js';
 import { CircuitCondition, evaluateCircuitCondition } from '../math/conditions.js';
 
@@ -50,6 +50,9 @@ export class GenericEntity extends BaseEntity {
   /** Stand-in values the entity reports onto the wires. */
   public readings: { signal: SignalID; count: number }[] = [];
 
+  /** What the train model has a train stop report: contents and ID of the train, trains count. */
+  public trainSignals: SignalMap = {};
+
   /** Evaluated every tick: is the condition currently true (always true when unused / unwired). */
   public conditionMet = true;
   /** Current value of each active control, by field. */
@@ -63,12 +66,13 @@ export class GenericEntity extends BaseEntity {
     return !!catalogEntry(this.name)?.rotatable;
   }
   get isStaticSource(): boolean {
-    return this.readings.length > 0;
+    return this.readings.length > 0 || this.driven;
   }
 
   public getEmittedSignals(): SignalMap {
     const map = createSignalMap();
     for (const r of this.readings) if (r.signal && r.count !== 0) addKey(map, signalKey(r.signal), r.count);
+    addSignals(map, this.trainSignals);
     return map;
   }
 
@@ -122,7 +126,8 @@ export class GenericEntity extends BaseEntity {
     super.resetSimulationState();
     this.conditionMet = true;
     this.controlValues = {};
-    if (this.readings.length) this.commitOutputs();
+    this.trainSignals = {};
+    if (this.isStaticSource) this.commitOutputs();
   }
 
   public summary(): string {

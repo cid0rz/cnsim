@@ -3,7 +3,8 @@ import { SimulationWorld } from '../src/core/engine/simulation-world.js';
 import { Builder, V } from '../src/minigame/builder.js';
 import { WireConnectorId as W } from '../src/core/graph/connector.js';
 import { Recording } from '../src/debugger/recorder.js';
-import type { Probe } from '../src/core/probes.js';
+import { Probe, channelOf, rename } from '../src/core/probes.js';
+import { openBoard, packBoard } from '../src/core/board.js';
 
 /** A counter: T goes 0, 1, 2... on the decider's output. */
 function setup() {
@@ -85,5 +86,27 @@ describe('recording to CSV', () => {
     w.run(10);
     expect(r.length).toBe(3);
     expect(r.full).toBe(true);
+  });
+
+  it('heads a column with the name its trace was given, also one given after recording', () => {
+    const { w, output, record, clock } = setup();
+    const other: Probe = { ...output, id: 'p', mode: 'output' };
+    const pin: Probe = { id: 'w', entityId: clock.id, connectorId: W.CombinatorInputRed, mode: 'network', color: '#fff' };
+    const probes = [rename(output, channelOf(output.signal), 'counter'), other, pin];
+    const r = record(probes);
+    w.run(2);
+    const header = (current?: Probe[]) => r.toCsv(current).split('\n')[0];
+    expect(header()).toBe(`tick,counter,Signal T [out #${clock.id}.3],Signal T [net #${clock.id}.1]`);
+    const named = [rename(probes[0], channelOf(output.signal), 'ticks, total'), rename(other, channelOf(other.signal), 'ticks, total'), rename(pin, channelOf(V('T')), ' fed back ')];
+    expect(header(named)).toBe('tick,"ticks, total","ticks, total (2)",fed back');
+    // a name taken away leaves the signal's own
+    expect(header([rename(named[0], channelOf(output.signal), '')])).toBe(`tick,Signal T [net #${clock.id}.3],Signal T [out #${clock.id}.3],Signal T [net #${clock.id}.1]`);
+  });
+
+  it('keeps names with a saved board', () => {
+    const { w, output } = setup();
+    const named = rename(output, channelOf(output.signal), 'counter');
+    expect(openBoard(new SimulationWorld(), packBoard(w, { probes: [named] })).probes).toEqual([named]);
+    expect(rename(named, channelOf(output.signal), '  ').names).toBeUndefined();
   });
 });

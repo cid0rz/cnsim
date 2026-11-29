@@ -26,6 +26,8 @@ export class StorageChest extends BaseEntity {
   public inventory: InventoryItem[];
   /** Blueprint fields the simulator does not model (request filters...), preserved for export. */
   public raw: Record<string, any> = {};
+  /** What is inside once inserters have moved items; `inventory` is what a reset starts with. */
+  public held?: InventoryItem[];
 
   constructor(id: number, position: { x: number; y: number }, direction: Direction = 0, inventory: InventoryItem[] = [], name = 'steel-chest') {
     super(id, name, position, direction);
@@ -37,9 +39,13 @@ export class StorageChest extends BaseEntity {
     return true;
   }
 
+  public contents(): InventoryItem[] {
+    return this.held ?? this.inventory;
+  }
+
   public getEmittedSignals(): SignalMap {
     const map = createSignalMap();
-    for (const item of this.inventory) {
+    for (const item of this.contents()) {
       if (!item?.signal || item.count <= 0) continue;
       addKey(map, signalKey(item.signal), item.count);
     }
@@ -52,6 +58,7 @@ export class StorageChest extends BaseEntity {
 
   public resetSimulationState(): void {
     super.resetSimulationState();
+    this.held = undefined;
     this.commitOutputs();
   }
 

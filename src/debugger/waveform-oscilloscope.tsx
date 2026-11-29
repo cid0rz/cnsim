@@ -5,10 +5,10 @@ import { signalDisplay } from '../core/types/signal-catalog.js';
 import { signalKey } from '../core/types/signal.js';
 import { COMPARATORS, Comparator } from '../core/math/conditions.js';
 import { prettyName } from '../renderer/circuit-canvas.js';
-import type { Probe } from '../core/probes.js';
+import { Probe, channelOf, rename } from '../core/probes.js';
 import { downloadText } from '../ui/download.js';
 import { SignalIcon, SignalPicker, NumberInput } from '../ui/components/SignalPicker.js';
-import { Activity, ChevronDown, ChevronUp, Trash2, OctagonPause, Ruler, Circle, Square, MoveVertical } from 'lucide-react';
+import { Activity, ChevronDown, ChevronUp, Trash2, OctagonPause, Ruler, Circle, Square, MoveVertical, Pencil } from 'lucide-react';
 import { Recording } from './recorder.js';
 import { Span, SpanMemory } from './spans.js';
 
@@ -108,11 +108,50 @@ function useRecording(world: SimulationWorld, probes: Probe[]) {
     discard: () => setActive(null),
     save: () => {
       if (!active) return;
-      downloadText('cnsim-recording.csv', active.toCsv(), 'text/csv');
+      downloadText('cnsim-recording.csv', active.toCsv(latest.current), 'text/csv');
       setActive(null);
     }
   };
 }
+
+/** The name of a trace; clicking it renames the trace, here and in recorded CSV files. */
+const TraceName: React.FC<{ given?: string; own: string; onRename: (name: string) => void }> = ({ given, own, onRename }) => {
+  const [draft, setDraft] = useState<string | null>(null);
+  const cancelled = useRef(false);
+  if (draft === null) {
+    return (
+      <button
+        onClick={() => {
+          cancelled.current = false;
+          setDraft(given ?? '');
+        }}
+        title={`${given ? `${given} (${own})` : own} · click to rename`}
+        className={`group flex-1 min-w-0 flex items-center gap-1 text-left ${given ? 'text-sky-200' : ''}`}
+      >
+        <span className="truncate">{given ?? own}</span>
+        <Pencil className="w-2.5 h-2.5 shrink-0 text-zinc-600 opacity-0 group-hover:opacity-100" />
+      </button>
+    );
+  }
+  return (
+    <input
+      autoFocus
+      value={draft}
+      placeholder={own}
+      aria-label={`Name of the trace ${own}`}
+      onChange={(e) => setDraft(e.target.value)}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') cancelled.current = true;
+        if (e.key === 'Enter' || e.key === 'Escape') e.currentTarget.blur();
+      }}
+      onBlur={() => {
+        if (!cancelled.current) onRename(draft);
+        setDraft(null);
+      }}
+      className="flex-1 min-w-0 bg-zinc-800 border border-zinc-600 rounded px-1 text-[11px] outline-none focus:border-amber-500"
+    />
+  );
+};
 
 export const WaveformOscilloscope: React.FC<Props> = ({ world, tick, probes, setProbes, expanded, onToggle, onRewind }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -406,9 +445,11 @@ export const WaveformOscilloscope: React.FC<Props> = ({ world, tick, probes, set
                     <span className="w-2 h-2 rounded-full shrink-0" style={{ background: colorOf(row) }} />
                     {isStatus ? (
                       <>
-                        <span className="truncate flex-1" title={aspect?.label ?? p.status}>
-                          {aspect?.label ?? p.status}
-                        </span>
+                        <TraceName
+                          given={p.names?.[channelOf()]}
+                          own={aspect?.label ?? p.status!}
+                          onRename={(name) => update(p.id, rename(p, channelOf(), name))}
+                        />
                         {state?.color && <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: state.color }} />}
                         <span className="font-mono truncate max-w-28 text-zinc-100" title={state?.text}>
                           {state?.text ?? '—'}
@@ -417,9 +458,11 @@ export const WaveformOscilloscope: React.FC<Props> = ({ world, tick, probes, set
                     ) : row.signal ? (
                       <>
                         <SignalIcon signal={row.signal} size={16} />
-                        <span className="truncate flex-1" title={signalDisplay(row.signal).label}>
-                          {signalDisplay(row.signal).label}
-                        </span>
+                        <TraceName
+                          given={p.names?.[channelOf(row.signal)]}
+                          own={signalDisplay(row.signal).label}
+                          onRename={(name) => update(p.id, rename(p, channelOf(row.signal), name))}
+                        />
                         <span className="font-mono tabular-nums text-zinc-100">{cur}</span>
                       </>
                     ) : (

@@ -75,7 +75,9 @@ A new provider has to be added to *deliver* by name: a wildcard does not work in
 
 ## Looking inside with CNSim
 
-Paste the blueprint into CNSim to step through the polling, probe the memories and stop on an order. The simulator does not move trains, so on its own the circuit polls without ever sending an order. With the [live link](../../factorio-mod/README.md) you should be able to watch the running system from the game (not tried with this blueprint).
+In the app, open **Examples → Rail dispatcher** (or paste the blueprint) and press Run, at 300 UPS or more to see it move. The simulator drives the trains from stop to stop ([how](../../README.md#trains)), so you can step through the polling, probe the memories, stop on an order and follow each train in the **Trains** tab. A run from the starting stock ends as the real game did: W, X and Y get 120, 80 and 40, and the providers keep 80, 120 and 120. Trips take a fixed 300 ticks there, so the timing differs.
+
+With the [live link](../../factorio-mod/README.md) you should be able to watch the running system from the game (not tried with this blueprint).
 
 ## Limits
 
@@ -92,4 +94,4 @@ The blueprint is generated from [`rail-dispatcher.ts`](../../src/minigame/showca
 npm run showcase
 ```
 
-This writes `blueprint.txt` anew and runs it with real trains. `npm run game-test` runs the shipped file without rewriting it, and `npm test` runs the circuit against stand-in trains.
+This writes `blueprint.txt` anew and runs it with real trains. `npm run game-test` runs the shipped file without rewriting it, and `npm test` runs it in the simulator.

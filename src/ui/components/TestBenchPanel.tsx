@@ -1,20 +1,22 @@
 import React, { useReducer, useState } from 'react';
 import { SimulationWorld } from '../../core/engine/simulation-world.js';
 import {
-  TestCase, Stimulus, Check, CaseResult, CheckMode, createCase, newId, runCase, activeCase, isActiveAt, caseLength
+  TestCase, Stimulus, Check, CaseResult, CheckProgress, CheckMode, createCase, newId, runCase, activeCase, isActiveAt, caseLength
 } from '../../core/engine/test-bench.js';
 import { COMPARATORS, Comparator } from '../../core/math/conditions.js';
 import { prettyName } from '../../renderer/circuit-canvas.js';
 import { SignalPicker, NumberInput } from './SignalPicker.js';
-import { Plus, Trash2, Play, Eye, Zap, CheckCircle2, XCircle, FlaskConical, Copy } from 'lucide-react';
+import { Plus, Trash2, Play, StepForward, Zap, CheckCircle2, XCircle, FlaskConical, Copy } from 'lucide-react';
 
 interface Props {
   world: SimulationWorld;
   tick: number;
-  /** Called after any bench edit (world refreshes networks). */
-  onChange: () => void;
-  /** Reset the live simulation with this case's stimuli and start playing. */
-  onWatch: (caseId: string) => void;
+  /** Makes an edit of the test bench (the board follows it). */
+  onEdit: (fn: () => void) => void;
+  /** Reset the board's simulation with this case's stimuli, to step through it. */
+  onStepThrough: (caseId: string) => void;
+  /** Set while a case is stepped through: how its checks stand at the tick on screen. */
+  run?: { caseId: string; progress: CheckProgress[] };
   onSelectEntity: (id: number) => void;
 }
 
@@ -41,18 +43,19 @@ export function ensureActiveCase(world: SimulationWorld): TestCase {
   return tc;
 }
 
-export function addStimulus(world: SimulationWorld, entityId: number, connectorId: number): void {
+/** `from`: the first tick of the new stimulus (the tick on screen while stepping through a test). */
+export function addStimulus(world: SimulationWorld, entityId: number, connectorId: number, from = 0): void {
   const tc = ensureActiveCase(world);
   tc.stimuli.push({
     id: newId('st'),
     enabled: true,
     target: { entityId, connectorId },
     signals: [{ signal: { type: 'virtual', name: 'signal-A' }, count: 1 }],
-    schedule: { from: 0 }
+    schedule: { from }
   });
 }
 
-export function addCheck(world: SimulationWorld, entityId: number, connectorId: number, mode: CheckMode = 'network'): void {
+export function addCheck(world: SimulationWorld, entityId: number, connectorId: number, mode: CheckMode = 'network', from?: number): void {
   const tc = ensureActiveCase(world);
   tc.checks.push({
     id: newId('ck'),
@@ -62,7 +65,7 @@ export function addCheck(world: SimulationWorld, entityId: number, connectorId: 
     signal: mode === 'lamp' ? undefined : { type: 'virtual', name: 'signal-A' },
     comparator: '=',
     value: mode === 'lamp' ? 1 : 0,
-    from: Math.min(10, tc.duration),
+    from: from ?? Math.min(10, tc.duration),
     to: undefined
   });
 }
@@ -110,7 +113,7 @@ const TargetPicker: React.FC<{
   );
 };
 
-export const TestBenchPanel: React.FC<Props> = ({ world, tick, onChange, onWatch, onSelectEntity }) => {
+export const TestBenchPanel: React.FC<Props> = ({ world, tick, onEdit, onStepThrough, run, onSelectEntity }) => {
   const [, force] = useReducer((x) => x + 1, 0);
   const [results, setResultsState] = useState<Record<string, CaseResult>>(() => resultStore);
   const setResults = (fn: (r: Record<string, CaseResult>) => Record<string, CaseResult>) =>
@@ -119,10 +122,11 @@ export const TestBenchPanel: React.FC<Props> = ({ world, tick, onChange, onWatch
   const tc = activeCase(bench);
 
   const edit = (fn: () => void) => {
-    fn();
+    onEdit(fn);
     force();
-    onChange();
   };
+  /** While stepping, new stimuli and checks start at the tick on screen. */
+  const stepping = !!run && run.caseId === bench.activeCaseId;
 
   const runOne = (id: string) => setResults((r) => ({ ...r, [id]: runCase(world, id) }));
   const runAll = () => {
@@ -131,7 +135,8 @@ export const TestBenchPanel: React.FC<Props> = ({ world, tick, onChange, onWatch
     setResults(() => out);
   };
 
-  const result = tc ? results[tc.id] : undefined;
+  const result = tc && !stepping ? results[tc.id] : undefined;
+  const progressFor = (checkId: string) => (stepping ? run!.progress.find((p) => p.checkId === checkId) : undefined);
   const resultFor = (checkId: string) => result?.results.find((r) => r.checkId === checkId);
 
   return (
@@ -234,13 +239,19 @@ export const TestBenchPanel: React.FC<Props> = ({ world, tick, onChange, onWatch
               <Play className="w-3.5 h-3.5" /> Run test
             </button>
             <button
-              onClick={() => onWatch(tc.id)}
-              title="Reset the board simulation and play it with these stimuli so you can watch it in the debugger"
-              className="flex-1 flex items-center justify-center gap-1.5 py-1.5 rounded bg-zinc-800 hover:bg-zinc-700"
+              onClick={() => onStepThrough(tc.id)}
+              title="Reset the board's simulation with these stimuli and go through the test tick by tick on the board"
+              className={`flex-1 flex items-center justify-center gap-1.5 py-1.5 rounded ${stepping ? 'bg-sky-700 hover:bg-sky-600' : 'bg-zinc-800 hover:bg-zinc-700'}`}
             >
-              <Eye className="w-3.5 h-3.5" /> Watch on board
+              <StepForward className="w-3.5 h-3.5" /> {stepping ? 'Start over' : 'Step through'}
             </button>
           </div>
+          {stepping && (
+            <p className="text-[11px] text-sky-300 leading-relaxed">
+              Stepping at tick {tick}. New stimuli and checks start here. Changing what was injected before this tick runs the test again from 0 up to
+              here.
+            </p>
+          )}
           {result && (
             <div className={`rounded border px-2 py-1 text-[11px] ${result.passed ? 'border-emerald-700/50 bg-emerald-900/20' : 'border-red-800/50 bg-red-900/20'}`}>
               {result.error
@@ -257,7 +268,7 @@ export const TestBenchPanel: React.FC<Props> = ({ world, tick, onChange, onWatch
             color="text-amber-300"
             onAdd={() => {
               const first = world.entities.values().next().value;
-              if (first) edit(() => addStimulus(world, first.id, first.getConnectors()[0].connectorId));
+              if (first) edit(() => addStimulus(world, first.id, first.getConnectors()[0].connectorId, stepping ? tick : 0));
             }}
           >
             {tc.stimuli.length === 0 && <Empty text="Inject signals into any pin — tip: use ⚡ in the inspector next to a pin." />}
@@ -272,12 +283,12 @@ export const TestBenchPanel: React.FC<Props> = ({ world, tick, onChange, onWatch
             color="text-sky-300"
             onAdd={() => {
               const first = world.entities.values().next().value;
-              if (first) edit(() => addCheck(world, first.id, first.getConnectors()[0].connectorId));
+              if (first) edit(() => addCheck(world, first.id, first.getConnectors()[0].connectorId, 'network', stepping ? tick : undefined));
             }}
           >
             {tc.checks.length === 0 && <Empty text="Assert a signal value or a lamp state at a tick or over a tick range." />}
             {tc.checks.map((c) => (
-              <CheckCard key={c.id} c={c} world={world} edit={edit} result={resultFor(c.id)} onRemove={() => edit(() => (tc.checks = tc.checks.filter((x) => x !== c)))} onFocus={onSelectEntity} />
+              <CheckCard key={c.id} c={c} world={world} edit={edit} result={resultFor(c.id)} progress={progressFor(c.id)} onRemove={() => edit(() => (tc.checks = tc.checks.filter((x) => x !== c)))} onFocus={onSelectEntity} />
             ))}
           </Section>
         </div>
@@ -363,10 +374,30 @@ const StimulusCard: React.FC<{ st: Stimulus; world: SimulationWorld; tick: numbe
   );
 };
 
-const CheckCard: React.FC<{ c: Check; world: SimulationWorld; edit: Edit; result?: { passed: boolean; failTick?: number; actual?: number; evaluated: number }; onRemove: () => void; onFocus: (id: number) => void }> = ({
-  c, world, edit, result, onRemove, onFocus
-}) => (
-  <div className={`rounded border p-1.5 space-y-1.5 ${result ? (result.passed ? 'border-emerald-700/50' : 'border-red-700/60 bg-red-900/10') : 'border-zinc-800 bg-zinc-900'}`}>
+/** How a check of a stepped test stands, in words. */
+function standing(p: CheckProgress, c: Check): string {
+  const ticks = `${p.evaluated} tick${p.evaluated === 1 ? '' : 's'}`;
+  const now = p.now === undefined ? '' : ` · now ${p.now}`;
+  switch (p.state) {
+    case 'pending':
+      return `starts at tick ${c.from}${now}`;
+    case 'running':
+      return `holding, ${ticks} so far${now}`;
+    case 'passed':
+      return `passed (${ticks})${now}`;
+    case 'unchecked':
+      return `holding, but only ${ticks} are still in the history${now}`;
+    default:
+      return p.failTick === undefined ? 'target entity is missing' : `failed at tick ${p.failTick}: got ${p.actual}${now}`;
+  }
+}
+
+const CheckCard: React.FC<{ c: Check; world: SimulationWorld; edit: Edit; result?: { passed: boolean; failTick?: number; actual?: number; evaluated: number }; progress?: CheckProgress; onRemove: () => void; onFocus: (id: number) => void }> = ({
+  c, world, edit, result, progress, onRemove, onFocus
+}) => {
+  const outcome = progress ? (progress.state === 'failed' ? false : progress.state === 'passed' ? true : undefined) : result?.passed;
+  return (
+  <div className={`rounded border p-1.5 space-y-1.5 ${outcome === true ? 'border-emerald-700/50' : outcome === false ? 'border-red-700/60 bg-red-900/10' : 'border-zinc-800 bg-zinc-900'}`}>
     <div className="flex items-center gap-1.5">
       <input type="checkbox" checked={c.enabled} onChange={(e) => edit(() => (c.enabled = e.target.checked))} title="Enabled" />
       <button onClick={() => onFocus(c.target.entityId)} title="Select target" className="text-sky-400">
@@ -418,6 +449,7 @@ const CheckCard: React.FC<{ c: Check; world: SimulationWorld; edit: Edit; result
         title="Leave empty to check a single tick"
       />
     </div>
+    {progress && <div className={`text-[11px] ${outcome === true ? 'text-emerald-400' : outcome === false ? 'text-red-300' : 'text-sky-300'}`}>{standing(progress, c)}</div>}
     {result && (
       <div className={`text-[11px] ${result.passed ? 'text-emerald-400' : 'text-red-300'}`}>
         {result.passed
@@ -428,4 +460,5 @@ const CheckCard: React.FC<{ c: Check; world: SimulationWorld; edit: Edit; result
       </div>
     )}
   </div>
-);
+  );
+};

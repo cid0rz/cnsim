@@ -9,16 +9,17 @@ import { createEntity } from '../core/entities/factory.js';
 import { WireColor } from '../core/graph/connector.js';
 import { WireConnection } from '../core/graph/wire-network.js';
 import { bounds, footprintFor, snapCenter, pins, pinPosition, dirVector, terminals, Pin } from '../core/geometry.js';
-import { isActiveAt } from '../core/engine/test-bench.js';
+import { isActiveAt, checkValue } from '../core/engine/test-bench.js';
 import { canReach, wireSpan } from '../core/wire-reach.js';
 import type { Probe } from '../core/probes.js';
 import { SignalID, SignalMap, sortedKeys, parseSignalKey, signalMapEntries } from '../core/types/signal.js';
-import { Comparator } from '../core/math/conditions.js';
+import { Comparator, evaluateComparator } from '../core/math/conditions.js';
 import { signalDisplay } from '../core/types/signal-catalog.js';
 import { Clip, ClipContent, instantiate, groupBounds, collides, pasteClip } from '../core/engine/clipboard.js';
 import { GenericEntity } from '../core/entities/passive.js';
 import { catalogEntry, isWireable, enableBehavior, EntityCategory } from '../core/entity-catalog.js';
 import { drawIcon, entityIconUrl, signalIconUrl, qualityIconUrl, QUALITY_COLORS } from '../assets/factorio-icons.js';
+import { stationLabel } from '../core/trains/schedule.js';
 
 const CATEGORY_TONE: Record<EntityCategory, { body: string; edge: string; accent: string }> = {
   logic: { body: '#2f3640', edge: '#5f6b7a', accent: '#cbd5e1' },
@@ -72,6 +73,8 @@ interface CircuitCanvasProps {
   onTooFar?: (reach: number) => void;
   onToolDone?: () => void;
   focusRequest?: number;
+  /** Bring a point of the board to the middle of the view (a new object each time). */
+  centerOn?: { x: number; y: number };
 }
 
 interface PinHit {
@@ -152,6 +155,13 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
     setZoomPct(Math.round((cam.current.zoom / 48) * 100));
   }, [props.focusRequest]);
 
+  useEffect(() => {
+    const at = props.centerOn;
+    if (!at) return;
+    cam.current.x = size.current.w / 2 - at.x * cam.current.zoom;
+    cam.current.y = size.current.h / 2 - at.y * cam.current.zoom;
+  }, [props.centerOn]);
+
   // ---------------------------------------------------------------- resize
   useEffect(() => {
     const el = containerRef.current!;
@@ -231,7 +241,9 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
   const entityAt = (sx: number, sy: number): BaseEntity | null => {
     const p = toWorld(sx, sy);
     const ents = Array.from(propsRef.current.world.entities.values());
+    const away = propsRef.current.world.trains.carIds();
     for (let i = ents.length - 1; i >= 0; i--) {
+      if (away.has(ents[i].id)) continue;
       const b = bounds(ents[i]);
       if (p.x >= b.x0 && p.x <= b.x1 && p.y >= b.y0 && p.y <= b.y1) return ents[i];
     }
@@ -310,7 +322,9 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
     ctx.beginPath();
     ctx.rect(MINI.margin, top, MINI.w, MINI.h);
     ctx.clip();
+    const away = propsRef.current.world.trains.carIds();
     for (const e of propsRef.current.world.entities.values()) {
+      if (away.has(e.id)) continue;
       const b = bounds(e);
       ctx.fillStyle = flatTone(e);
       ctx.fillRect(b.x0 * L.scale + L.ox, b.y0 * L.scale + L.oy, Math.max(1.5, (b.x1 - b.x0) * L.scale), Math.max(1.5, (b.y1 - b.y0) * L.scale));
@@ -358,11 +372,13 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
       const b = bounds(e);
       return b.x1 >= tl.x - m2 && b.x0 <= br.x + m2 && b.y1 >= tl.y - m2 && b.y0 <= br.y + m2;
     };
-    const visibleEnts = Array.from(world.entities.values()).filter(inView);
+    const away = world.trains.carIds();
+    const visibleEnts = Array.from(world.entities.values()).filter((e) => !away.has(e.id) && inView(e));
     const visibleIds = new Set(visibleEnts.map((e) => e.id));
 
     // 1. entity bodies
     for (const e of visibleEnts) drawEntity(ctx, e, e.id === selectedId || selSet.has(e.id), altMode);
+    drawTrains(ctx);
 
     // 2. wires
     const hv = hoverRef.current;
@@ -412,6 +428,8 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
 
     // 4. overlays above wires so information is never hidden
     for (const e of visibleEnts) drawOverlay(ctx, e, altMode);
+
+    drawTrainLabels(ctx);
 
     // 5. test bench markers (active case)
     drawBenchMarkers(ctx);
@@ -503,6 +521,76 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
   const roundRect = (ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) => {
     ctx.beginPath();
     ctx.roundRect(x, y, w, h, r);
+  };
+
+  /** The simulated trains: their cars where they stand, a marker on the way while they travel. */
+  const drawTrains = (ctx: CanvasRenderingContext2D) => {
+    const trains = propsRef.current.world.trains;
+    if (!trains.active) return;
+    const z = cam.current.zoom;
+    trains.trains.forEach((train, n) => {
+      const place = trains.place(n);
+      if (place.moving) return;
+      place.cars.forEach((c, i) => {
+        const s = toScreen(c.x, c.y);
+        const along = 6.3 * z, across = 1.8 * z;
+        const flat = place.facing.x !== 0;
+        const w = flat ? along : across, h = flat ? across : along;
+        const loco = train.cars[i].name === 'locomotive';
+        ctx.fillStyle = loco ? '#b8433a' : '#6b7280';
+        roundRect(ctx, s.x - w / 2, s.y - h / 2, w, h, Math.min(6, z * 0.25));
+        ctx.fill();
+        ctx.strokeStyle = '#0d0e10';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        const cargo = trains.states[n].cargo[i];
+        const keys = sortedKeys(cargo);
+        if (keys.length && z > 12) {
+          const size = Math.max(14, z * 0.9);
+          drawSignalBadge(ctx, keys[0], keys.reduce((sum, k) => sum + cargo[k], 0), s.x - size / 2, s.y - size / 2, size);
+        } else if (keys.length) {
+          ctx.fillStyle = '#fbbf24';
+          ctx.fillRect(s.x - w / 4, s.y - h / 4, w / 2, h / 2);
+        }
+      });
+    });
+  };
+
+  /** Train numbers, and the way of those between stops: above the wires, readable at any zoom. */
+  const drawTrainLabels = (ctx: CanvasRenderingContext2D) => {
+    const trains = propsRef.current.world.trains;
+    if (!trains.active) return;
+    trains.trains.forEach((_, n) => {
+      const place = trains.place(n);
+      if (place.moving) {
+        const a = toScreen(place.from.x, place.from.y), b = toScreen(place.to.x, place.to.y);
+        ctx.save();
+        ctx.strokeStyle = 'rgba(248,113,113,0.45)';
+        ctx.setLineDash([5, 5]);
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+        ctx.stroke();
+        ctx.restore();
+      }
+      const at = place.moving ? place.at : place.cars[0];
+      const s = toScreen(at.x, at.y);
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, 9, 0, Math.PI * 2);
+      ctx.fillStyle = place.moving ? '#f87171' : '#7f1d1d';
+      ctx.fill();
+      ctx.strokeStyle = '#fff';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      ctx.fillStyle = place.moving ? '#18181b' : '#fff';
+      ctx.font = 'bold 11px ui-sans-serif, system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(String(n + 1), s.x, s.y + 0.5);
+      ctx.restore();
+    });
   };
 
   const drawSignalBadge = (ctx: CanvasRenderingContext2D, key: string, value: number, x: number, y: number, s: number) => {
@@ -921,8 +1009,20 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
     const p = toScreen(b.x0, b.y0);
     const W = (b.x1 - b.x0) * z;
     const H = (b.y1 - b.y0) * z;
+    // the name of a train stop, readable even from far out
+    const station = e instanceof GenericEntity && e.name === 'train-stop' ? stationLabel(String(e.raw.station ?? '')) : '';
+    if (station && z >= 5) {
+      ctx.font = '600 10px ui-sans-serif, system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'bottom';
+      const tw = ctx.measureText(station).width;
+      ctx.fillStyle = 'rgba(10,10,12,0.8)';
+      ctx.fillRect(p.x + W / 2 - tw / 2 - 3, p.y - 13, tw + 6, 13);
+      ctx.fillStyle = '#fca5a5';
+      ctx.fillText(station, p.x + W / 2, p.y - 1);
+    }
     // custom name
-    if (e.customName && z > 16) {
+    if (e.customName && z > 16 && !station) {
       ctx.font = `${Math.max(9, z * 0.22)}px sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'bottom';
@@ -1047,7 +1147,32 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
     for (const c of tc.checks) {
       if (!c.enabled) continue;
       const k = `${c.target.entityId}:${c.target.connectorId}`;
-      mark(c.target.entityId, c.mode === 'lamp' ? 1 : c.target.connectorId, '✓', '#7dd3fc', slot(k));
+      // while the tick is within its range, the mark says whether the check holds right now
+      const due = world.bench.live && world.currentTick >= c.from && world.currentTick <= (c.to ?? c.from);
+      const holds = due && evaluateComparator(checkValue(world, c), c.comparator, c.value);
+      mark(c.target.entityId, c.mode === 'lamp' ? 1 : c.target.connectorId, due && !holds ? '✗' : '✓', due ? (holds ? '#4ade80' : '#f87171') : '#7dd3fc', slot(k));
+    }
+    // what is being injected, written beside the pin
+    if (world.bench.live && z > 14) {
+      ctx.font = `600 ${fs}px ui-monospace, monospace`;
+      for (const [node, signals] of world.injections()) {
+        const [entityId, connectorId] = node.split(':').map(Number);
+        const e = world.getEntity(entityId);
+        const pin = e && pinPosition(e, connectorId);
+        const text = signalMapEntries(signals).map((s) => `${signalDisplay(s.signal).label}=${s.count}`).join(' ');
+        if (!pin || !text) continue;
+        const s = toScreen(pin.x, pin.y);
+        const w = ctx.measureText(text).width + 8;
+        const x = pin.color === 'red' ? s.x - w / 2 - fs : s.x + w / 2 + fs;
+        const y = s.y - fs * 2.4;
+        ctx.fillStyle = 'rgba(10,10,12,0.9)';
+        roundRect(ctx, x - w / 2, y - fs * 0.75, w, fs * 1.5, 3);
+        ctx.fill();
+        ctx.fillStyle = '#fbbf24';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(text, x, y + 0.5);
+      }
     }
   };
 

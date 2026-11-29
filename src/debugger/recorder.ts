@@ -1,7 +1,7 @@
 import { SimulationWorld, WorldSnapshot } from '../core/engine/simulation-world.js';
 import { compareSignalKeys, parseSignalKey, signalKey } from '../core/types/signal.js';
 import { signalDisplay } from '../core/types/signal-catalog.js';
-import type { Probe } from '../core/probes.js';
+import { Probe, channelOf } from '../core/probes.js';
 import { probeSignals } from './probe-rows.js';
 
 /** Longest recording, about 28 minutes at 60 ticks per second. */
@@ -9,7 +9,7 @@ export const RECORDING_LIMIT = 100_000;
 
 const columnId = (p: Probe) => `${p.mode}:${p.entityId}.${p.connectorId}${p.status ? `.${p.status}` : ''}`;
 /** The one column a status probe fills. */
-const STATUS = 'status';
+const STATUS = channelOf();
 
 const escape = (v: string | number) => (/[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v));
 
@@ -60,9 +60,10 @@ export class Recording {
 
   /**
    * A column for every probed signal, and for a whole pin one for every signal it carried. Cells
-   * are empty for ticks recorded while the probe did not exist.
+   * are empty for ticks recorded while the probe did not exist. A column is headed by the name its
+   * trace was given; `current` are the probes as they are now, so a late renaming counts.
    */
-  toCsv(): string {
+  toCsv(current: Probe[] = []): string {
     const columns: { probe: Probe; key: string }[] = [];
     const seen = new Set<string>();
     const add = (probe: Probe, key: string) => {
@@ -80,11 +81,24 @@ export class Recording {
         for (const key of Array.from(keys).sort(compareSignalKeys)) add(probe, key);
       }
     }
+    const latest = Array.from(this.probes.values(), (p) => current.find((c) => c.id === p.id) ?? p);
+    /** The name given to a column's trace, by its own probe or another one of the same place. */
+    const given = (probe: Probe, key: string) => {
+      const same = latest.filter((p) => columnId(p) === columnId(probe));
+      return [...same.filter((p) => p.id === probe.id), ...same].map((p) => p.names?.[key]).find((n) => n !== undefined);
+    };
+    const taken = new Map<string, number>();
     const header = [
       'tick',
-      ...columns.map(({ probe: p, key }) =>
-        p.mode === 'status' ? this.statusNames.get(p.id) ?? `${p.status} [#${p.entityId}]` : `${signalDisplay(parseSignalKey(key)).label} [${p.mode === 'output' ? 'out' : 'net'} #${p.entityId}.${p.connectorId}]`
-      )
+      ...columns.map(({ probe: p, key }) => {
+        const name =
+          given(p, key) ??
+          (p.mode === 'status' ? this.statusNames.get(p.id) ?? `${p.status} [#${p.entityId}]` : `${signalDisplay(parseSignalKey(key)).label} [${p.mode === 'output' ? 'out' : 'net'} #${p.entityId}.${p.connectorId}]`);
+        // two series cannot share a name
+        const n = (taken.get(name) ?? 0) + 1;
+        taken.set(name, n);
+        return n > 1 ? `${name} (${n})` : name;
+      })
     ];
     const lines = this.rows.map((row) => [
       row.tick,

@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { SimulationWorld } from '../../core/engine/simulation-world.js';
 import { decodeBlueprintString, extractBlueprints } from '../../core/blueprint/decoder.js';
 import { EXAMPLES, loadExample } from '../../minigame/examples.js';
+import { SHOWCASES } from '../../minigame/showcase/showcases.js';
 import { longWires, longWireWarning } from '../../core/wire-reach.js';
 import { X, Copy, Check, Upload, Download, BookOpen } from 'lucide-react';
 
@@ -153,6 +154,22 @@ export const BlueprintModal: React.FC<Props> = ({ world, isOpen, initialTab = 'i
                 >
                   <div className="font-semibold text-sm">{ex.title}</div>
                   <div className="text-zinc-400 mt-0.5">{ex.description}</div>
+                </button>
+              ))}
+              <div className="pt-2 font-semibold text-zinc-300">Showcases</div>
+              {SHOWCASES.map((s) => (
+                <button
+                  key={s.id}
+                  onClick={() => {
+                    onBeforeChange();
+                    world.loadBlueprint(s.blueprint);
+                    onLoaded([]);
+                    onClose();
+                  }}
+                  className="w-full text-left p-3 rounded border border-zinc-700 bg-zinc-800/50 hover:bg-zinc-800 hover:border-amber-600/60"
+                >
+                  <div className="font-semibold text-sm">{s.title}</div>
+                  <div className="text-zinc-400 mt-0.5">{s.description}</div>
                 </button>
               ))}
             </div>
