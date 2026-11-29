@@ -40,6 +40,7 @@ npm run game-test   # compare the simulator with your installed game (see below)
 - **Checked against the game:** `npm run game-test` runs the simulator and Factorio side by side and compares them tick by tick.
 - **Challenges:** 16 levels, ordered from beginner to expert. A badge over the board names the active level, says which pieces are locked and lets you leave it (also after a reload). Tests run on a copy of your board, and each level has a reference solution in `test/minigame.test.ts`.
 - **Examples:** 12 circuits: clock, SR latch, edge detector, Each filter + selector, radar link, tick counter, memory register, blinkers, multiplexer, stock status display, RGB colour cycle, rising-edge counter.
+- **Showcase:** a [rail dispatcher](showcases/rail-dispatcher/README.md) as one blueprint: depots, providers and requesters on a one-way loop, polled over radar and served by four-wagon trains, checked with real trains in the game.
 
 ## Icons
 
@@ -90,6 +91,7 @@ It also exercises the live bridge end to end against that headless game. It uses
 ```bash
 npm run game-test -- -t clock                    # only matching cases
 GAME_BLUEPRINT=my-circuit.txt npm run game-test  # also compare your own blueprint (GAME_TICKS=600 for longer)
+npm run showcase                                 # rewrite and rerun the rail dispatcher blueprint
 npm run game-data                                # regenerate item stats, wire reach and signal order after a game update
 ```
 
@@ -121,6 +123,7 @@ src/minigame/*                 Builder helper, examples, challenge levels
 src/core/live.ts, src/bridge/  live bridge messages and the browser's end of it
 factorio-mod/cnsim-bridge/     Factorio mod: the live bridge, as released
 factorio-mod/test-runner/      test commands the headless server adds to its copy of the mod
+src/minigame/showcase/         the rail dispatcher showcase: its circuit and positions
 tools/factorio/                headless server, comparison, game data; icon and UDP relay served by Vite
 ```
 

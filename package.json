@@ -17,6 +17,7 @@
     "install-mod": "node scripts/install-mod.mjs",
     "ingame-tests": "GEN_INGAME=1 vitest run test/ingame-tests.test.ts",
     "game-test": "GAME_TEST=1 vitest run test/game.test.ts",
+    "showcase": "GAME_TEST=1 GAME_WRITE_SHOWCASE=1 vitest run test/game.test.ts -t \"rail dispatcher\"",
     "game-data": "GAME_TEST=1 GAME_WRITE_DATA=1 vitest run test/game.test.ts -t regenerates"
   },
   "dependencies": {
