@@ -88,6 +88,20 @@ type Hover =
 const WIRE_COLORS = { red: '#e5484d', green: '#30a46c' };
 const WIRE_DIM = { red: '#7a2a2d', green: '#1f5a3f' };
 
+/** Pixels per tile: the furthest the view zooms out, and the closest it zooms in. */
+export const MIN_ZOOM = 2;
+const MAX_ZOOM = 160;
+/** Further out than this, entities are flat blocks and terminals show only where they can be used. */
+const DETAIL_ZOOM = 10;
+
+/** The one colour that stands for an entity where there is no room to draw it. */
+function flatTone(e: BaseEntity): string {
+  if (e.kind === 'lamp') return (e as SmallLamp).isActive ? '#fde68a' : '#52525b';
+  if (e.isCombinator) return '#7aa2d6';
+  if (e.kind === 'constant') return '#7dd3fc';
+  return CATEGORY_TONE[catalogEntry(e.name)?.category ?? 'decor'].edge;
+}
+
 export function fitCamera(world: SimulationWorld, w: number, h: number) {
   const ents = Array.from(world.entities.values());
   if (!ents.length) return { x: w / 2, y: h / 2, zoom: 48 };
@@ -97,7 +111,7 @@ export function fitCamera(world: SimulationWorld, w: number, h: number) {
     x0 = Math.min(x0, b.x0); y0 = Math.min(y0, b.y0); x1 = Math.max(x1, b.x1); y1 = Math.max(y1, b.y1);
   }
   const pad = 2;
-  const zoom = Math.max(14, Math.min(72, Math.min(w / (x1 - x0 + pad * 2), h / (y1 - y0 + pad * 2))));
+  const zoom = Math.max(MIN_ZOOM, Math.min(72, Math.min(w / (x1 - x0 + pad * 2), h / (y1 - y0 + pad * 2))));
   return { zoom, x: w / 2 - ((x0 + x1) / 2) * zoom, y: h / 2 - ((y0 + y1) / 2) * zoom };
 }
 
@@ -184,7 +198,8 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
     const tr = Math.max(0.16, 8 / z);
     let best: PinHit | null = null;
     let bestD = Infinity;
-    for (const e of world.entities.values()) {
+    const pinTargets = z >= DETAIL_ZOOM || tool.mode === 'wire' ? world.entities.values() : [];
+    for (const e of pinTargets) {
       for (const pin of pins(e)) {
         if (tool.mode === 'wire' && pin.color !== tool.color) continue;
         const d = Math.hypot(p.x - pin.x, p.y - pin.y);
@@ -196,7 +211,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
     }
     if (best) return { type: 'pin', hit: best };
     // wires
-    const wr = Math.max(0.1, 6 / z);
+    const wr = Math.max(0.1, (z < DETAIL_ZOOM ? 3 : 6) / z);
     for (const w of world.getAllWires()) {
       const ep = wireEndpoints(w);
       if (!ep) continue;
@@ -297,12 +312,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
     ctx.clip();
     for (const e of propsRef.current.world.entities.values()) {
       const b = bounds(e);
-      const cat = catalogEntry(e.name);
-      ctx.fillStyle =
-        e.kind === 'lamp' ? (((e as SmallLamp).isActive ? '#fde68a' : '#52525b')) :
-        e.isCombinator ? '#7aa2d6' :
-        e.kind === 'constant' ? '#7dd3fc' :
-        CATEGORY_TONE[cat?.category ?? 'decor'].edge;
+      ctx.fillStyle = flatTone(e);
       ctx.fillRect(b.x0 * L.scale + L.ox, b.y0 * L.scale + L.oy, Math.max(1.5, (b.x1 - b.x0) * L.scale), Math.max(1.5, (b.y1 - b.y0) * L.scale));
     }
     ctx.strokeStyle = '#f59e0b';
@@ -563,6 +573,16 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
     const p = toScreen(b.x0, b.y0);
     const W = (b.x1 - b.x0) * z;
     const H = (b.y1 - b.y0) * z;
+    if (z < DETAIL_ZOOM) {
+      ctx.fillStyle = e.unbuilt ? (e.unbuilt === 'ghost' ? '#388ad6' : '#d64838') : flatTone(e);
+      ctx.fillRect(p.x + 0.25, p.y + 0.25, Math.max(1.5, W - 0.5), Math.max(1.5, H - 0.5));
+      if (selected) {
+        ctx.strokeStyle = '#f59e0b';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(p.x - 1.5, p.y - 1.5, W + 3, H + 3);
+      }
+      return;
+    }
     const inset = Math.max(1, z * 0.06);
     const x = p.x + inset, y = p.y + inset, w = W - inset * 2, h = H - inset * 2;
 
@@ -946,6 +966,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
       const hovered = hv?.type === 'pin' && hv.hit.entity.id === e.id && hv.hit.pin.connectorId === pin.connectorId;
       const start = wireStart.current?.entity.id === e.id && wireStart.current.pin.connectorId === pin.connectorId;
       const usable = tool.mode !== 'wire' || tool.color === pin.color;
+      if (z < DETAIL_ZOOM && tool.mode !== 'wire' && !hovered) continue;
       const rr = r * (hovered || start ? 1.45 : 1);
       ctx.save();
       ctx.globalAlpha = usable ? 1 : 0.35;
@@ -1040,14 +1061,17 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
     const a = toScreen(x1, y1), b = toScreen(x2, y2), m = toScreen(c.cx, c.cy);
     ctx.save();
     ctx.lineCap = 'round';
-    ctx.strokeStyle = 'rgba(0,0,0,0.45)';
-    ctx.lineWidth = Math.max(1.5, z * 0.05) + 2;
-    ctx.beginPath();
-    ctx.moveTo(a.x, a.y + 2);
-    ctx.quadraticCurveTo(m.x, m.y + 2, b.x, b.y + 2);
-    ctx.stroke();
+    const far = z < DETAIL_ZOOM;
+    if (!far) {
+      ctx.strokeStyle = 'rgba(0,0,0,0.45)';
+      ctx.lineWidth = Math.max(1.5, z * 0.05) + 2;
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y + 2);
+      ctx.quadraticCurveTo(m.x, m.y + 2, b.x, b.y + 2);
+      ctx.stroke();
+    }
     ctx.strokeStyle = cut ? '#fbbf24' : active || highlight ? WIRE_COLORS[color] : WIRE_DIM[color];
-    ctx.lineWidth = Math.max(1.2, z * 0.045) * (highlight ? 1.7 : 1);
+    ctx.lineWidth = (far ? 0.8 : Math.max(1.2, z * 0.045)) * (highlight ? 1.7 : 1);
     if (dashed) ctx.setLineDash([6, 4]);
     ctx.beginPath();
     ctx.moveTo(a.x, a.y);
@@ -1364,7 +1388,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
     const p = pointer(ev);
     const factor = Math.exp(-ev.deltaY * 0.0015);
     const old = cam.current.zoom;
-    const zoom = Math.min(160, Math.max(8, old * factor));
+    const zoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, old * factor));
     cam.current = { zoom, x: p.x - (p.x - cam.current.x) * (zoom / old), y: p.y - (p.y - cam.current.y) * (zoom / old) };
     setZoomPct(Math.round((zoom / 48) * 100));
   };
