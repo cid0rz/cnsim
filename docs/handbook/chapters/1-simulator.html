@@ -1,0 +1,263 @@
+<h1 class="part">The simulator</h1>
+
+<h2>What CNSim is</h2>
+<p>CNSim runs Factorio 2.x circuit networks in a browser. You build a circuit or paste a blueprint, then step it tick by tick, look at every wire, plot signals, write tests, and go back in time. It also links to a running game, so the same board can show what your factory is doing. Its behaviour is checked against Factorio itself by an automated comparison.</p>
+<div class="cards">
+<div class="card"><h4>Build</h4><p>Combinators, lamps, display panels, chests, poles and radars, with red and green wires and the game's wire reach.</p></div>
+<div class="card"><h4>Run</h4><p>1 to 3000 ticks per second, single steps both ways, a history of 3600 ticks and exact repeats.</p></div>
+<div class="card"><h4>Debug</h4><p>Inspector, wire tooltips, logic analyzer with breakpoints, and a test bench that injects and checks signals.</p></div>
+<div class="card"><h4>Exchange</h4><p>Blueprint strings both ways, named boards, files and share links.</p></div>
+<div class="card"><h4>Trains</h4><p>Schedules, wait conditions, interrupts and wagon inserters, so that train logic can be tried without rails.</p></div>
+<div class="card"><h4>Live</h4><p>Follow the board in your game: signals and trains, every tick, with pause and slow motion.</p></div>
+<div class="card"><h4>Learn</h4><p>12 examples, 16 challenges and two train logistics showcases.</p></div>
+<div class="card"><h4>Verify</h4><p>The same circuits run in the simulator and in a headless Factorio, and are compared tick by tick.</p></div>
+</div>
+
+<h2>Getting started</h2>
+<p>You need Node 22.18 or newer. Factorio is optional: without it the app runs with text badges instead of icons, and without the game comparison and the live link.</p>
+<pre>./start.sh                 # install if needed, start the app, open the browser
+./start.sh --prod          # build and serve the optimised version
+./start.sh --port 4000     # another port
+./start.sh --no-open</pre>
+<p>Or by hand:</p>
+<pre>npm install
+npm run dev                # http://localhost:3000, reachable from this computer only</pre>
+<table>
+<thead><tr><th>Command</th><th>What it does</th></tr></thead>
+<tbody>
+<tr><td><code>npm test</code></td><td>Engine, interface logic, challenge and showcase tests (vitest)</td></tr>
+<tr><td><code>npm run build</code></td><td>Type check and production build into <code>dist/</code></td></tr>
+<tr><td><code>npm run game-test</code></td><td>Compare the simulator with your installed Factorio</td></tr>
+<tr><td><code>npm run game-data</code></td><td>Regenerate item tables, wire reach and signal order after a game update</td></tr>
+<tr><td><code>npm run showcase</code></td><td>Rewrite and rerun the train showcase blueprints</td></tr>
+<tr><td><code>npm run assets</code></td><td>Export the game's icons into a folder, for a computer without the game</td></tr>
+<tr><td><code>npm run install-mod</code></td><td>Copy the bridge mod into Factorio's mods folder</td></tr>
+<tr><td><code>node docs/handbook/build.mjs</code></td><td>Build this handbook</td></tr>
+</tbody>
+</table>
+<h3>Icons</h3>
+<p>The app does not contain the game's art. Its own server reads the icons from your installation while it runs; <code>cnsim.config.json</code> says where from.</p>
+<table>
+<thead><tr><th><code>"assets"</code></th><th>Icons come from</th></tr></thead>
+<tbody>
+<tr><td><code>"auto"</code> (default)</td><td>The installed game (<code>FACTORIO_PATH</code> or the usual places), else <code>factorio-assets/</code></td></tr>
+<tr><td>a path to Factorio</td><td>That installation</td></tr>
+<tr><td>a folder of icons</td><td>A folder with a <code>manifest.json</code>, as <code>npm run assets</code> writes it</td></tr>
+<tr><td><code>"none"</code></td><td>Nowhere: text badges</td></tr>
+</tbody>
+</table>
+<p>Builds in <code>dist/</code> never include the art, which belongs to Wube Software.</p>
+
+<h2>The screen</h2>
+<div class="note">The pictures in this handbook show text badges, such as <code>CC</code> or <code>Fe</code>. With Factorio installed on your computer, the app draws the game's own icons instead.</div>
+{{marked hero | The app, here running the 2.0 demo with the Trains tab open
+time: <b>Time controls:</b> step back, Run/Pause, step 1, step 60, reset, speed, and the current tick.
+edit: <b>Undo, redo, Alt mode</b> (settings and outputs on the board) and <b>wire display</b>.
+files: <b>Boards</b> (save and open), <b>Examples</b>, <b>Blueprint</b> (import and export), <b>Share</b>, clear, and help.
+tools: <b>Toolbar:</b> select, red wire, green wire, wire cutter, the nine most used parts and “⋯” for the whole catalogue.
+board: <b>The board.</b> Drag the background to pan, turn the wheel to zoom (1% to 333%), press <kbd>F</kbd> to fit.
+minimap: <b>Minimap</b>, on large boards.
+analyzer: <b>Logic analyzer:</b> one trace per probe.
+panel: <b>Side panel:</b> Inspector, Test bench, Challenges, Game, and Trains when the board has trains. It folds away.
+}}
+
+<h3>Keys</h3>
+<table>
+<thead><tr><th>Key</th><th>Action</th></tr></thead>
+<tbody>
+<tr><td><kbd>Space</kbd></td><td>Run or pause</td></tr>
+<tr><td><kbd>.</kbd> <kbd>→</kbd> · with <kbd>Shift</kbd></td><td>Step 1 tick · 10 ticks</td></tr>
+<tr><td><kbd>,</kbd> <kbd>←</kbd></td><td>Step back</td></tr>
+<tr><td><kbd>V</kbd> <kbd>Esc</kbd> <kbd>Q</kbd></td><td>Select tool</td></tr>
+<tr><td><kbd>1</kbd> <kbd>2</kbd> <kbd>X</kbd></td><td>Red wire, green wire, wire cutter</td></tr>
+<tr><td><kbd>3</kbd> to <kbd>0</kbd></td><td>Place a part from the toolbar</td></tr>
+<tr><td><kbd>R</kbd> · <kbd>Shift</kbd>+<kbd>R</kbd></td><td>Rotate the selection or the part being placed, either way</td></tr>
+<tr><td><kbd>E</kbd> <kbd>Enter</kbd>, double-click</td><td>Settings of the selected entity</td></tr>
+<tr><td><kbd>Del</kbd>, right-click</td><td>Remove (right-click a wire to remove it)</td></tr>
+<tr><td><kbd>Tab</kbd> · <kbd>W</kbd></td><td>Alt mode · cycle the wire display</td></tr>
+<tr><td><kbd>F</kbd> · <kbd>?</kbd></td><td>Fit the circuit in view · help</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>Z</kbd> · <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> or <kbd>Ctrl</kbd>+<kbd>Y</kbd></td><td>Undo · redo</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>C</kbd> <kbd>X</kbd> <kbd>V</kbd> <kbd>A</kbd></td><td>Copy, cut, paste (blueprint strings too), select all</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>S</kbd></td><td>Save the board under its name</td></tr>
+<tr><td><kbd>Shift</kbd>+drag · <kbd>Ctrl</kbd>+click</td><td>Box select · add or remove from the selection</td></tr>
+</tbody>
+</table>
+{{shot help 620 | The same list in the app, under “?”}}
+
+<h2>Building a circuit</h2>
+<p>The quickest way in is an example. This one is the smallest useful circuit, a clock.</p>
+<ol class="steps">
+<li><b>Open an example.</b> <b>Examples</b> → <b>Clock (0 → 59)</b>. It replaces the board; <kbd>Ctrl</kbd>+<kbd>Z</kbd> brings the old one back.
+{{shot examples-dialog 640 | The Examples tab of the blueprint dialog}}</li>
+<li><b>Run it and click the decider.</b> The inspector shows what the combinator puts out, and the signals on each of its networks, red and green apart.
+{{shot clock-inspector | The clock at tick 34: a constant adds T = 1, the decider passes T while it is below 60, and the lamp lights from 30 on}}</li>
+<li><b>Point at a wire or a terminal.</b> A tooltip lists the network's signals.
+{{shot clock-tooltip | The tooltip of the decider's red output}}</li>
+<li><b>Change a setting.</b> Double-click an entity. Changes apply at once and can be undone.
+{{shot config-decider 640 | Decider settings: conditions (red and green chosen per operand), outputs and else outputs}}</li>
+<li><b>Pick signals.</b> Every signal button opens the picker, with search, the five qualities, the wildcards, and all items, fluids, virtual signals and entities in the game's order.
+{{shot signal-picker 700 | The signal picker}}</li>
+</ol>
+<h3>Placing and wiring</h3>
+<ul>
+<li>Choose a part in the toolbar, or open the catalogue with “⋯” and search. <kbd>R</kbd> rotates before and after placing.</li>
+<li>Wire by clicking one terminal and then another, or by dragging between them. The same pair again removes the wire. The cutter removes one wire, or all of a terminal's.</li>
+<li>A wire cannot be longer than the game allows: 9 tiles for most entities, more between poles and with quality. Moving things or importing can leave a wire <b>too long</b>; it is marked on the board and warned about when you export.</li>
+</ul>
+{{shot palette 360 | The catalogue, grouped, with each entity's size and whether it is simulated or only wired}}
+{{table entities}}
+<p>“Wire only” entities, such as belts or machines, can be wired and keep their blueprint settings, and their circuit conditions and stand-in readings work; their physical behaviour is not simulated.</p>
+{{table palette}}
+<h3>Selections</h3>
+<p><kbd>Shift</kbd>+drag selects a box and <kbd>Ctrl</kbd>+click adds one entity. A selection moves, rotates, copies and deletes as one. Pasting offers a ghost to click into place as often as you like; the clipboard can also hold a Factorio blueprint string.</p>
+
+<h2>Blueprints, boards and sharing</h2>
+<h3>Blueprints</h3>
+<p><b>Blueprint → Import</b> takes a Factorio 2.0 or 1.1 string (a book asks which entry) or raw blueprint JSON. <b>Export</b> writes a 2.0 string for the game's <kbd>Ctrl</kbd>+<kbd>V</kbd>. Entities the simulator does not model are re-exported with their settings unchanged. Chest contents are not part of a blueprint.</p>
+<div class="pair">
+{{shot blueprint-import | Import}}
+{{shot blueprint-export | Export}}
+</div>
+<p>Because strings and links can come from anyone, CNSim refuses one that unpacks to more than 32 MB, or holds more than 100,000 entities or 300,000 wires, and says so. The largest showcase is 0.3 MB.</p>
+<h3>Boards</h3>
+<p>The board is saved automatically in the browser. <b>Boards</b> saves it under a name, downloads it as a file or opens one. A saved board keeps the circuit, test cases, probes, breakpoints and chest contents. <b>Share</b> copies a link that contains all of that; opening someone's link first keeps a copy of your own board among the saves.</p>
+{{shot boards 500 | Named boards and files}}
+<div class="note">An autosave that cannot be read is copied among the saves before anything replaces it. If the app fails, it offers to download the board or set it aside. Closing the page during a recording asks first.</div>
+
+<h2>Running time</h2>
+<p>Factorio runs 60 ticks a second, and so does CNSim at 1×. The speed list goes from 1 to 3000 ticks a second. A board too large for the speed asked runs as fast as it can, and the speed reached is written beside the list.</p>
+<ul>
+<li><b>Step</b> runs one tick, <b>step 60</b> one second.</li>
+<li><b>Step back</b> restores an earlier tick from the history of 3600 ticks (one minute of game time). Clicking a plot in the analyzer jumps there.</li>
+<li><b>Reset</b> returns to tick 0: outputs, memories, chests and trains start over, the circuit stays.</li>
+<li>Runs repeat exactly: the random selector draws from a seeded generator whose state is part of the history.</li>
+<li>Undo and redo of edits keep the simulation's tick.</li>
+</ul>
+
+<h2>Debugging</h2>
+<h3>Inspector, Alt mode and wires</h3>
+{{shot debug-inspector | A named combinator selected: its explanation, its rule, and the signals on every network, with buttons to plot (graph), inject (⚡) or check (✓) each pin}}
+<p><b>Alt mode</b> (<kbd>Tab</kbd>) writes each entity's settings and outputs on the board, as the game's Alt key does. <kbd>W</kbd> cycles the wires: all, dimmed, or only those of the selected or hovered entity.</p>
+<div class="pair">
+{{shot alt-on | Alt mode on}}
+{{shot alt-off | Alt mode off}}
+</div>
+{{shot wires-focus | Focus mode: only the wires of the selected combinator}}
+<h3>The logic analyzer</h3>
+<p>Plot buttons in the inspector add a probe. A probe can watch one signal on a wire, a whole pin (every signal it ever carries), an entity's own output, or a <b>status</b>: lamp on or off with its colour, an enable condition, a train limit, priority or stack size set by signal, or a display's message.</p>
+{{shot analyzer | Ten named probes of the 2.0 demo. The one-tick order shows as a spike.}}
+<ul>
+<li><b>Rename</b> a trace by clicking its name; the name is kept with the board and heads its CSV column.</li>
+<li><b>Breakpoint:</b> the pause button on a probe stops the run when the value meets a condition.</li>
+<li><b>Scales</b> keep the widest range they have seen, so a trace does not jump when a large value leaves the window; <b>Fit scales</b> fits them again.</li>
+<li>The <b>window</b> list sets how many ticks are shown; drag the top edge for height; click the plot to rewind to that tick.</li>
+<li><b>Record</b> writes every probe tick by tick, in the order things happen, until <b>Stop &amp; save</b> downloads a CSV.</li>
+</ul>
+
+<h2>The test bench</h2>
+<p>A test case injects signals and says what should happen. It lives with the board and is not exported to the game.</p>
+<table>
+<thead><tr><th></th><th>What it does</th></tr></thead>
+<tbody>
+<tr><td><b>⚡ Stimulus</b></td><td>Adds signals to any red or green pin, wired or not, from tick A to tick B, or in a repeating pulse. A stimulus active at tick t is on the wire during t, like a constant switched on at that moment.</td></tr>
+<tr><td><b>✓ Check</b></td><td>Compares a wire value, an entity's own output, or a lamp (1 or 0) at one tick or over a range.</td></tr>
+</tbody>
+</table>
+<ol class="steps">
+<li><b>Run all</b> runs every case on a copy of the board and reports each check, with the first failing tick and the value found. Your board is not touched.
+{{shot tests-report | The Test bench tab after running a case}}</li>
+<li><b>Step through</b> runs one case on the board itself. The bar over the board steps both ways, plays, or jumps to the end, and says what is injected now and how many checks passed, failed or are open. Check marks on the board turn into ✓ or ✗ while their range is on.
+{{shot tests-stepping | Stepping the second lesson at tick 146, pointing at its last check}}</li>
+<li><b>Point</b> at a stimulus or a check: its entity, pin and wires light up on the board (amber for stimuli, blue for checks, with an arrow at the edge if it is out of view), and so do the analyzer traces that show the same value.</li>
+<li><b>Edit while stepping.</b> New items start at the current tick. Changing what was injected earlier reruns the case from 0 up to now, so the board always equals a full run.</li>
+</ol>
+
+<h2>Trains</h2>
+<p>A blueprint with train schedules gets a <b>Trains</b> tab. There is no track: a trip takes time in proportion to the straight distance between the two stops, at 20 tiles a second unless you change it. Standing trains are drawn with their cars and cargo; a travelling one is a numbered marker on a straight line.</p>
+{{shot trains-tab | Trains in the simulator: state, cargo, schedule position and interrupts}}
+<p>Click a train to inspect it and double-click it to edit its schedule: stops, their order, wait conditions, interrupts and the stops an interrupt adds. A schedule shared by several trains changes for all of them.</p>
+<div class="pair">
+{{shot schedule-editor | Stops and wait conditions}}
+{{shot schedule-interrupts | Interrupts with a wildcard station name}}
+</div>
+<table>
+<thead><tr><th>Topic</th><th>Behaviour</th></tr></thead>
+<tbody>
+<tr><td>Start</td><td>A train begins at the stop it stands at in the blueprint. Cars are 7 tiles apart, the first 3 tiles behind the stop. North, east, south and west only.</td></tr>
+<tr><td>Travel</td><td>Time from straight distance and speed. No rails, signals, blocks, collisions, acceleration or fuel.</td></tr>
+<tr><td>Wait conditions</td><td>Circuit, item count, empty, not empty, full, time, inactivity, at or not at station, destination full or not. “And” binds tighter than “or”. Other types are never met, and are named.</td></tr>
+<tr><td>Interrupts</td><td>Checked when a train leaves a stop; their stops come first. Wildcards take the first matching signal in the game's order and are written into the station name.</td></tr>
+<tr><td>Stops</td><td>Several may share a name; a train takes one with room, by priority, then distance. Limit and priority fixed or from the circuit. Stops send signals to the train and can report its contents, ID and the train count.</td></tr>
+<tr><td>Inserters</td><td>Move items between a chest and a stopped wagon once per swing: 26 ticks for fast, bulk and stack, 50 long-handed, 72 basic, 76 burner. Hand size, enable conditions and filters apply.</td></tr>
+</tbody>
+</table>
+<div class="warn">Train timing is an approximation. Compare ticks with the game with care; the circuits themselves are simulated tick by tick.</div>
+
+<h2>The live link to your game</h2>
+<p>With the <b>CNSim bridge</b> mod, the app talks to the Factorio you are playing on the same computer. Nothing leaves the machine.</p>
+<h3>Set up once</h3>
+<ol class="steps">
+<li>With Factorio closed, install the mod. Run this again after updating the app.<pre>npm run install-mod</pre></li>
+<li>In Steam: Factorio → Properties → Launch options:<pre>--enable-lua-udp 34200</pre></li>
+<li>Start the app, open the <b>Game</b> tab, then load a game with the mod enabled. The dot turns green.</li>
+</ol>
+<h3>Use it</h3>
+{{shot live-ready | The Game tab, connected. Here and below the “game” is a headless Factorio running the 2.0 demo.}}
+<table>
+<thead><tr><th>You want to</th><th>Do this</th></tr></thead>
+<tbody>
+<tr><td>Put the board into the game and watch it</td><td><b>Send board and follow it</b>, then place it</td></tr>
+<tr><td>Watch it where it is already built</td><td><b>Follow it where it is built</b></td></tr>
+<tr><td>Only put it into the game</td><td><b>Only send to my cursor</b></td></tr>
+<tr><td>Bring a circuit into the app</td><td><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>C</kbd> in game, drag over it, then <b>Load</b></td></tr>
+<tr><td>Bring a blueprint into the app</td><td>Hold it and press <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>V</kbd>, or type <code>/cnsim-send</code></td></tr>
+<tr><td>Slow, pause, step, resume</td><td>Buttons in the app, <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>P</kbd> / <kbd>O</kbd>, <code>/cnsim-step 10</code></td></tr>
+</tbody>
+</table>
+<p>While following, the board shows the game's signals, the analyzer plots them, the inspector reads them and the Trains tab lists the game's trains. Your names, probes and tests stay. A red <b>LIVE</b> badge shows the game's tick; editing the board ends the live view.</p>
+{{shot live-following | Following the demo: the tick is the game's, the probes plot the game, the trains are where the game has them}}
+{{video clip-live | Clip: the live view while the headless game runs (the trains move along real rails)}}
+{{shot live-trains | The game's trains, with state, cargo and next stop}}
+{{shot live-inspector | Inspecting the dispatcher's order combinator with the game's values}}
+<h3>No pulse is missed</h3>
+<p>The mod reports <b>every tick</b>, sending only what changed. The Game tab says so, and says if any tick was lost, so a pulse that lasts one tick can be relied on to show. A breakpoint on a probe pauses the game; the pause arrives a few ticks late, but the pulse stays in the analyzer.</p>
+{{shot live-paused | Paused from the app}}
+<div class="warn">
+<p>Circuits of more than 1500 wired entities are reported every few ticks, and the app says so. Wires changed in game while watching can take about two seconds to appear.</p>
+<p>Tested against a headless game. Not yet confirmed by a real player: sending to the cursor, following that starts by itself after placing, pausing hotkeys and the speed buttons.</p>
+</div>
+
+<h2>Examples and challenges</h2>
+<h3>Examples</h3>
+{{table examples}}
+<h3>Challenges</h3>
+<p>Each level places locked fixtures and states a goal. A badge over the board names the active level, hints can be revealed one at a time, tests run on a copy of your board, and a reference solution is available.</p>
+<div class="pair">
+{{shot challenges | The list of levels}}
+{{shot challenge-level | A level loaded, with its locked output pole}}
+</div>
+{{table levels}}
+<h3>Showcases</h3>
+<p><b>Rail dispatcher 2.0</b> is the subject of <a href="#what-the-system-does">Part III</a>. The smaller <b>1.0</b> showcase is still included. Both are under <b>Examples</b>.</p>
+
+<h2>Fidelity and limits</h2>
+<table>
+<thead><tr><th>Topic</th><th>Behaviour</th></tr></thead>
+<tbody>
+<tr><td>Values</td><td>32 bit integers with wrap-around. A signal at 0 is absent.</td></tr>
+<tr><td>Networks</td><td>Each connected set of one wire colour sums everything sent on it.</td></tr>
+<tr><td>Wire selection</td><td>Lamps, chests and most machines can read or write only red or only green.</td></tr>
+<tr><td>Latency</td><td>Arithmetic, decider and selector take exactly 1 tick. Constants and chests act at once. Lamps, displays and enable conditions react one tick later; lamp colours at once.</td></tr>
+<tr><td>Order</td><td>Selector ties and a decider's “Anything” output follow the game's signal order.</td></tr>
+<tr><td>Arithmetic</td><td>All eleven operations. Division truncates toward zero, <code>%</code> takes the dividend's sign, x/0 = 0.</td></tr>
+<tr><td>Decider</td><td>OR of AND groups, else outputs, several outputs, Each, Anything and Everything.</td></tr>
+<tr><td>Selector</td><td>Select, count, random (seeded), stack size, rocket capacity, the quality modes and time.</td></tr>
+<tr><td>Radar</td><td>All radars share one red and one green channel.</td></tr>
+</tbody>
+</table>
+<h3>What is not simulated</h3>
+<ul>
+<li>Belts, machines and turrets, beyond their circuit side. Electric power: <b>a circuit can pass in CNSim and stay dead in the game</b> because something has no power.</li>
+<li>Rails, signals and collisions; inserters other than between a chest and a wagon.</li>
+<li>Radar “universe” mode across planets; spoilage and space platform requests.</li>
+</ul>

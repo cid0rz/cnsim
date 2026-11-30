@@ -1,7 +1,7 @@
 /**
  * Trains without rails: they follow the schedules of the board's blueprint from stop to stop,
- * each trip taking a set number of ticks, and inserters move items between chests and wagons while
- * a train stands. There is no track, so no signals, blocks, collisions or fuel.
+ * each trip taking a time in proportion to its distance, and inserters move items between chests
+ * and wagons while a train stands. There is no track, so no signals, blocks, collisions or fuel.
  *
  * Everything that moves is kept here, apart from the configuration: a reset puts the trains back
  * where the blueprint has them and the chests back to their set contents.
@@ -17,13 +17,17 @@ import { RailData, Schedule, ScheduleRecord, TrainSight, bind, evaluateCondition
 
 export interface TrainSettings {
   enabled: boolean;
-  /** Ticks every trip from one stop to the next takes. */
-  travelTicks: number;
+  /** Tiles a train covers per second, counted along the straight line between two stops. */
+  speed: number;
 }
 
-export const DEFAULT_TRAIN_SETTINGS: TrainSettings = { enabled: true, travelTicks: 300 };
+/**
+ * The default speed is what the trains of the rail dispatcher demo average in the game (4 wagons,
+ * nuclear fuel, loops of 150 to 300 tiles, waiting at signals included).
+ */
+export const DEFAULT_TRAIN_SETTINGS: TrainSettings = { enabled: true, speed: 20 };
 
-const ROLLING_STOCK = new Set(['locomotive', 'cargo-wagon', 'fluid-wagon', 'artillery-wagon']);
+export const ROLLING_STOCK = new Set(['locomotive', 'cargo-wagon', 'fluid-wagon', 'artillery-wagon']);
 /** Distance between the centres of two coupled cars, and from a stop back to its first car. */
 const CAR_LENGTH = 7;
 const FIRST_CAR = 3;
@@ -81,6 +85,21 @@ export interface TrainState {
   idle: number;
   /** What each car holds (nothing for locomotives). */
   cargo: SignalMap[];
+}
+
+/** A train as the board draws it, simulated or reported by the game. */
+export interface TrainMark {
+  /** What a click selects: the leading car on the board, or the game's train in the live view. */
+  ref: { car: number } | { live: number };
+  /** Shown on its round tag. */
+  number: number;
+  /** Its cars where they are; none while a simulated train travels. */
+  cars: { x: number; y: number; /** Turns clockwise from north. */ orientation: number; name: string; cargo: SignalMap }[];
+  /** Where the tag goes. */
+  at: Point;
+  moving: boolean;
+  /** The straight line a travelling simulated train is covering. */
+  route?: { from: Point; to: Point };
 }
 
 export type TrainPlace =
@@ -141,9 +160,34 @@ export class TrainSystem {
     return this.settings.enabled && this.trains.length > 0 && !this.world.live;
   }
 
-  /** The cars the train model draws where the trains are, instead of where the blueprint has them. */
+  /** The cars drawn where the trains are, instead of where the blueprint has them. */
   public carIds(): Set<number> {
+    if (this.world.live && this.world.liveTrains) {
+      return new Set(Array.from(this.world.entities.values()).filter((e) => ROLLING_STOCK.has(e.name)).map((e) => e.id));
+    }
     return new Set(this.active ? this.trains.flatMap((t) => t.cars.map((c) => c.id)) : []);
+  }
+
+  /** Every train to be drawn now. */
+  public marks(): TrainMark[] {
+    if (this.world.live) {
+      return (this.world.liveTrains ?? []).map((t) => ({
+        ref: { live: t.id },
+        number: t.id,
+        cars: t.cars,
+        at: t.cars[0],
+        moving: t.moving
+      }));
+    }
+    if (!this.active) return [];
+    return this.trains.map((train, n) => {
+      const place = this.place(n);
+      const ref = { car: train.cars[0].id };
+      if (place.moving) return { ref, number: train.number, cars: [], at: place.at, moving: true, route: { from: place.from, to: place.to } };
+      const orientation = (Math.atan2(place.facing.x, -place.facing.y) / (Math.PI * 2) + 1) % 1;
+      const cars = place.cars.map((c, i) => ({ ...c, orientation, name: train.cars[i].name, cargo: this.states[n].cargo[i] }));
+      return { ref, number: train.number, cars, at: place.cars[0], moving: false };
+    });
   }
 
   public getStop(id: number | undefined): GenericEntity | undefined {
@@ -165,6 +209,33 @@ export class TrainSystem {
     const total: SignalMap = {};
     for (const car of this.states[n].cargo) addSignals(total, car);
     return total;
+  }
+
+  // ------------------------------------------------------------------ schedules
+
+  /** The index of the train a car belongs to, or -1. */
+  public trainOf(car: number): number {
+    return this.trains.findIndex((t) => t.cars.some((c) => c.id === car));
+  }
+
+  /**
+   * The schedule a car's train runs, as the blueprint keeps it, for editing. One schedule may be
+   * shared by several locomotives: a change to it changes all their trains.
+   */
+  public scheduleOf(car: number): { schedule: Schedule; locomotives: number[]; trains: number[] } | undefined {
+    const train = this.trains[this.trainOf(car)];
+    const cars = train ? train.cars.map((c) => c.id) : [car];
+    const entry = this.data.schedules?.find((s) => s.locomotives?.some((id) => cars.includes(id)));
+    if (!entry) return undefined;
+    entry.schedule ??= {};
+    const numbers = (entry.locomotives ?? []).map((id) => this.trainOf(id) + 1).filter((n) => n > 0);
+    return { schedule: entry.schedule, locomotives: entry.locomotives, trains: [...new Set(numbers)].sort((a, b) => a - b) };
+  }
+
+  /** Gives a locomotive an empty schedule of its own, which makes it (and what is coupled) a train. */
+  public addSchedule(locomotive: number): void {
+    if (this.world.getEntity(locomotive)?.name !== 'locomotive' || this.scheduleOf(locomotive)) return;
+    (this.data.schedules ??= []).push({ locomotives: [locomotive], schedule: { records: [] } });
   }
 
   // ------------------------------------------------------------------ for showing them
@@ -236,10 +307,16 @@ export class TrainSystem {
       const state = this.world.currentTick > 0 ? had.get(t.cars[0].id) : undefined;
       return state && state.cargo.length === t.cars.length ? state : this.startState(t);
     });
-    for (const state of this.states) {
+    this.states.forEach((state, n) => {
       if (state.stop !== undefined && !this.getStop(state.stop)) state.stop = undefined;
       if (state.status === 'moving' && !this.getStop(state.target)) state.status = 'no-path';
-    }
+      // the schedule may have been edited
+      const count = this.trains[n].schedule.records?.length ?? 0;
+      if (state.index >= count) state.index = 0;
+      if (!count && !state.added.length) {
+        if (state.status !== 'moving') state.status = 'idle';
+      } else if (state.status === 'idle') state.status = 'no-path'; // it looks for its stop on the next tick
+    });
     this.bindTransfers();
     this.writeStops();
   }
@@ -400,6 +477,12 @@ export class TrainSystem {
     return { stop, exists: named.length > 0 };
   }
 
+  /** Ticks a train needs to get from one point to another. */
+  public travelTicks(from: Point, to: Point): number {
+    const speed = this.settings.speed > 0 ? this.settings.speed : DEFAULT_TRAIN_SETTINGS.speed;
+    return Math.max(1, Math.round((Math.hypot(to.x - from.x, to.y - from.y) / speed) * 60));
+  }
+
   /** What every stop reports onto its wires about the trains. */
   private writeStops(): void {
     if (!this.active) return;
@@ -470,7 +553,7 @@ export class TrainSystem {
       if (state.added.length && !interrupt.inside_interrupt) continue;
       const result = evaluateConditions(interrupt.conditions, sight);
       if (!result.met || !interrupt.targets?.length) continue;
-      state.added.unshift(...interrupt.targets.map((t) => ({ record: bind(t, result.signal), interrupt: interrupt.name })));
+      state.added.unshift(...interrupt.targets.map((t) => ({ record: bind(t, result.found), interrupt: interrupt.name })));
       break;
     }
     state.status = 'full';
@@ -495,7 +578,8 @@ export class TrainSystem {
       Object.assign(state, { status: 'waiting', waited: 0 });
       return;
     }
-    const duration = Math.max(1, this.settings.travelTicks);
+    const from = here ? carPosition(here, 0) : this.trains[n].home;
+    const duration = this.travelTicks(from, carPosition(stop, 0));
     Object.assign(state, { status: 'moving', from: state.stop, target: stop.id, stop: undefined, left: duration, duration });
   }
 

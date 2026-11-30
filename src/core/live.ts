@@ -8,13 +8,17 @@ export const DEFAULT_GAME_PORT = 34200;
 
 export type ToGame =
   | { t: 'blueprint'; bp: string }
+  /** Find the board's blueprint in the game (with `place`: put it in the cursor and wait for it) and capture it. */
+  | { t: 'follow'; bp: string; place: boolean }
   | { t: 'watch'; capture: number; every?: number }
   | { t: 'unwatch' }
+  /** A frame was missed: the next one must carry everything again. */
+  | { t: 'refresh' }
   | { t: 'speed'; speed: number }
   | { t: 'pause' }
   | { t: 'resume' };
 
-export const TO_GAME_TYPES: ToGame['t'][] = ['blueprint', 'watch', 'unwatch', 'speed', 'pause', 'resume'];
+export const TO_GAME_TYPES: ToGame['t'][] = ['blueprint', 'follow', 'watch', 'unwatch', 'refresh', 'speed', 'pause', 'resume'];
 
 export interface GameStatus {
   t: 'status';
@@ -27,6 +31,8 @@ export interface GameStatus {
   players: number;
   capture?: number;
   watching?: number;
+  /** Waiting for a blueprint of the app to be placed. Absent in mods older than 0.5.0, which cannot follow one. */
+  waiting?: boolean;
 }
 
 /** An area selected in the game (`id` set: it can be watched) or the blueprint a player holds. */
@@ -37,17 +43,58 @@ export interface GameCapture {
   count?: number;
 }
 
+/**
+ * The app's own blueprint, found in the game: `count` of its `of` telling entities stand there. The
+ * frames number the entities as the blueprint the app sent does.
+ */
+export interface GameFollow {
+  t: 'capture';
+  follow: true;
+  id: number;
+  count: number;
+  of: number;
+}
+
+/**
+ * One tick of a watched circuit. Mods older than 0.6.0 list every entity with the signals on its
+ * connectors. Later ones number their frames (`seq`) and send only what changed since the one
+ * before, everything when `full`: entities refer to circuit networks, whose signals are in `nets`.
+ */
 export interface GameFrame {
   t: 'frame';
   capture: number;
   tick: number;
   paused: boolean;
-  entities: GameEntitySample[];
+  seq?: number;
+  /** Ticks from one frame to the next. */
+  every?: number;
+  full?: boolean;
+  /** Signals by network id; an empty Lua list arrives as {}. */
+  nets?: Record<string, SignalRows> | never[];
+  entities: GameEntitySample[] | Record<string, never>;
+  /** Car positions are relative to the entity numbered `anchor`. An empty Lua list arrives as {}. */
+  trains?: { anchor: number; list: List<GameTrain> };
+}
+
+type List<T> = T[] | Record<string, never>;
+
+export interface GameTrain {
+  id: number;
+  state: string;
+  moving: boolean;
+  manual: boolean;
+  at?: string;
+  to?: string;
+  records: List<string>;
+  /** Counted from 1. */
+  current?: number;
+  cars: List<{ name: string; x: number; y: number; o: number; items: SignalRows }>;
 }
 
 export type FromGame =
   | GameStatus
   | GameCapture
+  | GameFollow
   | GameFrame
   | { t: 'done'; re: string }
   | { t: 'error'; re: string; message: string };
@@ -58,7 +105,9 @@ type SignalRows = [SignalType, string, string, number][] | Record<string, never>
 export interface GameEntitySample {
   /** Entity number in the captured blueprint, which is the entity's id on the board. */
   n: number;
-  connectors: Record<string, SignalRows> | never[];
+  connectors?: Record<string, SignalRows> | never[];
+  /** The network on each wired connector (numbered frames). */
+  c?: Record<string, number> | never[];
   /** What the entity itself puts out: combinator results, constant settings, chest contents. */
   output?: SignalRows;
   /** Still a blueprint ghost in the game. */
@@ -85,9 +134,36 @@ export interface LiveEntity {
   icon?: SignalID;
 }
 
+export interface LiveCar {
+  name: string;
+  x: number;
+  y: number;
+  /** Turns clockwise from north. */
+  orientation: number;
+  cargo: SignalMap;
+}
+
+/** A train as the game reports it. Its cars are front first. */
+export interface LiveTrain {
+  id: number;
+  /** The game's train state, e.g. "on_the_path" or "wait_station". */
+  state: string;
+  moving: boolean;
+  manual: boolean;
+  /** Names of the stop it stands at and of the one it is heading for. */
+  at?: string;
+  to?: string;
+  /** Station names of its schedule, and which one is current. */
+  records: string[];
+  current: number;
+  cars: LiveCar[];
+}
+
 export interface LiveFrame {
   tick: number;
   entities: LiveEntity[];
+  /** Car positions are relative to the entity `anchor`. Absent with mods older than 0.5.0. */
+  trains?: { anchor: number; list: LiveTrain[] };
 }
 
 export function signalsFromGame(rows: SignalRows | undefined): SignalMap {
@@ -97,19 +173,121 @@ export function signalsFromGame(rows: SignalRows | undefined): SignalMap {
   return map;
 }
 
+const list = <T>(value: List<T> | undefined): T[] => (Array.isArray(value) ? value : []);
+
+function trainFromGame(t: GameTrain): LiveTrain {
+  return {
+    id: t.id,
+    state: t.state,
+    moving: t.moving,
+    manual: t.manual,
+    at: t.at,
+    to: t.to,
+    records: list(t.records),
+    current: (t.current ?? 1) - 1,
+    cars: list(t.cars).map((c) => ({ name: c.name, x: c.x, y: c.y, orientation: c.o, cargo: signalsFromGame(c.items) }))
+  };
+}
+
+/** A frame whose entities carry other numbers: those of the board it is shown on. */
+export function renumberFrame(frame: LiveFrame, idOf: (n: number) => number | undefined): LiveFrame {
+  return {
+    ...frame,
+    entities: frame.entities.flatMap((e) => {
+      const id = idOf(e.id);
+      return id === undefined ? [] : [{ ...e, id }];
+    }),
+    trains: frame.trains && { ...frame.trains, anchor: idOf(frame.trains.anchor) ?? -1 }
+  };
+}
+
 export function frameFromGame(frame: GameFrame): LiveFrame {
-  const byte = (v: number) => Math.round(Math.max(0, Math.min(1, v)) * 255);
   return {
     tick: frame.tick,
-    entities: frame.entities.map((e) => ({
-      id: e.n,
-      connectors: new Map(Object.entries(e.connectors).map(([id, rows]) => [Number(id), signalsFromGame(rows as SignalRows)])),
-      output: e.output ? signalsFromGame(e.output) : undefined,
-      unbuilt: e.ghost ? 'ghost' : e.missing ? 'missing' : undefined,
-      disabled: e.disabled,
-      color: e.color ? `rgb(${byte(e.color.r)},${byte(e.color.g)},${byte(e.color.b)})` : undefined,
-      text: e.text,
-      icon: e.icon ? { type: 'item', name: e.icon } : undefined
-    }))
+    trains: frame.trains && { anchor: frame.trains.anchor, list: list(frame.trains.list).map(trainFromGame) },
+    entities: list(frame.entities).map((e) =>
+      entityFromGame(e, new Map(Object.entries(e.connectors ?? {}).map(([id, rows]) => [Number(id), signalsFromGame(rows as SignalRows)])))
+    )
   };
+}
+
+function entityFromGame(e: GameEntitySample, connectors: Map<number, SignalMap>): LiveEntity {
+  const byte = (v: number) => Math.round(Math.max(0, Math.min(1, v)) * 255);
+  return {
+    id: e.n,
+    connectors,
+    output: e.output ? signalsFromGame(e.output) : undefined,
+    unbuilt: e.ghost ? 'ghost' : e.missing ? 'missing' : undefined,
+    disabled: e.disabled,
+    color: e.color ? `rgb(${byte(e.color.r)},${byte(e.color.g)},${byte(e.color.b)})` : undefined,
+    text: e.text,
+    icon: e.icon ? { type: 'item', name: e.icon } : undefined
+  };
+}
+
+/**
+ * Puts the frames of a watched circuit together: from what changed in each, the whole tick. Also
+ * counts the ticks that never arrived.
+ */
+export class LiveStream {
+  /** Frames the game sends: one every this many ticks. */
+  public every = 1;
+  /** Ticks that were not received, since the watching began. */
+  public missed = 0;
+  private capture?: number;
+  /** The number of the last frame taken; unset while a full one is awaited. */
+  private seq?: number;
+  private tick?: number;
+  private nets = new Map<number, SignalMap>();
+  private rows = new Map<number, { networks: [number, number][]; entity: LiveEntity }>();
+  private trains: LiveFrame['trains'];
+
+  /** The tick a frame completes, or 'resync' when one before it was lost and a full one is needed. */
+  public take(frame: GameFrame): LiveFrame | 'resync' {
+    const numbered = frame.seq !== undefined;
+    if (frame.capture !== this.capture) {
+      this.capture = frame.capture;
+      this.seq = this.tick = undefined;
+      this.missed = 0;
+    }
+    if (numbered && !frame.full && (this.seq === undefined || frame.seq !== this.seq + 1)) {
+      this.seq = undefined;
+      return 'resync';
+    }
+    // older mods report every few ticks without saying how many
+    this.every = frame.every ?? this.every;
+    if (numbered && this.tick !== undefined && frame.tick > this.tick + this.every) this.missed += Math.round((frame.tick - this.tick) / this.every) - 1;
+    if (!numbered) {
+      if (this.tick !== undefined && frame.tick > this.tick) this.every = frame.tick - this.tick;
+      this.tick = frame.tick;
+      return frameFromGame(frame);
+    }
+    this.seq = frame.seq;
+    this.tick = frame.tick;
+    if (frame.full) {
+      this.nets.clear();
+      this.rows.clear();
+      this.trains = undefined;
+    }
+    const changed = new Set<number>();
+    for (const [id, signals] of Object.entries(frame.nets ?? {})) {
+      this.nets.set(Number(id), signalsFromGame(signals as SignalRows));
+      changed.add(Number(id));
+    }
+    const connectors = (networks: [number, number][]) => new Map(networks.map(([connector, net]) => [connector, this.nets.get(net) ?? createSignalMap()]));
+    const fresh = new Set<number>();
+    for (const e of list(frame.entities)) {
+      const networks = Object.entries(e.c ?? {}).map(([connector, net]): [number, number] => [Number(connector), net as number]);
+      this.rows.set(e.n, { networks, entity: entityFromGame(e, connectors(networks)) });
+      fresh.add(e.n);
+    }
+    // entities that stayed as they were, on networks that did not
+    if (changed.size) {
+      for (const [n, row] of this.rows) {
+        if (!fresh.has(n) && row.networks.some(([, net]) => changed.has(net))) row.entity = { ...row.entity, connectors: connectors(row.networks) };
+      }
+    }
+    if (frame.trains) this.trains = { anchor: frame.trains.anchor, list: list(frame.trains.list).map(trainFromGame) };
+    return { tick: frame.tick, entities: Array.from(this.rows.values(), (r) => r.entity), trains: this.trains };
+  }
 }

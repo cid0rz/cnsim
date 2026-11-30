@@ -57,7 +57,7 @@ export function atBank(bank: { origin: Point; heading: Heading }, u: number, v: 
 export interface Station {
   /** The signal that stands for this station: a letter, or a digit for a depot. */
   id: string;
-  role: 'provider' | 'requester' | 'depot';
+  role: 'provider' | 'requester' | 'depot' | 'dump';
   stopName: string;
   bank: Bank;
   track: number;
@@ -80,6 +80,42 @@ export const STATIONS: Station[] = [
   station('Y', 'requester', requesters, 2),
   station('1', 'depot', depots, 0),
   station('2', 'depot', depots, 1)
+];
+
+// ---------------------------------------------------------------- version 2.0: a bigger loop
+
+const providers2: Bank = { origin: { x: 8, y: 1 }, heading: 4, length: 156, tracks: 4, signalIn: 56, signalOut: 98, stop: 95 };
+const requesters2: Bank = { origin: { x: 164, y: 199 }, heading: 12, length: 156, tracks: 4, signalIn: 56, signalOut: 98, stop: 95 };
+const depots2: Bank = { origin: { x: -13, y: 178 }, heading: 0, length: 156, tracks: 4, signalIn: 54, signalOut: 98, stop: 95 };
+
+export const LAYOUT_V2 = {
+  start: { x: 0, y: 1 },
+  width: 172,
+  height: 172,
+  spacing: SPACING,
+  firstDiagonal: 3,
+  banks: [providers2, requesters2, depots2],
+  plain: { origin: { x: 185, y: 14 }, heading: 8 as Heading, u: 80 }
+};
+
+const station2 = (id: string, role: Station['role'], bank: Bank, track: number): Station => ({
+  ...station(id, role, bank, track),
+  ...(role === 'dump' ? { stopName: 'Dump' } : {})
+});
+
+export const STATIONS_V2: Station[] = [
+  station2('A', 'provider', providers2, 0),
+  station2('B', 'provider', providers2, 1),
+  station2('C', 'provider', providers2, 2),
+  station2('D', 'provider', providers2, 3),
+  station2('W', 'requester', requesters2, 0),
+  station2('X', 'requester', requesters2, 1),
+  station2('Y', 'requester', requesters2, 2),
+  station2('Z', 'requester', requesters2, 3),
+  station2('1', 'depot', depots2, 0),
+  station2('2', 'depot', depots2, 1),
+  station2('3', 'depot', depots2, 2),
+  station2('dump', 'dump', depots2, 3)
 ];
 
 /**

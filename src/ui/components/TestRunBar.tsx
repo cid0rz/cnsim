@@ -5,7 +5,9 @@ import { signalMapEntries } from '../../core/types/signal.js';
 import { signalDisplay } from '../../core/types/signal-catalog.js';
 import { parseNodeKey } from '../../core/graph/wire-network.js';
 import { prettyName } from '../../renderer/circuit-canvas.js';
-import { pinLabel } from './TestBenchPanel.js';
+import { pinLabel, usePointing } from './TestBenchPanel.js';
+import { BenchFocus } from '../../core/probes.js';
+import { SignalMap } from '../../core/types/signal.js';
 import { RotateCcw, StepBack, StepForward, Play, Pause, SkipForward, X, Zap } from 'lucide-react';
 
 interface Props {
@@ -19,10 +21,11 @@ interface Props {
   onPlay: () => void;
   onToEnd: () => void;
   onStop: () => void;
+  onPoint: (focus: BenchFocus | null) => void;
 }
 
 /** The controls of a test being stepped through, over the board, with what happens at this tick. */
-export const TestRunBar: React.FC<Props> = ({ world, testCase, progress, playing, onRestart, onBack, onStep, onPlay, onToEnd, onStop }) => {
+export const TestRunBar: React.FC<Props> = ({ world, testCase, progress, playing, onRestart, onBack, onStep, onPlay, onToEnd, onStop, onPoint }) => {
   const tick = world.currentTick;
   const end = caseLength(testCase);
   const count = (...states: CheckProgress['state'][]) => progress.filter((p) => states.includes(p.state)).length;
@@ -68,19 +71,9 @@ export const TestRunBar: React.FC<Props> = ({ world, testCase, progress, playing
       <div className="flex items-start gap-3 px-2 py-1.5 text-[11px]">
         <div className="flex-1 min-w-0 max-h-16 overflow-y-auto">
           {injected.length === 0 && <span className="text-zinc-500">No stimulus at this tick</span>}
-          {injected.map(([node, signals]) => {
-            const { entityId, connectorId } = parseNodeKey(node);
-            const entity = world.getEntity(entityId);
-            return (
-              <div key={node} className="flex items-center gap-1 text-amber-300">
-                <Zap className="w-3 h-3 shrink-0" />
-                <span className="font-mono">{signalMapEntries(signals).map((s) => `${signalDisplay(s.signal).label} = ${s.count}`).join(', ')}</span>
-                <span className="truncate text-zinc-400">
-                  → {entity ? entity.customName || prettyName(entity) : 'missing'} · {pinLabel(world, entityId, connectorId)}
-                </span>
-              </div>
-            );
-          })}
+          {injected.map(([node, signals]) => (
+            <Injected key={node} world={world} node={node} signals={signals} onPoint={onPoint} />
+          ))}
         </div>
         <div className="whitespace-nowrap font-mono">
           {progress.length === 0 && <span className="text-zinc-500">no checks</span>}
@@ -94,6 +87,23 @@ export const TestRunBar: React.FC<Props> = ({ world, testCase, progress, playing
           )}
         </div>
       </div>
+    </div>
+  );
+};
+
+/** One pin being injected into at this tick. */
+const Injected: React.FC<{ world: SimulationWorld; node: string; signals: SignalMap; onPoint: (focus: BenchFocus | null) => void }> = ({ world, node, signals, onPoint }) => {
+  const { entityId, connectorId } = parseNodeKey(node);
+  const entity = world.getEntity(entityId);
+  const entries = signalMapEntries(signals);
+  const pointing = usePointing({ kind: 'stimulus', entityId, connectorId, mode: 'network', signals: entries.map((s) => s.signal) }, onPoint);
+  return (
+    <div {...pointing} className="flex items-center gap-1 text-amber-300 rounded hover:bg-amber-500/15">
+      <Zap className="w-3 h-3 shrink-0" />
+      <span className="font-mono">{entries.map((s) => `${signalDisplay(s.signal).label} = ${s.count}`).join(', ')}</span>
+      <span className="truncate text-zinc-400">
+        → {entity ? entity.customName || prettyName(entity) : 'missing'} · {pinLabel(world, entityId, connectorId)}
+      </span>
     </div>
   );
 };

@@ -7,6 +7,9 @@ dist/
 factorio-assets/
 public/factorio/
 
+# your own copies with Factorio art in them: screenshots of the game, or of the app showing its icons
+docs/private/
+
 # this computer's settings (see cnsim.config.example.json)
 cnsim.config.json
 

@@ -29,21 +29,21 @@ export async function lua(game: GameServer, code: string): Promise<string> {
 }
 
 /** Long strings go over in pieces. */
-async function store(game: GameServer, key: string, text: string) {
+export async function store(game: GameServer, key: string, text: string) {
   await lua(game, `storage.${key}=""`);
   for (let i = 0; i < text.length; i += 3000) await lua(game, `storage.${key}=storage.${key}..[==[${text.slice(i, i + 3000)}]==]`);
 }
 
-/** A fresh flat surface for one build. */
-export async function prepareSurface(game: GameServer, name: string) {
+/** A fresh flat surface for one build, cleared and paved over an area (the first showcase's unless told). */
+export async function prepareSurface(game: GameServer, name: string, area = AREA) {
   // the first console command of a save only warns about achievements
   await game.command('/sc rcon.print("")');
   await lua(
     game,
     `game.tick_paused=false local s=game.surfaces["${name}"] or game.create_surface("${name}") s.always_day=true
-s.request_to_generate_chunks({64,72},7) s.force_generate_chunk_requests()
-for _,e in pairs(s.find_entities({{${AREA[0]}},{${AREA[1]}}})) do e.destroy() end
-local t={} for x=${AREA[0][0]},${AREA[1][0] - 1} do for y=${AREA[0][1]},${AREA[1][1] - 1} do t[#t+1]={name="refined-concrete",position={x,y}} end end s.set_tiles(t)
+s.request_to_generate_chunks({${(area[0][0] + area[1][0]) / 2},${(area[0][1] + area[1][1]) / 2}},${Math.ceil(Math.max(area[1][0] - area[0][0], area[1][1] - area[0][1]) / 64) + 2}) s.force_generate_chunk_requests()
+for _,e in pairs(s.find_entities({{${area[0]}},{${area[1]}}})) do e.destroy() end
+local t={} for x=${area[0][0]},${area[1][0] - 1} do for y=${area[0][1]},${area[1][1] - 1} do t[#t+1]={name="refined-concrete",position={x,y}} end end s.set_tiles(t)
 s.destroy_decoratives{}`
   );
 }
@@ -192,12 +192,12 @@ stack.label="${BLUEPRINT_LABEL}" storage.out=stack.export_stack() inv.destroy()`
 }
 
 /** Builds an exported blueprint on an empty surface: ghosts revived, rails first, requests filled. */
-export async function deploy(game: GameServer, surface: string, blueprint: string): Promise<{ built: number; listed: number; missing: string[] }> {
+export async function deploy(game: GameServer, surface: string, blueprint: string, middle: Point = { x: 64, y: 72 }): Promise<{ built: number; listed: number; missing: string[] }> {
   await store(game, 'bp', blueprint);
   const reply = await lua(
     game,
     `local s=game.surfaces["${surface}"] local inv=game.create_inventory(1) local stack=inv[1] assert(stack.import_stack(storage.bp)>=0)
-local ghosts=stack.build_blueprint{surface=s,force="player",position={64,72},build_mode=defines.build_mode.forced} inv.destroy()
+local ghosts=stack.build_blueprint{surface=s,force="player",position={${middle.x},${middle.y}},build_mode=defines.build_mode.forced} inv.destroy()
 local function rank(g) if not g.valid then return 9 end local t=g.ghost_type if t:find("rail") and not t:find("signal") then return 1 end if t=="train-stop" or t:find("signal") then return 2 end if t=="locomotive" or t=="cargo-wagon" then return 4 end return 3 end
 local n,missing=0,{}
 for pass=1,4 do for _,g in ipairs(ghosts) do if g.valid and rank(g)==pass then local name=g.ghost_name local _,e,proxy=g.silent_revive() if e then n=n+1 else missing[#missing+1]=name end end end end
@@ -206,7 +206,10 @@ for _,p in pairs(s.find_entities_filtered{type="item-request-proxy"}) do local t
  p.destroy() end
 rcon.print(helpers.table_to_json{built=n,listed=#ghosts,missing=missing})`
   );
-  return JSON.parse(reply);
+  const result = JSON.parse(reply);
+  // an empty Lua table comes back as an object
+  if (!Array.isArray(result.missing)) result.missing = [];
+  return result;
 }
 
 export interface Snapshot {
@@ -217,7 +220,7 @@ export interface Snapshot {
 }
 
 /** What to add to the simulator's positions to get those of the circuit built on a surface. */
-export async function originOf(game: GameServer, surface: string, dispatcher: Dispatcher): Promise<Point> {
+export async function originOf(game: GameServer, surface: string, dispatcher: { landmark: { position: Point } }): Promise<Point> {
   const found = await lua(
     game,
     `for _,e in pairs(game.surfaces["${surface}"].find_entities_filtered{name="constant-combinator"}) do
@@ -228,7 +231,7 @@ if e.combinator_description=="${LANDMARK}" then rcon.print(helpers.table_to_json
 }
 
 /** What is in the chests and where the trains are, on a surface built from the blueprint. */
-export async function snapshot(game: GameServer, surface: string, dispatcher: Dispatcher, origin: Point): Promise<Snapshot> {
+export async function snapshot(game: GameServer, surface: string, dispatcher: { stations: Record<string, { chests: { position: Point }[] }> }, origin: Point): Promise<Snapshot> {
   const chests = Object.entries(dispatcher.stations).flatMap(([id, s]) => s.chests.map((c) => ({ id, x: c.position.x + origin.x, y: c.position.y + origin.y })));
   await store(game, 'chests', JSON.stringify(chests));
   const reply = await lua(

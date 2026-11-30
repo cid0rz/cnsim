@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { DEFAULT_GAME_PORT, FromGame, GameCapture, GameFrame, GameStatus, ToGame } from '../core/live.js';
+import { DEFAULT_GAME_PORT, FromGame, GameCapture, GameFollow, GameFrame, GameStatus, ToGame } from '../core/live.js';
 
 export interface ReceivedCapture extends GameCapture {
   /** Distinguishes successive captures, held blueprints included. */
@@ -25,6 +25,8 @@ export interface GameBridge {
 export interface BridgeHandlers {
   onFrame: (frame: GameFrame) => void;
   onCapture: (capture: ReceivedCapture) => void;
+  /** The app's own blueprint was found in the game. */
+  onFollow: (found: GameFollow) => void;
   onNotice: (message: Extract<FromGame, { t: 'done' | 'error' }>) => void;
 }
 
@@ -59,7 +61,8 @@ export function useGameBridge(enabled: boolean, handlers: BridgeHandlers): GameB
       } else if (m.t === 'frame') {
         setPaused(m.paused);
         latest.current.onFrame(m);
-      } else if (m.t === 'capture') {
+      } else if (m.t === 'capture' && 'follow' in m) latest.current.onFollow(m);
+      else if (m.t === 'capture') {
         const received = { ...m, seq: ++seq.current };
         setCapture(received);
         latest.current.onCapture(received);

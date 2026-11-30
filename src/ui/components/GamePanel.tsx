@@ -6,9 +6,16 @@ interface Props {
   /** Id of the selection being watched. */
   watching: number | null;
   tick: number;
+  /** How completely the live view receives the game, once it has started. */
+  rate?: { every: number; missed: number; numbered: boolean };
   pauseOnBreakpoint: boolean;
   setPauseOnBreakpoint: (on: boolean) => void;
+  /** Waiting for the game: for the board to be placed, or to be found. */
+  following: 'placing' | 'looking' | null;
   onSendBoard: () => void;
+  /** `place`: put the board in the cursor and follow it once built; otherwise find where it is. */
+  onFollow: (place: boolean) => void;
+  onCancelFollow: () => void;
   onLoad: (capture: ReceivedCapture, watch: boolean) => void;
   onStop: () => void;
   onSpeed: (speed: number) => void;
@@ -43,10 +50,38 @@ const Code: React.FC<{ children: React.ReactNode }> = ({ children }) => (
   <code className="font-mono text-[11px] bg-zinc-950 border border-zinc-800 rounded px-1 select-text">{children}</code>
 );
 
-export const GamePanel: React.FC<Props> = ({ bridge, watching, tick, pauseOnBreakpoint, setPauseOnBreakpoint, onSendBoard, onLoad, onStop, onSpeed, onPause, onResume }) => {
+/** Whether every tick of the game arrives, so that no short pulse goes unseen. */
+const Rate: React.FC<NonNullable<Props['rate']>> = ({ every, missed, numbered }) => {
+  if (!numbered) {
+    return (
+      <p className="text-amber-400 leading-relaxed">
+        This mod reports {every > 1 ? `every ${every} ticks` : 'a large circuit only every few ticks'}, so short pulses can be missed. Quit Factorio and run{' '}
+        <Code>npm run install-mod</Code> to receive every tick.
+      </p>
+    );
+  }
+  if (every > 1) {
+    return (
+      <p className="text-amber-400 leading-relaxed">
+        This circuit is large: the game reports every {every} ticks, so shorter pulses can be missed. Follow a smaller part of it to see every tick.
+        {missed > 0 && ` ${missed} reports were lost.`}
+      </p>
+    );
+  }
+  return missed > 0 ? (
+    <p className="text-amber-400">
+      {missed.toLocaleString()} tick{missed === 1 ? ' was' : 's were'} lost on the way; every other tick arrived.
+    </p>
+  ) : (
+    <p className="text-emerald-400">Every tick received: no pulse is missed.</p>
+  );
+};
+
+export const GamePanel: React.FC<Props> = ({ bridge, watching, tick, rate, pauseOnBreakpoint, setPauseOnBreakpoint, following, onFollow, onCancelFollow, onSendBoard, onLoad, onStop, onSpeed, onPause, onResume }) => {
   const { available, paused, canResume, status, capture, gamePort } = bridge;
   // whether the game hears the app: an old mod does not while paused
   const online = bridge.online && (!paused || canResume);
+  const canFollow = status?.waiting !== undefined;
   if (available === false) {
     return (
       <p className="p-4 text-xs text-zinc-400">
@@ -89,10 +124,44 @@ export const GamePanel: React.FC<Props> = ({ bridge, watching, tick, pauseOnBrea
       </Section>
 
       <Section title="Board → game">
-        <Button primary disabled={!online} onClick={onSendBoard}>
-          Send board to my cursor
-        </Button>
-        <p className="text-zinc-500">The circuit arrives as a blueprint ready to place. Nothing is added to your inventory.</p>
+        {following ? (
+          <>
+            <p className="text-amber-300 leading-relaxed">
+              {following === 'placing' ? 'The board is in your cursor. Place it in Factorio: following starts by itself.' : 'Looking for the board in your game…'}
+            </p>
+            <div className="flex gap-2 flex-wrap">
+              {following === 'placing' && (
+                <Button disabled={!online} onClick={() => onFollow(false)} title="If it is placed and nothing happens">
+                  It is placed: find it
+                </Button>
+              )}
+              <Button onClick={onCancelFollow}>Cancel</Button>
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="flex gap-2 flex-wrap">
+              <Button primary disabled={!online || !canFollow} onClick={() => onFollow(true)}>
+                Send board and follow it
+              </Button>
+              <Button disabled={!online || !canFollow} onClick={() => onFollow(false)} title="The board is already built in your game">
+                Follow it where it is built
+              </Button>
+              <Button disabled={!online} onClick={onSendBoard}>
+                Only send to my cursor
+              </Button>
+            </div>
+            <p className="text-zinc-500 leading-relaxed">
+              The circuit arrives as a blueprint ready to place; nothing is added to your inventory. When following, this board shows the game's signals and trains,
+              and keeps its probes, names and tests.
+            </p>
+            {online && status && !canFollow && (
+              <p className="text-amber-400 leading-relaxed">
+                Following needs mod 0.5.0: quit Factorio, run <Code>npm run install-mod</Code> and start it again.
+              </p>
+            )}
+          </>
+        )}
       </Section>
 
       <Section title="Game → board">
@@ -128,10 +197,11 @@ export const GamePanel: React.FC<Props> = ({ bridge, watching, tick, pauseOnBrea
                 Stop
               </Button>
             </div>
-            <p className="text-zinc-500">The board, inspector and logic analyzer show the game. Editing the board ends the live view.</p>
+            {rate && <Rate {...rate} />}
+            <p className="text-zinc-500">The board, inspector, logic analyzer and Trains tab show the game. Editing the board ends the live view.</p>
           </>
         ) : (
-          <p className="text-zinc-500">Load a selection with “watch live” to see the game's signals on the board.</p>
+          <p className="text-zinc-500">Follow the board, or load a selection with “watch live”, to see the game's signals and trains here.</p>
         )}
         <div className="flex items-center gap-1">
           <span className="text-zinc-500 w-16">Speed</span>

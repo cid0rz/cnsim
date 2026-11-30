@@ -20,6 +20,7 @@
 
 local common = require("common")
 local live = require("live")
+local follow = require("follow")
 
 local SURFACE = "cnsim"
 local FORCE = "player"
@@ -173,7 +174,10 @@ function ops.load(args)
   end
   local listed = stack.get_blueprint_entities() or {}
   for _, e in pairs(listed) do stack.set_blueprint_entity_tag(e.entity_number, "cnsim", e.entity_number) end
-  local ghosts = stack.build_blueprint({ surface = surface, force = FORCE, position = { 0, 0 }, build_mode = defines.build_mode.forced })
+  local ghosts = stack.build_blueprint({
+    surface = surface, force = FORCE, position = args.position or { 0, 0 }, build_mode = defines.build_mode.forced,
+    direction = args.direction, flip_horizontal = args.flip
+  })
   inventory.destroy()
 
   local built, failed = {}, {}
@@ -269,8 +273,19 @@ function ops.set(args)
   return { ok = true }
 end
 
+--- Stands in for the player of a follow request: waits for a blueprint, then reports a build.
+function ops.await(args)
+  live.await(follow.listed(args.bp), nil, { source_port = args.port, player_index = 0 })
+  return { ok = true }
+end
+
+function ops.placed(args)
+  live.placed(nil, game.surfaces[SURFACE], args.position)
+  return { ok = true }
+end
+
 function ops.capture(args)
-  live.capture(game.surfaces[SURFACE], game.forces[FORCE], args.area, nil)
+  live.capture(game.surfaces[args.surface or SURFACE], game.forces[FORCE], args.area, nil)
   return { ok = true }
 end
 

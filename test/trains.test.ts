@@ -4,7 +4,7 @@ import { BlueprintData, BlueprintEntity } from '../src/core/blueprint/serialize.
 import { decodeBlueprintString } from '../src/core/blueprint/decoder.js';
 import { StorageChest } from '../src/core/entities/storage-chest.js';
 import { GenericEntity } from '../src/core/entities/passive.js';
-import { evaluateConditions, stationLabel, TrainSight, WaitCondition } from '../src/core/trains/schedule.js';
+import { bind, conditionOfType, conditionText, evaluateConditions, stationLabel, TrainSight, WaitCondition } from '../src/core/trains/schedule.js';
 
 const signal = (name: string) => ({ type: 'virtual', name: `signal-${name}` });
 const timed = (ticks: number): WaitCondition => ({ type: 'time', ticks });
@@ -38,7 +38,8 @@ function line(records: any[], extra: { entities?: BlueprintEntity[]; wires?: num
   };
   const world = new SimulationWorld();
   world.loadBlueprintData(bp);
-  world.trains.settings.travelTicks = 20;
+  // the stops are 40 tiles apart: 20 ticks a trip
+  world.trains.settings.speed = 120;
   const chest = (id: number) => (world.getEntity(id) as StorageChest).contents().reduce((n, i) => n + i.count, 0);
   const train = () => world.trains.states[0];
   const cargo = () => world.trains.cargo(0)['item:iron-plate'] ?? 0;
@@ -65,14 +66,103 @@ describe('train schedule conditions', () => {
   });
 
   it('binds a wildcard to the first matching signal in game order', () => {
-    const found = evaluateConditions([when('signal-parameter')], sight);
-    expect(found.signal?.name).toBe('signal-A');
-    expect(evaluateConditions([when('signal-parameter', '>', 1)], sight).signal?.name).toBe('signal-B');
+    expect(evaluateConditions([when('signal-parameter')], sight).found.signal?.name).toBe('signal-A');
+    expect(evaluateConditions([when('signal-parameter', '>', 1)], sight).found.signal?.name).toBe('signal-B');
+  });
+
+  it('keeps the signal and the item wildcard apart, as the game does', () => {
+    const loaded = { ...sight, cargo: { 'item:iron-plate': 40 } };
+    const carrying: WaitCondition = { type: 'item_count', condition: { first_signal: signal('item-parameter'), comparator: '>', constant: 0 } };
+    const { found } = evaluateConditions([when('signal-parameter'), carrying], loaded);
+    expect([found.signal?.name, found.item?.name]).toEqual(['signal-A', 'iron-plate']);
+    const tag = (name: string) => `[virtual-signal=signal-${name}-parameter] Drop`;
+    expect(bind({ station: tag('signal') }, found).station).toBe('[virtual-signal=signal-A] Drop');
+    expect(bind({ station: tag('item') }, found).station).toBe('[item=iron-plate] Drop');
+    // written as an item tag the game leaves it, and the train finds no stop
+    expect(bind({ station: '[item=signal-item-parameter] Drop' }, found).station).toBe('[item=signal-item-parameter] Drop');
   });
 
   it('writes station names for people', () => {
     expect(stationLabel('[virtual-signal=signal-A] Load')).toBe('[A] Load');
     expect(stationLabel('[item=iron-plate] Drop')).toBe('[iron-plate] Drop');
+  });
+});
+
+describe('wait conditions in words', () => {
+  it('describes them for the schedule', () => {
+    expect(conditionText(timed(90))).toBe('1.5 s passed');
+    expect(conditionText(when('A', '≥', 3))).toBe('circuit A ≥ 3');
+    expect(conditionText({ type: 'at_station', station: '[virtual-signal=signal-A] Load' })).toBe('at [A] Load');
+    expect(conditionText({ type: 'empty' })).toBe('cargo empty');
+  });
+
+  it('keeps what two kinds of condition share when the type changes', () => {
+    const circuit = { ...when('B', '<', 2), compare_type: 'or' as const };
+    expect(conditionOfType('item_count', circuit)).toEqual({ type: 'item_count', compare_type: 'or', condition: circuit.condition });
+    expect(conditionOfType('time', circuit)).toEqual({ type: 'time', compare_type: 'or', ticks: 300 });
+    expect(conditionOfType('not_at_station')).toEqual({ type: 'not_at_station', station: '' });
+  });
+});
+
+describe('editing schedules', () => {
+  it('changes where a standing train goes, and keeps the change in the blueprint', () => {
+    const { world, train } = line([{ station: 'A', wait_conditions: [timed(1000)] }]);
+    world.run(5);
+    const { schedule, trains } = world.trains.scheduleOf(4)!; // any car of the train
+    expect(trains).toEqual([1]);
+    schedule.records = [{ station: 'B', wait_conditions: [timed(10)] }];
+    world.touch();
+    world.run(25);
+    expect(train()).toMatchObject({ status: 'waiting', stop: 2 });
+    const again = new SimulationWorld();
+    again.loadBlueprint(world.exportBlueprint());
+    expect(again.trains.trains[0].schedule.records![0].station).toBe('B');
+  });
+
+  it('stops a train whose stops are removed and starts it when one is added', () => {
+    const { world, train } = line([
+      { station: 'A', wait_conditions: [timed(5)] },
+      { station: 'B', wait_conditions: [timed(5)] }
+    ]);
+    world.run(50); // at or past B
+    const { schedule } = world.trains.scheduleOf(3)!;
+    schedule.records = [];
+    world.touch();
+    world.run(30);
+    expect(train().status).toBe('idle');
+    const at = train().stop;
+    expect(at).toBeDefined();
+    schedule.records = [{ station: at === 1 ? 'B' : 'A', wait_conditions: [timed(1000)] }];
+    world.touch();
+    world.run(25);
+    expect(train()).toMatchObject({ status: 'waiting', stop: at === 1 ? 2 : 1, index: 0 });
+  });
+
+  it('gives a locomotive without a schedule one of its own', () => {
+    const { world } = line([{ station: 'A' }], {
+      entities: [{ entity_number: 20, name: 'locomotive', position: { x: 30, y: 20 }, orientation: 0.25 }]
+    });
+    expect(world.trains.scheduleOf(20)).toBeUndefined();
+    world.trains.addSchedule(5); // a chest takes none
+    world.trains.addSchedule(20);
+    world.touch();
+    expect(world.trains.trainOf(20)).toBe(1);
+    expect(world.trains.states[1].status).toBe('idle');
+    expect(world.trains.data.schedules).toHaveLength(2);
+  });
+
+  it('draws standing trains car by car and travelling ones as a tag', () => {
+    const { world, train } = line([
+      { station: 'A', wait_conditions: [timed(5)] },
+      { station: 'B', wait_conditions: [timed(500)] }
+    ]);
+    let [mark] = world.trains.marks();
+    expect(mark).toMatchObject({ ref: { car: 3 }, number: 1, moving: false });
+    expect(mark.cars.map((c) => [c.name, c.orientation])).toEqual([['locomotive', 0.25], ['cargo-wagon', 0.25]]);
+    while (train().status !== 'moving') world.step();
+    [mark] = world.trains.marks();
+    expect(mark).toMatchObject({ moving: true, cars: [] });
+    expect(mark.route).toBeDefined();
   });
 });
 
@@ -233,7 +323,7 @@ describe('simulated trains', () => {
     world.removeEntity(8);
     const again = new SimulationWorld();
     again.deserialize(world.serialize(), 50);
-    expect(again.trains.settings.travelTicks).toBe(20);
+    expect(again.trains.settings.speed).toBe(120);
     expect(again.trains.states[0]).toMatchObject({ status: 'waiting', stop: 1 });
     expect((again.getEntity(5) as StorageChest).contents()).toEqual([]);
     world.removeEntity(1); // numbers shift on export
@@ -253,6 +343,26 @@ describe('simulated trains', () => {
     expect(world.trains.trains).toEqual([]);
     expect(world.getEntity(1)!.driven).toBe(false);
     world.run(5);
+  });
+
+  it('takes time in proportion to the distance between the stops', () => {
+    const duration = (x: number, speed: number) => {
+      const { world, train } = line([{ station: 'B' }], { stopB: { position: { x, y: 2 } } });
+      world.trains.settings.speed = speed;
+      world.resetSimulation();
+      while (train().status !== 'moving' && world.currentTick < 5) world.step();
+      return train().duration;
+    };
+    expect(duration(50, 20)).toBe(120); // 40 tiles at 20 tiles/s
+    expect(duration(90, 20)).toBe(240);
+    expect(duration(90, 40)).toBe(120);
+  });
+
+  it('reads a board saved with a fixed trip time', () => {
+    const { world } = line([{ station: 'A', wait_conditions: [timed(1000)] }]);
+    const old = { ...JSON.parse(world.serialize()), cnsim_trains: { enabled: false, travelTicks: 20 } };
+    world.deserialize(JSON.stringify(old));
+    expect(world.trains.settings).toEqual({ enabled: false, speed: 20 });
   });
 
   it('can be switched off', () => {

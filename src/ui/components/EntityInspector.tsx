@@ -12,11 +12,15 @@ import { TerminalKind, WireColor, connectorFor } from '../../core/graph/connecto
 import { terminals } from '../../core/geometry.js';
 import { prettyName } from '../../renderer/circuit-canvas.js';
 import { SignalIcon } from './SignalPicker.js';
+import { LiveTrainCard, TrainCard } from './TrainCard.js';
+import { ROLLING_STOCK } from '../../core/trains/train-system.js';
 import { Settings2, RotateCw, Trash2, LineChart, Lock, MousePointerClick } from 'lucide-react';
 
 interface Props {
   world: SimulationWorld;
   entityId: number | null;
+  /** The game's train picked on the board, in the live view. */
+  liveTrain: number | null;
   tick: number;
   /** Without a signal the whole pin is plotted. */
   onProbe: (entityId: number, connectorId: number, signal: SignalID | undefined, mode: 'network' | 'output') => void;
@@ -56,8 +60,18 @@ const SignalTable: React.FC<{ signals: SignalMap; onProbe?: (s: SignalID) => voi
   );
 };
 
-export const EntityInspector: React.FC<Props> = ({ world, entityId, tick, onProbe, onProbeStatus, onEdit, onRotate, onDelete, onStimulus, onCheck }) => {
+export const EntityInspector: React.FC<Props> = ({ world, entityId, liveTrain, tick, onProbe, onProbeStatus, onEdit, onRotate, onDelete, onStimulus, onCheck }) => {
   const entity: BaseEntity | undefined = entityId !== null ? world.getEntity(entityId) : undefined;
+  const inGame = world.liveTrains?.find((t) => t.id === liveTrain);
+  if (!entity && inGame) {
+    return (
+      <div className="p-3 space-y-2 text-xs text-zinc-100">
+        <LiveTrainCard train={inGame} selected />
+        <p className="text-zinc-500">This is a train in your game. Change its schedule there.</p>
+        <div className="text-[10px] text-zinc-600">tick {tick}</div>
+      </div>
+    );
+  }
   if (!entity) {
     return (
       <div className="p-4 text-xs text-zinc-500 space-y-3">
@@ -108,13 +122,18 @@ export const EntityInspector: React.FC<Props> = ({ world, entityId, tick, onProb
             )}
           </div>
         </div>
-        {entity.kind === 'generic' && (
+        {entity.kind === 'generic' && !ROLLING_STOCK.has(entity.name) && (
           <div className="mt-2 text-[11px] bg-zinc-950 border border-zinc-800 rounded px-2 py-1 text-zinc-400">
             {catalogEntry(entity.name)?.cn
               ? <>Circuit network: {catalogEntry(entity.name)!.cn}. <span className="text-amber-400">Physical behaviour not simulated</span> — its enable condition, controls and stand-in readings are (double-click to edit); other settings are preserved on export.</>
               : catalogEntry(entity.name)
                 ? 'Decoration — no circuit connection.'
                 : <><span className="text-amber-400">Not simulated</span> — unknown entity kept as a wire junction.</>}
+          </div>
+        )}
+        {entity.notes && entity.notes.split('\n')[0] === entity.customName && (
+          <div className="mt-2 text-[11px] leading-relaxed bg-sky-950/60 border border-sky-900 rounded px-2 py-1 text-sky-100 whitespace-pre-line">
+            {entity.notes.split('\n').slice(1).join('\n')}
           </div>
         )}
         {entity.unbuilt && (
@@ -140,6 +159,19 @@ export const EntityInspector: React.FC<Props> = ({ world, entityId, tick, onProb
           </div>
         )}
       </div>
+
+      {ROLLING_STOCK.has(entity.name) && (
+        <div className="p-3 border-b border-zinc-800 space-y-2 text-xs">
+          {world.trains.trainOf(entity.id) >= 0 ? (
+            <TrainCard world={world} n={world.trains.trainOf(entity.id)} detail onEdit={() => onEdit(entity.id)} />
+          ) : (
+            <p className="text-zinc-400">Not part of a train with a schedule.</p>
+          )}
+          <button onClick={() => onEdit(entity.id)} className="px-2.5 py-1 rounded bg-amber-600 hover:bg-amber-500 text-zinc-950 font-semibold">
+            Edit schedule
+          </button>
+        </div>
+      )}
 
       {entity.statusAspects().length > 0 && (
         <Section title="Status (follows the circuit)">

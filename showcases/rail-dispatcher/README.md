@@ -75,9 +75,9 @@ A new provider has to be added to *deliver* by name: a wildcard does not work in
 
 ## Looking inside with CNSim
 
-In the app, open **Examples → Rail dispatcher** (or paste the blueprint) and press Run, at 300 UPS or more to see it move. The simulator drives the trains from stop to stop ([how](../../README.md#trains)), so you can step through the polling, probe the memories, stop on an order and follow each train in the **Trains** tab. A run from the starting stock ends as the real game did: W, X and Y get 120, 80 and 40, and the providers keep 80, 120 and 120. Trips take a fixed 300 ticks there, so the timing differs.
+In the app, open **Examples → Rail dispatcher** (or paste the blueprint) and press Run, at 300 UPS or more to see it move. The simulator drives the trains from stop to stop ([how](../../README.md#trains)), so you can step through the polling, probe the memories, stop on an order and follow each train in the **Trains** tab. A run from the starting stock ends as the real game did: W, X and Y get 120, 80 and 40, and the providers keep 80, 120 and 120. Trips there take time in proportion to the distance, without rails or signals, so the timing differs.
 
-With the [live link](../../factorio-mod/README.md) you should be able to watch the running system from the game (not tried with this blueprint).
+With the [live link](../../factorio-mod/README.md) you can watch the running system from the game, trains included (tried with the 2.0 demo, not with this one).
 
 ## Limits
 

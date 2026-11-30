@@ -1,10 +1,11 @@
-import React, { useReducer, useState } from 'react';
+import React, { useEffect, useReducer, useState } from 'react';
 import { SimulationWorld } from '../../core/engine/simulation-world.js';
 import {
   TestCase, Stimulus, Check, CaseResult, CheckProgress, CheckMode, createCase, newId, runCase, activeCase, isActiveAt, caseLength
 } from '../../core/engine/test-bench.js';
 import { COMPARATORS, Comparator } from '../../core/math/conditions.js';
 import { prettyName } from '../../renderer/circuit-canvas.js';
+import { BenchFocus, FOCUS_COLORS } from '../../core/probes.js';
 import { SignalPicker, NumberInput } from './SignalPicker.js';
 import { Plus, Trash2, Play, StepForward, Zap, CheckCircle2, XCircle, FlaskConical, Copy } from 'lucide-react';
 
@@ -18,6 +19,20 @@ interface Props {
   /** Set while a case is stepped through: how its checks stand at the tick on screen. */
   run?: { caseId: string; progress: CheckProgress[] };
   onSelectEntity: (id: number) => void;
+  /** The pointer is on a stimulus or a check (null: it left): the board and analyzer show which. */
+  onPoint: (focus: BenchFocus | null) => void;
+}
+
+/** Reports what a card stands for while the pointer is on it, also when it is edited meanwhile. */
+export function usePointing(focus: BenchFocus, onPoint: (focus: BenchFocus | null) => void) {
+  const [over, setOver] = useState(false);
+  const key = JSON.stringify(focus);
+  useEffect(() => {
+    if (!over) return;
+    onPoint(focus);
+    return () => onPoint(null);
+  }, [over, key]);
+  return { onMouseEnter: () => setOver(true), onMouseLeave: () => setOver(false) };
 }
 
 /** Last results survive tab switches (keyed by case id). */
@@ -79,12 +94,18 @@ const TargetPicker: React.FC<{
   onChange: (entityId: number, connectorId: number) => void;
   lampOnly?: boolean;
 }> = ({ world, entityId, connectorId, onChange, lampOnly }) => {
-  const ents = Array.from(world.entities.values()).filter((e) => !lampOnly || e.kind === 'lamp');
   const ent = world.getEntity(entityId);
+  // a large board has thousands of entities: they are listed once the list is about to be used,
+  // as every card listing them all slows down each tick shown
+  const [wanted, setWanted] = useState(false);
+  const ents = wanted ? Array.from(world.entities.values()).filter((e) => !lampOnly || e.kind === 'lamp') : ent ? [ent] : [];
   return (
     <div className="flex gap-1 min-w-0">
       <select
         value={entityId}
+        onPointerEnter={() => setWanted(true)}
+        onFocus={() => setWanted(true)}
+        onBlur={() => setWanted(false)}
         onChange={(e) => {
           const id = Number(e.target.value);
           const first = world.getEntity(id)?.getConnectors()[0]?.connectorId ?? 1;
@@ -113,7 +134,7 @@ const TargetPicker: React.FC<{
   );
 };
 
-export const TestBenchPanel: React.FC<Props> = ({ world, tick, onEdit, onStepThrough, run, onSelectEntity }) => {
+export const TestBenchPanel: React.FC<Props> = ({ world, tick, onEdit, onStepThrough, run, onSelectEntity, onPoint }) => {
   const [, force] = useReducer((x) => x + 1, 0);
   const [results, setResultsState] = useState<Record<string, CaseResult>>(() => resultStore);
   const setResults = (fn: (r: Record<string, CaseResult>) => Record<string, CaseResult>) =>
@@ -273,7 +294,7 @@ export const TestBenchPanel: React.FC<Props> = ({ world, tick, onEdit, onStepThr
           >
             {tc.stimuli.length === 0 && <Empty text="Inject signals into any pin — tip: use ⚡ in the inspector next to a pin." />}
             {tc.stimuli.map((st) => (
-              <StimulusCard key={st.id} st={st} world={world} tick={tick} live={bench.live} edit={edit} onRemove={() => edit(() => (tc.stimuli = tc.stimuli.filter((x) => x !== st)))} onFocus={onSelectEntity} />
+              <StimulusCard key={st.id} onPoint={onPoint} st={st} world={world} tick={tick} live={bench.live} edit={edit} onRemove={() => edit(() => (tc.stimuli = tc.stimuli.filter((x) => x !== st)))} onFocus={onSelectEntity} />
             ))}
           </Section>
 
@@ -288,7 +309,7 @@ export const TestBenchPanel: React.FC<Props> = ({ world, tick, onEdit, onStepThr
           >
             {tc.checks.length === 0 && <Empty text="Assert a signal value or a lamp state at a tick or over a tick range." />}
             {tc.checks.map((c) => (
-              <CheckCard key={c.id} c={c} world={world} edit={edit} result={resultFor(c.id)} progress={progressFor(c.id)} onRemove={() => edit(() => (tc.checks = tc.checks.filter((x) => x !== c)))} onFocus={onSelectEntity} />
+              <CheckCard key={c.id} onPoint={onPoint} c={c} world={world} edit={edit} result={resultFor(c.id)} progress={progressFor(c.id)} onRemove={() => edit(() => (tc.checks = tc.checks.filter((x) => x !== c)))} onFocus={onSelectEntity} />
             ))}
           </Section>
         </div>
@@ -313,14 +334,17 @@ const Empty: React.FC<{ text: string }> = ({ text }) => <div className="text-[11
 
 type Edit = (fn: () => void) => void;
 
-const StimulusCard: React.FC<{ st: Stimulus; world: SimulationWorld; tick: number; live: boolean; edit: Edit; onRemove: () => void; onFocus: (id: number) => void }> = ({
-  st, world, tick, live, edit, onRemove, onFocus
+type Point = (focus: BenchFocus | null) => void;
+
+const StimulusCard: React.FC<{ st: Stimulus; world: SimulationWorld; tick: number; live: boolean; edit: Edit; onRemove: () => void; onFocus: (id: number) => void; onPoint: Point }> = ({
+  st, world, tick, live, edit, onRemove, onFocus, onPoint
 }) => {
+  const pointing = usePointing({ kind: 'stimulus', ...st.target, mode: 'network', signals: st.signals.map((s) => s.signal) }, onPoint);
   const sch = st.schedule;
   const repeating = !!sch.period;
   const on = live && st.enabled && isActiveAt(sch, tick);
   return (
-    <div className={`rounded border p-1.5 space-y-1.5 ${on ? 'border-amber-500/60 bg-amber-500/5' : 'border-zinc-800 bg-zinc-900'}`}>
+    <div {...pointing} className={`rounded border p-1.5 space-y-1.5 hover:ring-1 hover:ring-amber-400 ${on ? 'border-amber-500/60 bg-amber-500/5' : 'border-zinc-800 bg-zinc-900'}`}>
       <div className="flex items-center gap-1.5">
         <input type="checkbox" checked={st.enabled} onChange={(e) => edit(() => (st.enabled = e.target.checked))} title="Enabled" />
         <button onClick={() => onFocus(st.target.entityId)} title="Select target" className={on ? 'text-amber-300' : 'text-zinc-500'}>
@@ -392,12 +416,13 @@ function standing(p: CheckProgress, c: Check): string {
   }
 }
 
-const CheckCard: React.FC<{ c: Check; world: SimulationWorld; edit: Edit; result?: { passed: boolean; failTick?: number; actual?: number; evaluated: number }; progress?: CheckProgress; onRemove: () => void; onFocus: (id: number) => void }> = ({
-  c, world, edit, result, progress, onRemove, onFocus
+const CheckCard: React.FC<{ c: Check; world: SimulationWorld; edit: Edit; result?: { passed: boolean; failTick?: number; actual?: number; evaluated: number }; progress?: CheckProgress; onRemove: () => void; onFocus: (id: number) => void; onPoint: Point }> = ({
+  c, world, edit, result, progress, onRemove, onFocus, onPoint
 }) => {
+  const pointing = usePointing({ kind: 'check', ...c.target, mode: c.mode, signals: c.signal && c.mode !== 'lamp' ? [c.signal] : [] }, onPoint);
   const outcome = progress ? (progress.state === 'failed' ? false : progress.state === 'passed' ? true : undefined) : result?.passed;
   return (
-  <div className={`rounded border p-1.5 space-y-1.5 ${outcome === true ? 'border-emerald-700/50' : outcome === false ? 'border-red-700/60 bg-red-900/10' : 'border-zinc-800 bg-zinc-900'}`}>
+  <div {...pointing} className={`rounded border p-1.5 space-y-1.5 hover:ring-1 hover:ring-sky-400 ${outcome === true ? 'border-emerald-700/50' : outcome === false ? 'border-red-700/60 bg-red-900/10' : 'border-zinc-800 bg-zinc-900'}`}>
     <div className="flex items-center gap-1.5">
       <input type="checkbox" checked={c.enabled} onChange={(e) => edit(() => (c.enabled = e.target.checked))} title="Enabled" />
       <button onClick={() => onFocus(c.target.entityId)} title="Select target" className="text-sky-400">

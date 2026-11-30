@@ -1,4 +1,21 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.6.0
+Date: 2026-11-30
+  Features:
+    - The live view reports every tick, so that pulses of one tick are not missed.
+  Optimizations:
+    - Each circuit network is read once per tick, and only what changed is sent.
+---------------------------------------------------------------------------------------------------
+Version: 0.5.0
+Date: 2026-11-30
+  Features:
+    - The app can put its board into your cursor and follow it live as soon as you place it.
+    - The app can find a circuit you already built, turned or mirrored too, and follow it.
+    - The live view shows the trains around the watched circuit, with their cargo and schedules.
+    - Selections sent to the app include their trains and schedules.
+  Optimizations:
+    - Entities without wires are reported less often.
+---------------------------------------------------------------------------------------------------
 Version: 0.4.0
 Date: 2026-11-28
   Features:

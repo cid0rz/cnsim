@@ -3,7 +3,8 @@ import { SimulationWorld } from '../src/core/engine/simulation-world.js';
 import { Builder, V, I, EACH } from '../src/minigame/builder.js';
 import { WireConnectorId as W } from '../src/core/graph/connector.js';
 import { probeRows, sampleRow, PIN_ROW_LIMIT } from '../src/debugger/probe-rows.js';
-import type { Probe } from '../src/core/probes.js';
+import { BenchFocus, Probe, Trace, tracesOf } from '../src/core/probes.js';
+import type { SignalID } from '../src/core/types/signal.js';
 
 function setup() {
   const w = new SimulationWorld();
@@ -58,5 +59,36 @@ describe('logic analyzer probes', () => {
     const { pin, rows } = setup();
     const list = rows([{ ...pin, signal: V('Z') }]);
     expect(list).toEqual([expect.objectContaining({ id: 'p', signal: V('Z') })]);
+  });
+});
+
+describe('the traces of a test item', () => {
+  const A = { type: 'virtual' as const, name: 'signal-A' };
+  const B = { type: 'virtual' as const, name: 'signal-B' };
+  const probe = (id: string, entityId: number, connectorId: number, mode: Probe['mode'], signal?: SignalID): Trace => ({
+    id,
+    probe: { id, entityId, connectorId, mode, signal, color: '' },
+    signal
+  });
+  // pins 1:1 and 2:1 share a wire; everything else is on its own
+  const networkOf = (e: number, c: number) => (c === 1 && e <= 2 ? 'shared' : `${e}:${c}`);
+  const traces = [probe('wire', 2, 1, 'network', A), probe('other', 2, 1, 'network', B), probe('bus', 1, 1, 'network'), probe('out', 1, 3, 'output', A), probe('lamp', 5, 0, 'status')];
+  const of = (focus: Omit<BenchFocus, 'kind'>) => [...tracesOf({ kind: 'check', ...focus }, traces, networkOf)];
+
+  it('finds those reading the same wire and signal', () => {
+    expect(of({ entityId: 1, connectorId: 1, mode: 'network', signals: [A] })).toEqual(['wire', 'bus']);
+    expect(of({ entityId: 1, connectorId: 1, mode: 'network', signals: [A, B] })).toEqual(['wire', 'other', 'bus']);
+    expect(of({ entityId: 1, connectorId: 1, mode: 'network', signals: [{ type: 'virtual', name: 'signal-everything' }] })).toEqual(['wire', 'other', 'bus']);
+  });
+
+  it('keeps an output apart from the wires, whatever the colour', () => {
+    expect(of({ entityId: 1, connectorId: 4, mode: 'output', signals: [A] })).toEqual(['out']);
+    expect(of({ entityId: 5, connectorId: 1, mode: 'lamp', signals: [] })).toEqual(['lamp']);
+  });
+
+  it('falls back to the same entity and signal, and else to nothing', () => {
+    expect(of({ entityId: 2, connectorId: 3, mode: 'output', signals: [A] })).toEqual(['wire']);
+    expect(of({ entityId: 9, connectorId: 1, mode: 'network', signals: [A] })).toEqual([]);
+    expect(of({ entityId: 2, connectorId: 1, mode: 'lamp', signals: [] })).toEqual([]);
   });
 });

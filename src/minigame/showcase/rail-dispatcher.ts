@@ -13,21 +13,14 @@
  * provider sends the requester's letter once the load is complete.
  */
 import { SimulationWorld } from '../../core/engine/simulation-world.js';
-import { BaseEntity, Direction, NetworkSelection } from '../../core/entities/base-entity.js';
+import { Direction } from '../../core/entities/base-entity.js';
 import { ConstantCombinator } from '../../core/entities/constant-combinator.js';
-import { ArithmeticCombinator, ArithmeticParameters } from '../../core/entities/arithmetic-combinator.js';
-import { DeciderCombinator, DeciderCondition, DeciderOutput } from '../../core/entities/decider-combinator.js';
-import { SelectorCombinator, SelectorParameters } from '../../core/entities/selector-combinator.js';
-import { SmallLamp } from '../../core/entities/small-lamp.js';
+import { DeciderCombinator, DeciderCondition } from '../../core/entities/decider-combinator.js';
 import { StorageChest } from '../../core/entities/storage-chest.js';
-import { GenericEntity, PowerPole, Radar } from '../../core/entities/passive.js';
-import { DisplayPanel } from '../../core/entities/display-panel.js';
-import { connectorFor, TerminalKind, WireColor } from '../../core/graph/connector.js';
-import { canReach } from '../../core/wire-reach.js';
-import { footprintFor } from '../../core/geometry.js';
+import { GenericEntity, Radar } from '../../core/entities/passive.js';
 import { SignalID } from '../../core/types/signal.js';
-import { Comparator } from '../../core/math/conditions.js';
 import { I, V, EACH, EVERYTHING } from '../builder.js';
+import { Yard, input, output, io, RED, GREEN, when, and, or, copy, one, math } from './yard.js';
 import { atStation, Point, Station, STATIONS } from './rail-layout.js';
 
 export const ITEMS = ['iron-plate', 'copper-plate'];
@@ -66,147 +59,6 @@ export const TRAIN_ID = V('I');
 
 const PROVIDERS = STATIONS.filter((s) => s.role === 'provider');
 const REQUESTERS = STATIONS.filter((s) => s.role === 'requester');
-
-/** One end of a wire: a combinator's input or output side, or the single side of anything else. */
-interface End {
-  e: BaseEntity;
-  side: TerminalKind;
-}
-const input = (e: BaseEntity): End => ({ e, side: 'input' });
-const output = (e: BaseEntity): End => ({ e, side: 'output' });
-const io = (e: BaseEntity): End => ({ e, side: 'io' });
-
-type Tile = { x: number; y: number };
-
-class Yard {
-  private taken = new Set<string>();
-  private used = new Map<string, string>();
-  constructor(public world: SimulationWorld) {}
-
-  private add<T extends BaseEntity>(e: T, label?: string): T {
-    const f = footprintFor(e.name, e.direction);
-    for (let dx = 0; dx < f.w; dx++)
-      for (let dy = 0; dy < f.h; dy++) {
-        const key = `${Math.floor(e.position.x - f.w / 2 + 0.5) + dx},${Math.floor(e.position.y - f.h / 2 + 0.5) + dy}`;
-        if (this.taken.has(key)) throw new Error(`two entities on tile ${key} (${e.name} ${label ?? ''})`);
-        this.taken.add(key);
-      }
-    if (label) e.customName = label;
-    this.world.addEntity(e);
-    return e;
-  }
-  private id() {
-    return this.world.getNextEntityId();
-  }
-  occupied(t: Tile) {
-    return this.taken.has(`${t.x},${t.y}`);
-  }
-
-  decider(p: Point, dir: Direction, label: string, conditions: DeciderCondition[], outputs: DeciderOutput[]) {
-    return this.add(new DeciderCombinator(this.id(), p, dir, { conditions, outputs }), label);
-  }
-  arithmetic(p: Point, dir: Direction, label: string, params: Partial<ArithmeticParameters>) {
-    return this.add(new ArithmeticCombinator(this.id(), p, dir, params), label);
-  }
-  selector(p: Point, dir: Direction, label: string, params: Partial<SelectorParameters>) {
-    return this.add(new SelectorCombinator(this.id(), p, dir, params), label);
-  }
-  constant(p: Point, label: string, filters: [SignalID, number][]) {
-    return this.add(new ConstantCombinator(this.id(), p, 0, [{ enabled: true, filters: filters.map(([signal, count]) => ({ signal, count })) }]), label);
-  }
-  radar(p: Point, label: string) {
-    return this.add(new Radar(this.id(), p), label);
-  }
-  substation(p: Point) {
-    return this.add(new PowerPole(this.id(), p, 0, 'substation'));
-  }
-  pole(p: Point) {
-    return this.add(new PowerPole(this.id(), p));
-  }
-  lamp(p: Point, label: string, signal: SignalID) {
-    const lamp = new SmallLamp(this.id(), p, 0, { first_signal: signal, comparator: '>', constant: 0 });
-    lamp.circuitEnableDisable = true;
-    return this.add(lamp, label);
-  }
-  /** A name plate: an icon on the panel, the text when pointed at. */
-  sign(p: Point, text: string, icon: SignalID) {
-    const panel = new DisplayPanel(this.id(), p, 0);
-    panel.staticText = text;
-    panel.staticIcon = icon;
-    return this.add(panel);
-  }
-  chest(p: Point, label: string) {
-    return this.add(new StorageChest(this.id(), p, 0, []), label);
-  }
-  generic(name: string, p: Point, dir: Direction, label: string | undefined, setup: (g: GenericEntity) => void) {
-    const g = new GenericEntity(this.id(), name, p, dir);
-    setup(g);
-    return this.add(g, label);
-  }
-
-  /** Joins the ends into one network, shortest wires first, with relay poles where they are too far apart. */
-  net(color: WireColor, ...ends: End[]) {
-    for (const end of ends) {
-      const key = `${end.e.id}:${end.side}:${color}`;
-      if (this.used.has(key)) throw new Error(`${end.e.customName ?? end.e.name} ${end.side} ${color} is wired into two networks`);
-      this.used.set(key, key);
-    }
-    const joined: End[] = [ends[0]];
-    const rest = ends.slice(1);
-    const gap = (a: End, b: End) => Math.hypot(a.e.position.x - b.e.position.x, a.e.position.y - b.e.position.y);
-    while (rest.length) {
-      let best: [number, number, number] = [Infinity, 0, 0];
-      rest.forEach((r, i) => joined.forEach((j, k) => gap(j, r) < best[0] && (best = [gap(j, r), i, k])));
-      const next = rest.splice(best[1], 1)[0];
-      let from = joined[best[2]];
-      let guard = 0;
-      while (!canReach(from.e, next.e)) {
-        const relay = io(this.pole(this.freeToward(from.e.position, next.e.position, 7)));
-        this.wire(color, from, relay);
-        joined.push(relay);
-        from = relay;
-        if (++guard > 20) throw new Error('cannot string a wire across');
-      }
-      this.wire(color, from, next);
-      joined.push(next);
-    }
-  }
-  private wire(color: WireColor, a: End, b: End) {
-    this.world.addWire(a.e.id, connectorFor(a.side, color), b.e.id, connectorFor(b.side, color), color);
-  }
-  private freeToward(from: Point, to: Point, step: number): Point {
-    const d = Math.hypot(to.x - from.x, to.y - from.y);
-    for (let back = step; back > 2; back -= 0.5) {
-      const x = Math.floor(from.x + ((to.x - from.x) * back) / d);
-      const y = Math.floor(from.y + ((to.y - from.y) * back) / d);
-      for (const [dx, dy] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]])
-        if (!this.occupied({ x: x + dx, y: y + dy })) return { x: x + dx + 0.5, y: y + dy + 0.5 };
-    }
-    throw new Error('no room for a relay pole');
-  }
-}
-
-// ---- short forms of conditions and outputs
-const RED: NetworkSelection = { red: true, green: false };
-const GREEN: NetworkSelection = { red: false, green: true };
-const on = (color: WireColor) => (color === 'red' ? RED : GREEN);
-const when = (color: WireColor, signal: SignalID, comparator: Comparator, constant = 0): DeciderCondition => ({
-  first_signal: signal,
-  first_signal_networks: on(color),
-  comparator,
-  constant
-});
-const and = (c: DeciderCondition): DeciderCondition => ({ ...c, compare_type: 'and' });
-const or = (c: DeciderCondition): DeciderCondition => ({ ...c, compare_type: 'or' });
-const copy = (signal: SignalID, color: WireColor): DeciderOutput => ({ signal, copy_count_from_input: true, networks: on(color) });
-const one = (signal: SignalID): DeciderOutput => ({ signal, copy_count_from_input: false, constant: 1 });
-const math = (first: SignalID, operation: ArithmeticParameters['operation'], second: number, out: SignalID, from: WireColor = 'red'): Partial<ArithmeticParameters> => ({
-  first_signal: first,
-  first_signal_networks: on(from),
-  operation,
-  second_constant: second,
-  output_signal: out
-});
 
 export interface BuiltStation {
   station: Station;

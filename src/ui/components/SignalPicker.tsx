@@ -48,7 +48,15 @@ export const SignalIcon: React.FC<{ signal?: SignalID; size?: number }> = ({ sig
   );
 };
 
-export type WildcardMode = 'none' | 'each' | 'all' | 'condition' | 'output';
+export type WildcardMode = 'none' | 'each' | 'all' | 'condition' | 'output' | 'schedule';
+
+/** In a train interrupt these stand for "whichever one matched". */
+const PARAMETERS: SignalCatalogEntry[] = [
+  ['signal', 'Signal parameter', '?'],
+  ['item', 'Item parameter', '?i'],
+  ['fuel', 'Fuel parameter', '?f'],
+  ['fluid', 'Fluid parameter', '?l']
+].map(([kind, label, iconText]) => ({ id: { type: 'virtual', name: `signal-${kind}-parameter` }, label, category: 'wildcard', colorHex: '#a78bfa', iconText }));
 
 /** Which wildcards are allowed in a given slot. */
 function allowedWildcards(mode: WildcardMode): string[] {
@@ -61,6 +69,8 @@ function allowedWildcards(mode: WildcardMode): string[] {
       return ['signal-each', 'signal-anything', 'signal-everything'];
     case 'all':
       return ['signal-each', 'signal-anything', 'signal-everything'];
+    case 'schedule':
+      return ['signal-anything', 'signal-everything', ...PARAMETERS.map((p) => p.id.name)];
     default:
       return [];
   }
@@ -99,7 +109,8 @@ export const SignalPicker: React.FC<SignalPickerProps> = ({ value, onChange, wil
   const allowed = allowedWildcards(wildcards);
   const entries = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return SIGNAL_CATALOG.filter((e) => {
+    const listed = wildcards === 'schedule' ? [...PARAMETERS, ...SIGNAL_CATALOG] : SIGNAL_CATALOG;
+    return listed.filter((e) => {
       if (e.category === 'wildcard' && !allowed.includes(e.id.name)) return false;
       if (!q) return true;
       return e.label.toLowerCase().includes(q) || e.id.name.includes(q);

@@ -1,0 +1,141 @@
+<h1 class="part">Architecture</h1>
+
+<h2>The big picture</h2>
+<p>CNSim is a TypeScript application: React 19 and a canvas for the interface, Vite 8 for serving and building, Tailwind 4 for styles, vitest for tests, and a Factorio mod written in Lua. One rule shapes the rest: <b>the engine has no browser in it</b>. Everything in <code>src/core</code> runs the same in the app, in unit tests and in the generators.</p>
+{{diagram architecture | The parts and how they talk}}
+<table>
+<thead><tr><th>Layer</th><th>Where</th><th>Responsibility</th></tr></thead>
+<tbody>
+<tr><td>Engine</td><td><code>src/core</code></td><td>Signals, entities, networks, ticks, history, blueprints, trains, tests, live frames</td></tr>
+<tr><td>Interface</td><td><code>src/App.tsx</code>, <code>src/ui</code>, <code>src/renderer</code>, <code>src/debugger</code></td><td>Board, panels, analyzer, keyboard, saving</td></tr>
+<tr><td>Content</td><td><code>src/minigame</code></td><td>Circuit builder, examples, challenge levels, showcases</td></tr>
+<tr><td>Browser end of the link</td><td><code>src/bridge</code></td><td>Listens to the relay, sends requests</td></tr>
+<tr><td>Local server</td><td><code>tools/factorio/*-plugin.ts</code></td><td>Icons from the game; relay between browser and game</td></tr>
+<tr><td>In the game</td><td><code>factorio-mod/cnsim-bridge</code></td><td>Capture, follow, watch, pause, slow, send blueprints</td></tr>
+<tr><td>Verification</td><td><code>test/</code>, <code>tools/factorio</code></td><td>Unit tests, headless game comparison, generators</td></tr>
+</tbody>
+</table>
+
+<h2>Signals, entities and networks</h2>
+<h3>Signals</h3>
+<p>A signal is a type, a name and a quality; a set of signals is a plain map from that key to a 32 bit integer (<code>types/signal.ts</code>). Ordering follows the game's own signal order, from tables generated out of the installed game (<code>types/game-data.ts</code>). <code>math/int32.ts</code> and <code>math/conditions.ts</code> hold the arithmetic and the comparisons.</p>
+<h3>Entities</h3>
+<p>Every entity extends <code>BaseEntity</code>. The methods that matter to the simulation:</p>
+<table>
+<thead><tr><th>Method</th><th>Called</th><th>Used by</th></tr></thead>
+<tbody>
+<tr><td><code>evaluate(ctx)</code></td><td>Step 2 of a tick</td><td>Combinators: compute the next output from the input networks</td></tr>
+<tr><td><code>updateSink(ctx)</code></td><td>Step 3</td><td>Lamps, display panels, enable conditions</td></tr>
+<tr><td><code>commitOutputs()</code></td><td>Step 4</td><td>Makes the computed output the one on the wire</td></tr>
+<tr><td><code>updateView(ctx)</code></td><td>After the networks are re-summed</td><td>What follows the wire without delay, such as lamp colours</td></tr>
+<tr><td><code>saveState()</code> / <code>loadState()</code></td><td>History</td><td>Anything not derivable from outputs</td></tr>
+</tbody>
+</table>
+<p>Constant combinators and chests are <i>static sources</i>: their outputs follow their settings at once. Entities the simulator has no class for become a generic placeholder with the right footprint, pins and stored blueprint settings.</p>
+<h3>Networks</h3>
+<p>Wires are stored as pairs of pins. When wiring changes, the graph is marked dirty and rebuilt on the next read with a union-find over “colour | entity : pin” nodes, so each connected component becomes one network. Radar channels and the pins targeted by test stimuli are added to the same structure as virtual links.</p>
+{{diagram networks | Summing on a network}}
+
+<h2>The tick pipeline</h2>
+<p><code>SimulationWorld.step()</code> in <code>engine/simulation-world.ts</code> runs one tick:</p>
+{{diagram tick | One tick}}
+<p>The one-tick delay of combinators comes from step 4 being separate from step 2: every combinator reads the networks as they were before anyone changed its output. A chain of three combinators therefore answers three ticks after its input.</p>
+<table>
+<thead><tr><th>Tick</th><th>Constant switched on at 0</th><th>Combinator A reads it</th><th>Combinator B reads A</th><th>Lamp on B</th></tr></thead>
+<tbody>
+<tr><td>0</td><td>on the wire</td><td>–</td><td>–</td><td>off</td></tr>
+<tr><td>1</td><td>on the wire</td><td>A's output on the wire</td><td>–</td><td>off</td></tr>
+<tr><td>2</td><td>on the wire</td><td>on the wire</td><td>B's output on the wire</td><td>off</td></tr>
+<tr><td>3</td><td>on the wire</td><td>on the wire</td><td>on the wire</td><td>on</td></tr>
+</tbody>
+</table>
+
+<h2>History, time travel and tests</h2>
+<h3>Snapshots</h3>
+<p>After each tick the world stores a snapshot: tick, random generator state, every non-empty output, entity states, and the trains with their cargo. Configuration is not stored; edits are handled by undo, which replays up to the saved tick.</p>
+{{diagram history | The history ring}}
+<h3>The test bench</h3>
+<p><code>engine/test-bench.ts</code> defines cases, stimuli and checks. A stimulus is added into the network sums of the tick it is active in, so it needs no entity. <code>runCase</code> clones the world, resets it and steps through the case; <code>checkProgress</code> judges a stepped run from the history, and reports checks whose ticks have left it as only partly checked.</p>
+
+<h2>Blueprints and saved boards</h2>
+<ul>
+<li><code>blueprint/decoder.ts</code>: version byte, base64, zlib (pako), JSON, and blueprint books.</li>
+<li><code>blueprint/serialize.ts</code>: JSON to entities for 2.0 and 1.1, and back to 2.0. Unknown settings are carried along and written out again.</li>
+<li><code>board.ts</code>: a saved board is blueprint JSON plus CNSim's own fields (<code>cnsim_bench</code>, <code>cnsim_probes</code>, <code>cnsim_trains</code> and the name). The same text is the autosave, a named save, a file and, compressed, a share link (<code>share.ts</code>). It is first loaded into a throwaway world, so a damaged file cannot harm the board on screen.</li>
+</ul>
+
+<h2>Trains and the showcase generator</h2>
+<p><code>trains/schedule.ts</code> evaluates wait conditions, interrupt conditions and station wildcards. <code>trains/train-system.ts</code> keeps each train's stop, state, cargo and remaining travel time, picks destinations by room, priority and distance, and runs the inserters at stopped wagons. It steps between the sinks and the commit of a tick.</p>
+<p>The showcases are written as code. <code>minigame/showcase/rail-dispatcher-2.ts</code> places every entity of the 2.0 system with its name and explanation, using helpers in <code>yard.ts</code> and the geometry in <code>rail-layout.ts</code>. <code>tools/factorio/showcase</code> builds that in a headless game, adds real rails and trains, and writes the blueprints the app and you import.</p>
+
+<h2>The interface</h2>
+<ul>
+<li><b>State.</b> The world is one mutable object held by <code>App.tsx</code>; React is told to redraw with a frame counter. Immutable copies of a 1400 entity board every tick would be too slow.</li>
+<li><b>Speed.</b> <code>pacer.ts</code> turns a chosen tick rate into ticks per animation frame, spending at most 40 ms a frame; ticks that do not fit are dropped, and the speed reached is shown.</li>
+<li><b>Board.</b> <code>renderer/circuit-canvas.tsx</code> draws on a canvas in its own animation loop and handles hit testing, dragging, wiring, pasting, the minimap and tooltips. Below 10 pixels per tile, entities become flat blocks.</li>
+<li><b>Analyzer.</b> <code>debugger/waveform-oscilloscope.tsx</code> samples the history through the world's <code>sampleNetwork</code> and <code>sampleOutput</code>.</li>
+<li><b>Safety.</b> An error boundary offers the board as a download if the interface fails.</li>
+</ul>
+
+<h2>The live link inside</h2>
+<p>A browser cannot send UDP, so the app's server relays. The page listens to <code>GET /bridge/events</code> (server-sent events) and posts to <code>/bridge/send</code>; the relay talks UDP to the port the game was started with.</p>
+{{diagram liveSequence | A follow, from the first heartbeat to the end}}
+<h3>On the wire</h3>
+<p>Every packet is <code>CNS1 &lt;message id&gt; &lt;part&gt; &lt;parts&gt; </code> followed by a piece of JSON. Towards the game a piece is at most 3500 bytes, sent in bursts of 16, because larger or faster traffic gets dropped. Towards the app a piece is at most 32 000 bytes. The message types are listed in <code>src/core/live.ts</code>.</p>
+<h3>Who may talk to it</h3>
+<p>The two relay addresses answer only a browser on this computer that is showing the app itself: loopback address, local host name, same origin. The game accepts a short fixed list of requests and never runs code it receives. The development server listens on <code>localhost</code> only, and lets no other web page, on this computer or elsewhere, read what it serves.</p>
+<h3>Finding the board in the game</h3>
+<p><code>follow.lua</code> takes the app's blueprint and searches the surfaces for the entities that tell one circuit from another (combinators, constants, lamps, displays, speakers, switches, stops and radars). It starts from the rarest names, tries the eight placings, scores a sample first and then all, and needs at least half to be there.</p>
+{{diagram placings | The eight ways a blueprint can lie}}
+<h3>Watching every tick without slowing the game</h3>
+<p>Each question asked of the game costs about a microsecond, and a watched circuit has hundreds of pins. <code>watcher.lua</code> therefore:</p>
+<ul>
+<li>remembers what stands at each place and which network each pin is on, and looks again at one 120th of them every tick;</li>
+<li>reads each network once, however many pins share it;</li>
+<li>asks nothing about poles and radars beyond their network;</li>
+<li>builds and sends a row only when it changed, and reads constants again only when their wires change or every tenth frame.</li>
+</ul>
+{{diagram costChart | What watching costs, measured on the 2.0 demo with about 440 wired entities}}
+<p>The first frame is about 61 kB and later ones average 2.4 kB. The app (<code>LiveStream</code>) puts the whole tick back together; if a frame number is missing it asks for a full frame again.</p>
+
+<h2>How it is verified</h2>
+<h3>Unit tests</h3>
+<p><code>npm test</code> runs vitest over the engine and the content: combinator behaviour, blueprints and saved boards, wire reach, trains, probes and test bench, the live protocol and relay, the mod's rules against a stand-in game, every challenge's reference solution, and both showcases delivering in the simulator.</p>
+<h3>Against the game</h3>
+<p><code>npm run game-test</code> starts a private headless Factorio in <code>.game-test/</code>, bound to this computer, with a copy of the mod and extra test commands (<code>factorio-mod/test-runner</code>). Your saves and mods are not touched. It checks:</p>
+<ul>
+<li>every circuit imports, each entity lands where the simulator put it, and wires and settings survive;</li>
+<li>signals on every wired pin, lamp states and colours, display messages and enable conditions, tick by tick;</li>
+<li>item tables, entity sizes, circuit connectors and wire reach against the game's prototypes;</li>
+<li>the live bridge end to end, and both showcases with real trains.</li>
+</ul>
+<pre>npm run game-test -- -t clock                    # only matching cases
+GAME_BLUEPRINT=my-circuit.txt npm run game-test  # compare your own blueprint</pre>
+<p>Not compared: the random selector's picks, the first tick of radar links, and conditions of entities that need special ground.</p>
+
+<h2>Code map and extending it</h2>
+<pre>src/core/                      engine, no DOM
+  types/ math/                 signals, ordering, int32, conditions
+  entities/                    one class per entity type, factory.ts
+  graph/                       wire networks, connector ids
+  engine/                      simulation-world, test-bench, clipboard
+  blueprint/                   string ⇄ JSON ⇄ entities
+  trains/                      schedules, trains and inserters
+  board.ts board-store.ts      saved boards
+  live.ts probes.ts pacer.ts   live frames, probes, real-time speed
+src/renderer/ src/debugger/    board canvas, logic analyzer
+src/ui/components/             panels and dialogs
+src/minigame/                  builder, examples, levels, showcases
+src/bridge/                    browser end of the live link
+factorio-mod/                  cnsim-bridge (released) and test-runner
+tools/factorio/                headless server, comparison, generators, Vite plugins
+test/                          vitest and game tests
+docs/handbook/                 the sources of this handbook</pre>
+<h3>Adding an entity</h3>
+<ol>
+<li>Subclass <code>BaseEntity</code> or <code>CombinatorBase</code>; implement <code>evaluate()</code> and/or <code>updateSink()</code>.</li>
+<li>Register it in <code>entities/factory.ts</code> and give it a footprint in <code>geometry.ts</code>.</li>
+<li>Add import and export in <code>blueprint/serialize.ts</code>.</li>
+<li>Add a settings panel in <code>EntityConfigModal.tsx</code>.</li>
+<li>Add vitest cases, and a circuit to <code>tools/factorio/circuits.ts</code> so the game confirms it.</li>
+</ol>

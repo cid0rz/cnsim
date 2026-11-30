@@ -1,5 +1,6 @@
 import React, { useEffect, useReducer, useRef, useState } from 'react';
 import { GenericEntity } from '../../core/entities/passive.js';
+import { stationLabel } from '../../core/trains/schedule.js';
 import { catalogEntry, enableBehavior, controlsFor, canRead, readLabel, isWireable, wireSelection } from '../../core/entity-catalog.js';
 import { BaseEntity } from '../../core/entities/base-entity.js';
 import { ConstantCombinator } from '../../core/entities/constant-combinator.js';
@@ -10,13 +11,18 @@ import { SmallLamp, LampColorMode } from '../../core/entities/small-lamp.js';
 import { StorageChest } from '../../core/entities/storage-chest.js';
 import { DisplayPanel } from '../../core/entities/display-panel.js';
 import { ARITHMETIC_OPS, ArithmeticOp } from '../../core/math/int32.js';
-import { COMPARATORS, Comparator, CircuitCondition } from '../../core/math/conditions.js';
+import { CircuitCondition } from '../../core/math/conditions.js';
 import { isEach } from '../../core/types/signal.js';
 import { prettyName } from '../../renderer/circuit-canvas.js';
+import { SimulationWorld } from '../../core/engine/simulation-world.js';
 import { SignalPicker, NetworkToggle, NumberInput } from './SignalPicker.js';
+import { CompSelect, Operand, Select } from './fields.js';
+import { ScheduleEditor } from './ScheduleEditor.js';
+import { ROLLING_STOCK } from '../../core/trains/train-system.js';
 import { X, Plus, Trash2 } from 'lucide-react';
 
 interface Props {
+  world: SimulationWorld;
   entity: BaseEntity | null;
   onClose: () => void;
   /** Called after every edit; the world refreshes sources/sinks. */
@@ -64,7 +70,7 @@ function useEdit(onUpdate: () => void) {
   };
 }
 
-export const EntityConfigModal: React.FC<Props> = ({ entity, onClose, onUpdate }) => {
+export const EntityConfigModal: React.FC<Props> = ({ world, entity, onClose, onUpdate }) => {
   const edit = useEdit(onUpdate);
   useEffect(() => {
     if (!entity) return;
@@ -108,8 +114,9 @@ export const EntityConfigModal: React.FC<Props> = ({ entity, onClose, onUpdate }
           {entity instanceof SmallLamp && <LampConfig lamp={entity} edit={edit} />}
           {entity instanceof StorageChest && <ChestConfig chest={entity} edit={edit} />}
           {entity instanceof DisplayPanel && <DisplayConfig d={entity} edit={edit} />}
-          {entity instanceof GenericEntity && <GenericConfig e={entity} edit={edit} />}
-          <WireSelectionConfig e={entity} edit={edit} />
+          {ROLLING_STOCK.has(entity.name) && <ScheduleEditor world={world} car={entity.id} edit={edit} />}
+          {entity instanceof GenericEntity && !ROLLING_STOCK.has(entity.name) && <GenericConfig e={entity} edit={edit} />}
+          {!ROLLING_STOCK.has(entity.name) && <WireSelectionConfig e={entity} edit={edit} />}
           {['pole', 'radar'].includes(entity.kind) && (
             <p className="text-zinc-400">
               {entity.kind === 'radar'
@@ -150,44 +157,6 @@ const SmallBtn: React.FC<{ onClick: () => void; children: React.ReactNode; title
     {children}
   </button>
 );
-
-const Select = <T extends string>({ value, options, onChange, className }: { value: T; options: { v: T; l: string }[]; onChange: (v: T) => void; className?: string }) => (
-  <select value={value} onChange={(e) => onChange(e.target.value as T)} className={`bg-zinc-800 border border-zinc-600 rounded px-2 py-1 text-xs ${className ?? ''}`}>
-    {options.map((o) => (
-      <option key={o.v} value={o.v}>
-        {o.l}
-      </option>
-    ))}
-  </select>
-);
-
-const CompSelect: React.FC<{ value: Comparator; onChange: (c: Comparator) => void }> = ({ value, onChange }) => (
-  <Select value={value} options={COMPARATORS.map((c) => ({ v: c, l: c }))} onChange={onChange} className="font-mono w-14 text-center" />
-);
-
-/** Right-hand operand: signal or constant. */
-const Operand: React.FC<{
-  signal?: any;
-  constant?: number;
-  onSignal: (s: any) => void;
-  onConstant: (n: number) => void;
-  wildcards?: 'none' | 'each';
-}> = ({ signal, constant, onSignal, onConstant, wildcards = 'none' }) => {
-  const isConst = !signal;
-  return (
-    <div className="flex items-center gap-1">
-      <div className="flex flex-col text-[9px]">
-        <button onClick={() => onConstant(constant ?? 0)} className={`px-1 rounded-t ${isConst ? 'bg-amber-600 text-zinc-950' : 'bg-zinc-800 text-zinc-400'}`}>
-          123
-        </button>
-        <button onClick={() => !signal && onSignal({ type: 'virtual', name: 'signal-A' })} className={`px-1 rounded-b ${!isConst ? 'bg-amber-600 text-zinc-950' : 'bg-zinc-800 text-zinc-400'}`}>
-          sig
-        </button>
-      </div>
-      {isConst ? <NumberInput value={constant ?? 0} onChange={onConstant} /> : <SignalPicker value={signal} onChange={(s) => onSignal(s)} wildcards={wildcards} />}
-    </div>
-  );
-};
 
 // ------------------------------------------------------------------ constant combinator
 
@@ -667,6 +636,19 @@ const GenericConfig: React.FC<{ e: GenericEntity; edit: Edit }> = ({ e, edit }) 
           'This entity has no circuit connection. It is decoration and is kept so blueprints round-trip.'
         )}
       </p>
+      {e.name === 'train-stop' && (
+        <Box title="Station name">
+          <input
+            aria-label="Station name"
+            value={String(e.raw.station ?? '')}
+            onChange={(ev) => edit(() => (e.raw = { ...e.raw, station: ev.target.value }))}
+            className="w-full bg-zinc-900 border border-zinc-700 rounded px-2 py-1 font-mono outline-none focus:border-amber-500"
+          />
+          <p className="text-zinc-500">
+            Reads <b className="text-zinc-300">{stationLabel(String(e.raw.station ?? '')) || 'unnamed'}</b>. The game writes a signal inside a name as a tag, for example [virtual-signal=signal-A] Load.
+          </p>
+        </Box>
+      )}
       {eb && wireable && (
         <Box
           title={eb.label + ' on condition'}

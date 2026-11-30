@@ -66,6 +66,11 @@ export class GameLink extends EventEmitter {
     this.gamePort = options.gamePort ?? DEFAULT_GAME_PORT;
   }
 
+  /** The local port the game answers to. */
+  get port(): number | undefined {
+    return this.socket?.address().port;
+  }
+
   async start(): Promise<void> {
     if (this.socket) return;
     const socket = dgram.createSocket('udp4');

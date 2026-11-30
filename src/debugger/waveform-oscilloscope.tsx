@@ -5,7 +5,7 @@ import { signalDisplay } from '../core/types/signal-catalog.js';
 import { signalKey } from '../core/types/signal.js';
 import { COMPARATORS, Comparator } from '../core/math/conditions.js';
 import { prettyName } from '../renderer/circuit-canvas.js';
-import { Probe, channelOf, rename } from '../core/probes.js';
+import { Probe, BenchFocus, FOCUS_COLORS, channelOf, rename, tracesOf } from '../core/probes.js';
 import { downloadText } from '../ui/download.js';
 import { SignalIcon, SignalPicker, NumberInput } from '../ui/components/SignalPicker.js';
 import { Activity, ChevronDown, ChevronUp, Trash2, OctagonPause, Ruler, Circle, Square, MoveVertical, Pencil } from 'lucide-react';
@@ -22,6 +22,8 @@ interface Props {
   expanded: boolean;
   onToggle: () => void;
   onRewind: (tick: number) => void;
+  /** The test item under the pointer: its traces are marked. */
+  pointed?: BenchFocus | null;
 }
 
 /** Smallest and largest height of one trace; between them traces grow with the panel. */
@@ -153,7 +155,7 @@ const TraceName: React.FC<{ given?: string; own: string; onRename: (name: string
   );
 };
 
-export const WaveformOscilloscope: React.FC<Props> = ({ world, tick, probes, setProbes, expanded, onToggle, onRewind }) => {
+export const WaveformOscilloscope: React.FC<Props> = ({ world, tick, probes, setProbes, expanded, onToggle, onRewind, pointed }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(600);
@@ -196,6 +198,17 @@ export const WaveformOscilloscope: React.FC<Props> = ({ world, tick, probes, set
   const height = Math.max(ROW, rows.length * ROW);
   /** A watched pin's traces take successive colours, starting with its own. */
   const colorOf = (r: ProbeRow) => TRACE_COLORS[(Math.max(0, TRACE_COLORS.indexOf(r.probe.color)) + r.index) % TRACE_COLORS.length];
+  const marked = pointed ? tracesOf(pointed, rows, (id, connector) => world.wireGraph.getNetworkForNode(id, connector)) : undefined;
+  const markedKey = marked ? Array.from(marked).join() : '';
+  // bring the first marked trace into view, scrolling only the analyzer
+  useEffect(() => {
+    const body = bodyRef.current;
+    const first = rows.findIndex((r) => marked?.has(r.id));
+    if (!body || first < 0) return;
+    const top = first * ROW;
+    if (top < body.scrollTop) body.scrollTop = top;
+    else if (top + ROW > body.scrollTop + body.clientHeight) body.scrollTop = top + ROW - body.clientHeight;
+  }, [markedKey, expanded]);
   const step = width / windowTicks;
   const x0 = width - visible.length * step; // left edge of data
 
@@ -241,6 +254,10 @@ export const WaveformOscilloscope: React.FC<Props> = ({ world, tick, probes, set
       const color = colorOf(row);
       const vals = series[idx];
       const top = idx * ROW;
+      if (pointed && marked?.has(row.id)) {
+        ctx.fillStyle = `${FOCUS_COLORS[pointed.kind]}2e`;
+        ctx.fillRect(0, top, width, ROW - 1);
+      }
       ctx.strokeStyle = '#1f2125';
       ctx.beginPath();
       ctx.moveTo(0, top + ROW - 0.5);
@@ -440,7 +457,15 @@ export const WaveformOscilloscope: React.FC<Props> = ({ world, tick, probes, set
               const where = isStatus ? 'status' : p.mode === 'output' ? 'own output' : `${p.connectorId % 2 ? 'red' : 'green'} ${p.connectorId >= 3 ? 'out' : 'in'} net`;
               const scale = isStatus && aspect?.digital ? '' : ` · scale ${spans[idx].min}…${spans[idx].max}`;
               return (
-                <div key={row.id} className="px-2 flex flex-col justify-center border-b border-zinc-800/80" style={{ height: ROW }}>
+                <div
+                  key={row.id}
+                  data-marked={marked?.has(row.id) || undefined}
+                  className="px-2 flex flex-col justify-center border-b border-zinc-800/80"
+                  style={{
+                    height: ROW,
+                    ...(pointed && marked?.has(row.id) ? { background: `${FOCUS_COLORS[pointed.kind]}2e`, boxShadow: `inset 4px 0 0 ${FOCUS_COLORS[pointed.kind]}` } : {})
+                  }}
+                >
                   <div className="flex items-center gap-1.5 text-[11px]">
                     <span className="w-2 h-2 rounded-full shrink-0" style={{ background: colorOf(row) }} />
                     {isStatus ? (

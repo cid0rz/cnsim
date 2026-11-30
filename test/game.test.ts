@@ -7,6 +7,7 @@ import { ITEM_STACK_SIZES, ITEM_WEIGHTS } from '../src/core/types/signal-catalog
 import { startServer, freeUdpPort, GameServer } from '../tools/factorio/server.js';
 import { liveBridgeTests } from './live-bridge.game.js';
 import { railDispatcherTests } from './rail-dispatcher.game.js';
+import { railDispatcher2Tests } from './rail-dispatcher-2.game.js';
 import { compareWithGame } from '../tools/factorio/compare.js';
 import { GAME_CIRCUITS } from '../tools/factorio/circuits.js';
 import { gameDataSource, GameInfo, Prototypes } from '../tools/factorio/game-data.js';
@@ -104,6 +105,7 @@ describe.skipIf(!enabled)('simulator against the real game', () => {
   describe('live bridge', () => liveBridgeTests(() => ({ game, gamePort })));
 
   describe('rail dispatcher showcase', () => railDispatcherTests(() => game));
+  describe('rail dispatcher 2.0 showcase', () => railDispatcher2Tests(() => game));
 
   describe('released mod', () => {
     it('answers the app and has no test commands', async () => {

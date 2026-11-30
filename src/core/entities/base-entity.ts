@@ -66,6 +66,8 @@ export interface StatusValue {
 
 export abstract class BaseEntity {
   public customName?: string;
+  /** The whole description when it has more lines than the name: an explanation of the entity. */
+  public notes?: string;
   /** Quality of the entity itself; undefined means normal. */
   public quality?: string;
   /** Locked entities (challenge fixtures) cannot be moved, rotated, deleted or reconfigured. */

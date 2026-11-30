@@ -11,7 +11,7 @@ import { WireConnection } from '../core/graph/wire-network.js';
 import { bounds, footprintFor, snapCenter, pins, pinPosition, dirVector, terminals, Pin } from '../core/geometry.js';
 import { isActiveAt, checkValue } from '../core/engine/test-bench.js';
 import { canReach, wireSpan } from '../core/wire-reach.js';
-import type { Probe } from '../core/probes.js';
+import { Probe, BenchFocus, FOCUS_COLORS } from '../core/probes.js';
 import { SignalID, SignalMap, sortedKeys, parseSignalKey, signalMapEntries } from '../core/types/signal.js';
 import { Comparator, evaluateComparator } from '../core/math/conditions.js';
 import { signalDisplay } from '../core/types/signal-catalog.js';
@@ -20,6 +20,7 @@ import { GenericEntity } from '../core/entities/passive.js';
 import { catalogEntry, isWireable, enableBehavior, EntityCategory } from '../core/entity-catalog.js';
 import { drawIcon, entityIconUrl, signalIconUrl, qualityIconUrl, QUALITY_COLORS } from '../assets/factorio-icons.js';
 import { stationLabel } from '../core/trains/schedule.js';
+import type { TrainMark } from '../core/trains/train-system.js';
 
 const CATEGORY_TONE: Record<EntityCategory, { body: string; edge: string; accent: string }> = {
   logic: { body: '#2f3640', edge: '#5f6b7a', accent: '#cbd5e1' },
@@ -63,6 +64,9 @@ interface CircuitCanvasProps {
   wireView: WireView;
   probes: Probe[];
   onSelect: (id: number | null) => void;
+  /** The game's train picked in the live view. */
+  liveTrain: number | null;
+  onSelectLiveTrain: (id: number) => void;
   onEdit: (id: number) => void;
   /** Called before a user mutation (for undo). */
   onBeforeChange: () => void;
@@ -75,6 +79,8 @@ interface CircuitCanvasProps {
   focusRequest?: number;
   /** Bring a point of the board to the middle of the view (a new object each time). */
   centerOn?: { x: number; y: number };
+  /** The test item under the pointer: its entity, pin and wires are marked. */
+  pointed?: BenchFocus | null;
 }
 
 interface PinHit {
@@ -86,13 +92,17 @@ type Hover =
   | { type: 'pin'; hit: PinHit }
   | { type: 'wire'; wire: WireConnection }
   | { type: 'entity'; entity: BaseEntity }
+  | { type: 'train'; mark: TrainMark }
   | null;
 
 const WIRE_COLORS = { red: '#e5484d', green: '#30a46c' };
 const WIRE_DIM = { red: '#7a2a2d', green: '#1f5a3f' };
 
+/** Length and width in tiles a train's car is drawn with. */
+const CAR_DRAWN = { along: 6.3, across: 1.8 };
+
 /** Pixels per tile: the furthest the view zooms out, and the closest it zooms in. */
-export const MIN_ZOOM = 2;
+export const MIN_ZOOM = 0.6;
 const MAX_ZOOM = 160;
 /** Further out than this, entities are flat blocks and terminals show only where they can be used. */
 const DETAIL_ZOOM = 10;
@@ -209,7 +219,9 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
     let best: PinHit | null = null;
     let bestD = Infinity;
     const pinTargets = z >= DETAIL_ZOOM || tool.mode === 'wire' ? world.entities.values() : [];
+    const away = world.trains.carIds();
     for (const e of pinTargets) {
+      if (away.has(e.id)) continue;
       for (const pin of pins(e)) {
         if (tool.mode === 'wire' && pin.color !== tool.color) continue;
         const d = Math.hypot(p.x - pin.x, p.y - pin.y);
@@ -220,6 +232,11 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
       }
     }
     if (best) return { type: 'pin', hit: best };
+    // trains lie over the wires for picking them
+    if (tool.mode === 'select') {
+      const mark = trainAt(sx, sy);
+      if (mark) return { type: 'train', mark };
+    }
     // wires
     const wr = Math.max(0.1, (z < DETAIL_ZOOM ? 3 : 6) / z);
     for (const w of world.getAllWires()) {
@@ -235,6 +252,25 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
     }
     const entity = entityAt(sx, sy);
     return entity ? { type: 'entity', entity } : null;
+  };
+
+  /** The train whose car or round tag is under the screen point. */
+  const trainAt = (sx: number, sy: number): TrainMark | null => {
+    const p = toWorld(sx, sy);
+    const marks = propsRef.current.world.trains.marks();
+    for (let i = marks.length - 1; i >= 0; i--) {
+      const tag = toScreen(marks[i].at.x, marks[i].at.y);
+      if (Math.hypot(sx - tag.x, sy - tag.y) <= 11) return marks[i];
+      const hit = marks[i].cars.some((car) => {
+        const angle = car.orientation * Math.PI * 2;
+        const dx = p.x - car.x, dy = p.y - car.y;
+        const along = dx * Math.sin(angle) - dy * Math.cos(angle);
+        const across = dx * Math.cos(angle) + dy * Math.sin(angle);
+        return Math.abs(along) <= CAR_DRAWN.along / 2 && Math.abs(across) <= CAR_DRAWN.across / 2;
+      });
+      if (hit) return marks[i];
+    }
+    return null;
   };
 
   /** The topmost entity (the last one) whose body is under the screen point, wires aside. */
@@ -389,6 +425,8 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
           ? world.wireGraph.getNetworkForNode(hv.wire.fromEntityId, hv.wire.fromConnectorId)
           : null;
     const focusId = hv?.type === 'entity' ? hv.entity.id : hv?.type === 'pin' ? hv.hit.entity.id : selectedId;
+    const { pointed } = propsRef.current;
+    const pointedNet = pointed && pointed.mode !== 'lamp' ? world.wireGraph.getNetworkForNode(pointed.entityId, pointed.connectorId) : undefined;
     const tooLong: { x1: number; y1: number; x2: number; y2: number }[] = [];
     for (const wire of world.getAllWires()) {
       if (!visibleIds.has(wire.fromEntityId) && !visibleIds.has(wire.toEntityId)) continue;
@@ -396,7 +434,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
       if (!ep) continue;
       const net = world.wireGraph.getNetworkForNode(wire.fromEntityId, wire.fromConnectorId);
       const active = !!net && Object.keys(net.signals).length > 0;
-      const highlight = (hv?.type === 'wire' && hv.wire.id === wire.id) || (!!hoveredNet && net === hoveredNet);
+      const highlight = (hv?.type === 'wire' && hv.wire.id === wire.id) || (!!hoveredNet && net === hoveredNet) || (!!pointedNet && net === pointedNet);
       const cut = tool.mode === 'cutter' && hv?.type === 'wire' && hv.wire.id === wire.id;
       const touchesFocus = focusId !== null && (wire.fromEntityId === focusId || wire.toEntityId === focusId);
       let alpha = 1;
@@ -461,6 +499,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
     });
 
     drawMinimap(ctx);
+    drawPointed(ctx);
 
     // box selection rectangle
     const dg = drag.current;
@@ -518,52 +557,107 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
     }
   };
 
+  /** The entity and pin of the test item under the pointer; an arrow at the edge if out of view. */
+  const drawPointed = (ctx: CanvasRenderingContext2D) => {
+    const { world, pointed } = propsRef.current;
+    const e = pointed ? world.getEntity(pointed.entityId) : undefined;
+    if (!pointed || !e) return;
+    const color = FOCUS_COLORS[pointed.kind];
+    const { w, h } = size.current;
+    const z = cam.current.zoom;
+    const middle = toScreen(e.position.x, e.position.y);
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+    ctx.shadowColor = color;
+    ctx.shadowBlur = 14;
+    const edge = 28;
+    if (middle.x < 0 || middle.y < 0 || middle.x > w || middle.y > h) {
+      const at = { x: Math.max(edge, Math.min(w - edge, middle.x)), y: Math.max(edge, Math.min(h - edge, middle.y)) };
+      ctx.translate(at.x, at.y);
+      ctx.rotate(Math.atan2(middle.y - at.y, middle.x - at.x));
+      ctx.beginPath();
+      ctx.moveTo(18, 0);
+      ctx.lineTo(-8, -13);
+      ctx.lineTo(-8, 13);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+      return;
+    }
+    const b = bounds(e);
+    const from = toScreen(b.x0, b.y0);
+    const W = (b.x1 - b.x0) * z, H = (b.y1 - b.y0) * z;
+    ctx.lineWidth = 3;
+    if (Math.max(W, H) < 28) {
+      // too small to see from here: a circle around it
+      ctx.beginPath();
+      ctx.arc(middle.x, middle.y, 18, 0, Math.PI * 2);
+      ctx.stroke();
+    } else {
+      roundRect(ctx, from.x - 6, from.y - 6, W + 12, H + 12, 9);
+      ctx.stroke();
+    }
+    const pin = pointed.mode === 'network' ? pinPosition(e, pointed.connectorId) : undefined;
+    if (pin && z >= DETAIL_ZOOM) {
+      const s = toScreen(pin.x, pin.y);
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, Math.max(9, 0.24 * z), 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.globalAlpha = 0.45;
+      ctx.fill();
+    }
+    ctx.restore();
+  };
+
   const roundRect = (ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) => {
     ctx.beginPath();
     ctx.roundRect(x, y, w, h, r);
   };
 
-  /** The simulated trains: their cars where they stand, a marker on the way while they travel. */
+  const isPicked = (mark: TrainMark) => {
+    const { selectedId, liveTrain, world } = propsRef.current;
+    if ('live' in mark.ref) return mark.ref.live === liveTrain;
+    const train = world.trains.trains[world.trains.trainOf(mark.ref.car)];
+    return selectedId !== null && !!train?.cars.some((c) => c.id === selectedId);
+  };
+
+  /** Trains where they are: their cars, and a marker on the way while a simulated one travels. */
   const drawTrains = (ctx: CanvasRenderingContext2D) => {
-    const trains = propsRef.current.world.trains;
-    if (!trains.active) return;
     const z = cam.current.zoom;
-    trains.trains.forEach((train, n) => {
-      const place = trains.place(n);
-      if (place.moving) return;
-      place.cars.forEach((c, i) => {
-        const s = toScreen(c.x, c.y);
-        const along = 6.3 * z, across = 1.8 * z;
-        const flat = place.facing.x !== 0;
-        const w = flat ? along : across, h = flat ? across : along;
-        const loco = train.cars[i].name === 'locomotive';
-        ctx.fillStyle = loco ? '#b8433a' : '#6b7280';
-        roundRect(ctx, s.x - w / 2, s.y - h / 2, w, h, Math.min(6, z * 0.25));
+    for (const mark of propsRef.current.world.trains.marks()) {
+      const picked = isPicked(mark);
+      for (const car of mark.cars) {
+        const s = toScreen(car.x, car.y);
+        const along = CAR_DRAWN.along * z, across = CAR_DRAWN.across * z;
+        ctx.save();
+        ctx.translate(s.x, s.y);
+        ctx.rotate(car.orientation * Math.PI * 2);
+        ctx.fillStyle = car.name === 'locomotive' ? '#b8433a' : '#6b7280';
+        roundRect(ctx, -across / 2, -along / 2, across, along, Math.min(6, z * 0.25));
         ctx.fill();
-        ctx.strokeStyle = '#0d0e10';
-        ctx.lineWidth = 1;
+        ctx.strokeStyle = picked ? '#f59e0b' : '#0d0e10';
+        ctx.lineWidth = picked ? 2 : 1;
         ctx.stroke();
-        const cargo = trains.states[n].cargo[i];
-        const keys = sortedKeys(cargo);
+        ctx.restore();
+        const keys = sortedKeys(car.cargo);
         if (keys.length && z > 12) {
           const size = Math.max(14, z * 0.9);
-          drawSignalBadge(ctx, keys[0], keys.reduce((sum, k) => sum + cargo[k], 0), s.x - size / 2, s.y - size / 2, size);
+          drawSignalBadge(ctx, keys[0], keys.reduce((sum, k) => sum + car.cargo[k], 0), s.x - size / 2, s.y - size / 2, size);
         } else if (keys.length) {
+          const side = Math.max(1.5, across * 0.55);
           ctx.fillStyle = '#fbbf24';
-          ctx.fillRect(s.x - w / 4, s.y - h / 4, w / 2, h / 2);
+          ctx.fillRect(s.x - side / 2, s.y - side / 2, side, side);
         }
-      });
-    });
+      }
+    }
   };
 
   /** Train numbers, and the way of those between stops: above the wires, readable at any zoom. */
   const drawTrainLabels = (ctx: CanvasRenderingContext2D) => {
-    const trains = propsRef.current.world.trains;
-    if (!trains.active) return;
-    trains.trains.forEach((_, n) => {
-      const place = trains.place(n);
-      if (place.moving) {
-        const a = toScreen(place.from.x, place.from.y), b = toScreen(place.to.x, place.to.y);
+    for (const mark of propsRef.current.world.trains.marks()) {
+      if (mark.route) {
+        const a = toScreen(mark.route.from.x, mark.route.from.y), b = toScreen(mark.route.to.x, mark.route.to.y);
         ctx.save();
         ctx.strokeStyle = 'rgba(248,113,113,0.45)';
         ctx.setLineDash([5, 5]);
@@ -574,23 +668,24 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
         ctx.stroke();
         ctx.restore();
       }
-      const at = place.moving ? place.at : place.cars[0];
-      const s = toScreen(at.x, at.y);
+      const s = toScreen(mark.at.x, mark.at.y);
+      const text = String(mark.number);
+      const picked = isPicked(mark);
       ctx.save();
-      ctx.beginPath();
-      ctx.arc(s.x, s.y, 9, 0, Math.PI * 2);
-      ctx.fillStyle = place.moving ? '#f87171' : '#7f1d1d';
-      ctx.fill();
-      ctx.strokeStyle = '#fff';
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
-      ctx.fillStyle = place.moving ? '#18181b' : '#fff';
       ctx.font = 'bold 11px ui-sans-serif, system-ui, sans-serif';
+      const w = Math.max(18, ctx.measureText(text).width + 8);
+      ctx.fillStyle = mark.moving ? '#f87171' : '#7f1d1d';
+      roundRect(ctx, s.x - w / 2, s.y - 9, w, 18, 9);
+      ctx.fill();
+      ctx.strokeStyle = picked ? '#f59e0b' : '#fff';
+      ctx.lineWidth = picked ? 3 : 1.5;
+      ctx.stroke();
+      ctx.fillStyle = mark.moving ? '#18181b' : '#fff';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(String(n + 1), s.x, s.y + 0.5);
+      ctx.fillText(text, s.x, s.y + 0.5);
       ctx.restore();
-    });
+    }
   };
 
   const drawSignalBadge = (ctx: CanvasRenderingContext2D, key: string, value: number, x: number, y: number, s: number) => {
@@ -1236,7 +1331,8 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
       prev === h ||
       (prev?.type === 'pin' && h?.type === 'pin' && prev.hit.entity === h.hit.entity && prev.hit.pin.connectorId === h.hit.pin.connectorId) ||
       (prev?.type === 'wire' && h?.type === 'wire' && prev.wire.id === h.wire.id) ||
-      (prev?.type === 'entity' && h?.type === 'entity' && prev.entity === h.entity);
+      (prev?.type === 'entity' && h?.type === 'entity' && prev.entity === h.entity) ||
+      (prev?.type === 'train' && h?.type === 'train' && prev.mark.number === h.mark.number);
     if (!same) setHover(h);
   };
 
@@ -1282,6 +1378,14 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
       return;
     }
     if (ev.button !== 0) return;
+
+    if (hit?.type === 'train') {
+      // picked, never dragged: the drag moves the view
+      if ('car' in hit.mark.ref) onSelect(hit.mark.ref.car);
+      else propsRef.current.onSelectLiveTrain(hit.mark.ref.live);
+      drag.current = { type: 'pan', sx: p.x, sy: p.y, cx: cam.current.x, cy: cam.current.y, button: 0, moved: false };
+      return;
+    }
 
     if (tool.mode === 'place') {
       const m = toWorld(p.x, p.y);
@@ -1520,7 +1624,12 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
 
   const onDoubleClick = (ev: React.MouseEvent) => {
     const p = pointer(ev);
-    const ent = grabbed(hitTest(p.x, p.y), p.x, p.y);
+    const hit = hitTest(p.x, p.y);
+    if (hit?.type === 'train') {
+      if ('car' in hit.mark.ref) propsRef.current.onEdit(hit.mark.ref.car);
+      return;
+    }
+    const ent = grabbed(hit, p.x, p.y);
     if (ent) propsRef.current.onEdit(ent.id);
   };
 
@@ -1535,7 +1644,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
   }, [props.tool, props.clip]);
 
   const cursor =
-    props.tool.mode === 'place' || props.tool.mode === 'paste' ? 'copy' : props.tool.mode === 'wire' ? 'crosshair' : props.tool.mode === 'cutter' ? 'not-allowed' : hover?.type === 'entity' || (hover?.type === 'wire' && overEntity) ? 'move' : 'default';
+    props.tool.mode === 'place' || props.tool.mode === 'paste' ? 'copy' : props.tool.mode === 'wire' ? 'crosshair' : props.tool.mode === 'cutter' ? 'not-allowed' : hover?.type === 'train' ? 'pointer' : hover?.type === 'entity' || (hover?.type === 'wire' && overEntity) ? 'move' : 'default';
 
   return (
     <div ref={containerRef} className="relative w-full h-full overflow-hidden" onContextMenu={(e) => e.preventDefault()}>
@@ -1601,6 +1710,19 @@ const HoverTip: React.FC<{ hover: NonNullable<Hover>; world: SimulationWorld; x:
     const net = world.wireGraph.getNetworkForNode(hover.wire.fromEntityId, hover.wire.fromConnectorId);
     title = `${hover.wire.color} wire`;
     nets.push({ label: `network #${net?.id ?? '?'}`, color: hover.wire.color, signals: net?.signals ?? {}, id: net?.id });
+  } else if (hover.type === 'train') {
+    const { ref, number } = hover.mark;
+    const live = 'live' in ref ? world.liveTrains?.find((t) => t.id === ref.live) : undefined;
+    const n = 'car' in ref ? world.trains.trainOf(ref.car) : -1;
+    return (
+      <div className="absolute pointer-events-none z-20 bg-zinc-900/95 border border-zinc-700 rounded px-2 py-1 text-[11px] text-zinc-200 shadow-xl max-w-xs" style={{ left: Math.min(x + 14, w - 260), top: y + 14 }}>
+        <div className="font-semibold">Train {number}</div>
+        <div className="text-zinc-400">
+          {live ? (live.at ? `At ${stationLabel(live.at)}` : live.to ? `To ${stationLabel(live.to)}` : live.state.replace(/_/g, ' ')) : n >= 0 ? world.trains.describe(n) : ''}
+        </div>
+        <div className="text-zinc-500 text-[10px] mt-0.5">click to inspect{n >= 0 ? ' · double-click to edit its schedule' : ''}</div>
+      </div>
+    );
   } else {
     const e = hover.entity;
     title = prettyName(e);

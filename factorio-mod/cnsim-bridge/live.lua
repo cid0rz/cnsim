@@ -3,19 +3,22 @@
 --
 -- Packets, both ways:  "CNS1 <message id> <part> <parts> <bytes of a JSON message>"
 --
--- From the app:   hello, blueprint {bp}, watch {capture, every}, unwatch, speed {speed}, pause, resume
--- To the app:     status, capture {id?, bp}, frame {capture, tick, entities}, done, error
+-- From the app:   hello, blueprint {bp}, follow {bp, place}, watch {capture, every}, refresh,
+--                 unwatch, speed {speed}, pause, resume
+-- To the app:     status, capture {id?, bp?, follow?},
+--                 frame {capture, seq, tick, every, full, nets, entities, trains?}, done, error
 --
 -- No ticks run while paused, so on_tick cannot read UDP then. Clearing a surface still raises an
 -- event on the next update, so the mod keeps clearing a tiny surface of its own and reads there.
 -- Stepping and resuming also work in the game (hotkeys or /cnsim-step, /cnsim-resume).
 
 local common = require("common")
+local follow = require("follow")
+local watcher = require("watcher")
 
 local live = {}
 local PART = 32000 -- bytes of JSON per outgoing packet
 local MAX_PARTS = 2000
-local WATCH_LIMIT = 200 -- entities reported every tick; more are reported less often
 local LISTENER = "cnsim-listener" -- the surface cleared over and over while paused
 
 local function state()
@@ -65,7 +68,8 @@ local function status()
     paused = game.tick_paused,
     players = #game.connected_players,
     capture = s.capture and s.capture.id,
-    watching = s.watch and s.watch.capture
+    watching = s.watch and s.watch.capture,
+    waiting = s.pending ~= nil
   })
 end
 
@@ -73,31 +77,83 @@ end
 -- what the game sends
 -- ---------------------------------------------------------------------------------------------
 
+--- Keeps the entities of a capture, to be watched. Returns its id.
+local function remember(entities, frame)
+  local s = state()
+  s.captures = s.captures + 1
+  s.capture = { id = s.captures, entities = entities, frame = frame }
+  s.watch = nil
+  return s.captures
+end
+
 --- Blueprints an area and remembers its entities so that they can be watched.
 function live.capture(surface, force, area, player)
-  local s = state()
-  local text, mapping = common.export_area(surface, force, area)
+  local text, mapping, listed = common.export_area(surface, force, area)
   if not text then return notify(player, "Nothing to send in that area.") end
-  local entities = {}
+  local entities, anchor = {}, nil
   for number, entity in pairs(mapping) do
-    -- where it stands and what it is (or will be), to find it again once it is built or rebuilt
-    entities[#entities + 1] = {
-      n = number,
-      entity = entity,
-      surface = entity.surface,
-      position = entity.position,
-      direction = entity.direction,
-      name = entity.type == "entity-ghost" and entity.ghost_name or entity.name
-    }
+    local name = entity.type == "entity-ghost" and entity.ghost_name or entity.name
+    -- trains move: they are reported on their own
+    if not follow.is_rolling(name) then
+      -- where it stands and what it is (or will be), to find it again once it is built or rebuilt
+      local item = { n = number, entity = entity, surface = entity.surface, position = entity.position, direction = entity.direction, name = name }
+      entities[#entities + 1] = item
+      if not anchor or number < anchor.n then anchor = item end
+    end
   end
   table.sort(entities, function(a, b) return a.n < b.n end)
-  s.captures = s.captures + 1
-  s.capture = { id = s.captures, entities = entities }
-  s.watch = nil
-  if send({ t = "capture", id = s.capture.id, bp = text, count = #entities }) then
-    notify(player, "Sent " .. #entities .. " entities to the app.")
+  local id = remember(entities, anchor and follow.frame_of(entities, nil, anchor))
+  if send({ t = "capture", id = id, bp = text, count = #listed }) then
+    notify(player, "Sent " .. #listed .. " entities to the app.")
   else
     notify(player, "The app is not connected: open its Game tab, then select again.")
+  end
+end
+
+--- Captures a blueprint of the app where `place` says it lies, and tells the app to follow it.
+local function found(surface, listed, place, player, to)
+  local entities = follow.items(surface, listed, place)
+  local id = remember(entities, follow.frame_of(entities, place.matrix))
+  state().pending = nil
+  send({ t = "capture", id = id, follow = true, count = place.score, of = place.of }, to)
+  notify(player, "The app is now following this circuit.")
+end
+
+--- Waits for a blueprint of the app to be built; `to` is where the app's packet came from.
+function live.await(listed, player_index, to)
+  state().pending = {
+    listed = listed,
+    reach = follow.reach(listed),
+    player = player_index,
+    to = to and { source_port = to.source_port, player_index = to.player_index }
+  }
+end
+
+--- Something was built: look for the awaited blueprint around there a moment later, when all of it
+--- has been placed.
+function live.placed(player_index, surface, position)
+  local pending = storage.live and storage.live.pending
+  if not pending or (pending.player and pending.player ~= player_index) then return end
+  local reach = pending.reach * 2
+  local area = pending.area
+  if not area or pending.surface ~= surface then
+    area = { { position.x - reach, position.y - reach }, { position.x + reach, position.y + reach } }
+  else
+    area = {
+      { math.min(area[1][1], position.x - reach), math.min(area[1][2], position.y - reach) },
+      { math.max(area[2][1], position.x + reach), math.max(area[2][2], position.y + reach) }
+    }
+  end
+  pending.surface, pending.area, pending.near, pending.due = surface, area, { x = position.x, y = position.y }, game.tick + 5
+end
+
+local function look_for_awaited()
+  local pending = storage.live.pending
+  pending.due = nil
+  if not pending.surface.valid then return end
+  local place = follow.find(pending.surface, pending.listed, pending.area, pending.near)
+  if place then
+    found(pending.surface, pending.listed, place, pending.player and game.get_player(pending.player), pending.to)
   end
 end
 
@@ -116,56 +172,17 @@ local function send_held(player)
   end
 end
 
---- The entity standing in a watched place now. Building a ghost, or mining and placing an entity
---- again, replaces the object the selection saw.
-local function current(item)
-  if item.entity.valid then return item.entity end
-  if not (item.surface and item.surface.valid) then return nil end
-  local function best(found)
-    for _, e in pairs(found) do
-      if e.position.x == item.position.x and e.position.y == item.position.y and e.direction == item.direction then return e end
-    end
-    for _, e in pairs(found) do
-      if e.position.x == item.position.x and e.position.y == item.position.y then return e end
-    end
-  end
-  local entity = best(item.surface.find_entities_filtered({ position = item.position, name = item.name }))
-    or best(item.surface.find_entities_filtered({ position = item.position, ghost_name = item.name }))
-  if entity then item.entity = entity end
-  return entity
-end
-
 local function send_frame()
   local s = state()
   local watch = s.watch
   if not watch or not s.capture or s.capture.id ~= watch.capture then return end
-  local rows = {}
-  for _, item in pairs(s.capture.entities) do
-    local entity = current(item)
-    if entity then
-      local row
-      if entity.type == "entity-ghost" then
-        row = { ghost = true, connectors = {} } -- not built: it carries no signals
-      else
-        row = common.sample_entity(entity)
-        row.output = common.combinator_output(entity) or common.source_output(entity)
-      end
-      row.n = item.n
-      rows[#rows + 1] = row
-    else
-      rows[#rows + 1] = { n = item.n, missing = true, connectors = {} }
-    end
-  end
-  local present = 0
-  for _, row in pairs(rows) do
-    if not row.missing then present = present + 1 end
-  end
-  if present == 0 then
+  local frame = watcher.frame(watch, s.capture)
+  if not frame then
     s.watch = nil
     send({ t = "error", re = "watch", message = "the watched entities no longer exist" })
     return
   end
-  send({ t = "frame", capture = watch.capture, tick = game.tick, paused = game.tick_paused, entities = rows })
+  send(frame)
 end
 
 -- ---------------------------------------------------------------------------------------------
@@ -241,6 +258,20 @@ end
 -- what the app sends
 -- ---------------------------------------------------------------------------------------------
 
+--- Puts a blueprint into a player's cursor. False if the game rejects it.
+local function give(player, bp)
+  local inventory = game.create_inventory(1)
+  local stack = inventory[1]
+  local ok = stack.import_stack(bp) >= 0 and stack.valid_for_read and (stack.is_blueprint or stack.is_blueprint_book)
+  if ok then
+    -- through the clipboard, so no item is added to the inventory
+    player.add_to_clipboard(stack)
+    player.activate_paste()
+  end
+  inventory.destroy()
+  return ok
+end
+
 local requests = {}
 
 function requests.hello(_, event)
@@ -252,18 +283,36 @@ end
 function requests.blueprint(message, event)
   local player = cursor_of(event)
   if not player then return send({ t = "error", re = "blueprint", message = "no player is in the game" }, event) end
-  local inventory = game.create_inventory(1)
-  local stack = inventory[1]
-  local ok = stack.import_stack(message.bp) >= 0 and stack.valid_for_read and (stack.is_blueprint or stack.is_blueprint_book)
-  if ok then
-    -- through the clipboard, so no item is added to the inventory
-    player.add_to_clipboard(stack)
-    player.activate_paste()
-  end
-  inventory.destroy()
-  if not ok then return send({ t = "error", re = "blueprint", message = "the game rejected the blueprint" }, event) end
+  if not give(player, message.bp) then return send({ t = "error", re = "blueprint", message = "the game rejected the blueprint" }, event) end
   notify(player, "The blueprint from the app is in your cursor.")
   send({ t = "done", re = "blueprint" }, event)
+end
+
+function requests.follow(message, event)
+  local listed = follow.listed(message.bp)
+  if not listed or #listed == 0 then return send({ t = "error", re = "follow", message = "the game rejected the blueprint" }, event) end
+  local player = cursor_of(event)
+  if message.place then
+    -- into the cursor, then wait for it to be built
+    if not player then return send({ t = "error", re = "follow", message = "no player is in the game" }, event) end
+    if not give(player, message.bp) then return send({ t = "error", re = "follow", message = "the game rejected the blueprint" }, event) end
+    live.await(listed, player.index, event)
+    notify(player, "Place the blueprint: the app follows it as soon as it is there.")
+    return status()
+  end
+  -- find it where it already is: on the player's surface, else anywhere
+  state().pending = nil
+  local surfaces = {}
+  if player then surfaces[1] = player.surface end
+  for _, surface in pairs(game.surfaces) do
+    if surface.name ~= LISTENER and not (player and surface == player.surface) then surfaces[#surfaces + 1] = surface end
+  end
+  for _, surface in ipairs(surfaces) do
+    local near = player and surface == player.surface and player.position or nil
+    local place = follow.find(surface, listed, nil, near)
+    if place then return found(surface, listed, place, player, event) end
+  end
+  send({ t = "error", re = "follow", message = "this circuit is not built anywhere (at least half of its combinators must be there)" }, event)
 end
 
 function requests.watch(message, event)
@@ -271,13 +320,19 @@ function requests.watch(message, event)
   if not s.capture or s.capture.id ~= message.capture then
     return send({ t = "error", re = "watch", message = "that selection is gone: select the area in the game again" }, event)
   end
-  local every = math.max(1, math.floor(tonumber(message.every) or 1), math.ceil(#s.capture.entities / WATCH_LIMIT))
   -- frames start with the next tick, so that each one shows a different state
-  s.watch = { capture = s.capture.id, every = every }
+  s.watch = watcher.start(s.capture, message.every)
+end
+
+--- The app missed a frame: the next one carries everything again.
+function requests.refresh()
+  local watch = state().watch
+  if watch then watch.full = true end
 end
 
 function requests.unwatch()
-  state().watch = nil
+  local s = state()
+  s.watch, s.pending = nil, nil
   status()
 end
 
@@ -348,6 +403,13 @@ function live.on_tick()
     send_frame() -- every stepped tick is reported
     return
   end
+  if s.pending and s.pending.due and game.tick >= s.pending.due then
+    local ok, problem = pcall(look_for_awaited)
+    if not ok then
+      send({ t = "error", re = "follow", message = tostring(problem) }, s.pending and s.pending.to)
+      s.pending = nil
+    end
+  end
   if s.watch and game.tick % s.watch.every == 0 then send_frame() end
   -- if the app goes away while it has the game in slow motion, go back to normal speed
   if s.slowed and game.tick - (s.last_hello or 0) > math.ceil(600 * game.speed) + 10 then
@@ -370,6 +432,17 @@ local function on_selected(event)
 end
 script.on_event(defines.events.on_player_selected_area, on_selected)
 script.on_event(defines.events.on_player_alt_selected_area, on_selected)
+
+-- a blueprint the app waits for may have been placed: as ghosts or, in the map editor, built
+script.on_event(defines.events.on_pre_build, function(event)
+  if not (storage.live and storage.live.pending) then return end
+  local player = game.get_player(event.player_index)
+  live.placed(event.player_index, player.surface, event.position)
+end)
+script.on_event(defines.events.on_built_entity, function(event)
+  if not (storage.live and storage.live.pending) then return end
+  live.placed(event.player_index, event.entity.surface, event.entity.position)
+end)
 
 script.on_event("cnsim-send-held", function(event) send_held(game.get_player(event.player_index)) end)
 

@@ -180,7 +180,11 @@ export function catalogEntry(name: string): CatalogEntry | undefined {
 }
 
 /** Entities that can be attached to wires. Unknown (modded) entities are assumed wireable. */
+/** Locomotives and wagons, which the catalogue does not list. */
+const TRAIN_CARS = new Set(['locomotive', 'cargo-wagon', 'fluid-wagon', 'artillery-wagon']);
+
 export function isWireable(name: string): boolean {
+  if (TRAIN_CARS.has(name)) return false; // trains take no wires
   const c = BY_NAME.get(name);
   return c ? c.cn !== undefined : true;
 }

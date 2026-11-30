@@ -8,7 +8,7 @@ import { BlueprintData, importBlueprint, exportBlueprint, ExportOptions } from '
 import { SignalID, SignalMap, createSignalMap, cloneSignalMap, getSignal, addSignals, normalizeSignal } from '../types/signal.js';
 import { Comparator, evaluateComparator } from '../math/conditions.js';
 import { TestBench, createBench, activeCase, injectedAt, injectionsDiffer } from './test-bench.js';
-import type { LiveFrame } from '../live.js';
+import type { LiveFrame, LiveTrain } from '../live.js';
 import { TrainSystem, TrainSnapshot, DEFAULT_TRAIN_SETTINGS, railDataOf, renumberRailData } from '../trains/train-system.js';
 
 /** Everything needed to restore the simulation to a given tick (configuration excluded). */
@@ -77,6 +77,8 @@ export class SimulationWorld {
   public live = false;
   /** Live view: the value the game reports on each connector of this board. */
   private liveValues?: Map<string, SignalMap>;
+  /** Live view: the game's trains, at board positions. Undefined when the mod does not report them. */
+  public liveTrains?: LiveTrain[];
   /** Told about every tick as it is computed or shown live (not about replays after undo). */
   public onSample?: (snapshot: WorldSnapshot) => void;
   /** `revision` when the newest snapshot was taken. */
@@ -332,6 +334,7 @@ export class SimulationWorld {
   public resetSimulation(): void {
     this.live = false;
     this.liveValues = undefined;
+    this.liveTrains = undefined;
     this.currentTick = 0;
     this.rngState = 0x2f6b1d3;
     for (const e of this.entities.values()) e.resetSimulationState();
@@ -454,6 +457,10 @@ export class SimulationWorld {
       }
     }
     this.liveValues = networks;
+    const anchor = frame.trains && this.entities.get(frame.trains.anchor);
+    this.liveTrains =
+      anchor &&
+      frame.trains!.list.map((t) => ({ ...t, cars: t.cars.map((c) => ({ ...c, x: c.x + anchor.position.x, y: c.y + anchor.position.y })) }));
     const ctx = this.makeContext();
     for (const sample of frame.entities) {
       const entity = this.entities.get(sample.id);
@@ -527,7 +534,11 @@ export class SimulationWorld {
     this.wireGraph.clear();
     this.nextEntityId = 1;
     this.trains.data = railDataOf(bp);
-    this.trains.settings = { ...DEFAULT_TRAIN_SETTINGS, ...bp.cnsim_trains };
+    // boards saved by earlier versions also carry a fixed trip time, which no longer counts
+    this.trains.settings = {
+      enabled: bp.cnsim_trains?.enabled ?? DEFAULT_TRAIN_SETTINGS.enabled,
+      speed: bp.cnsim_trains?.speed ?? DEFAULT_TRAIN_SETTINGS.speed
+    };
     const simState = new Map((bp.entities ?? []).filter((e) => e.cnsim).map((e) => [e.entity_number, e.cnsim]));
     for (const e of entities) {
       const s = simState.get(e.id);

@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { SimulationWorld } from './core/engine/simulation-world.js';
 import { CircuitCanvas, Tool, WireView } from './renderer/circuit-canvas.js';
-import { Probe, channelOf } from './core/probes.js';
+import { Probe, channelOf, BenchFocus } from './core/probes.js';
 import { openBoard, packBoard, boardInfo, hasContent } from './core/board.js';
 import { BOARD_KEY, browserStore, keepCopy, putSave, listSaves, startBoard, Startup } from './core/board-store.js';
 import { BoardsModal } from './ui/components/BoardsModal.js';
@@ -15,7 +15,7 @@ import { MinigamePanel } from './ui/components/MinigamePanel.js';
 import { GamePanel } from './ui/components/GamePanel.js';
 import { ChallengeBanner } from './ui/components/ChallengeBanner.js';
 import { useGameBridge, ReceivedCapture } from './bridge/use-game-bridge.js';
-import { GameFrame, frameFromGame } from './core/live.js';
+import { GameFrame, LiveStream, renumberFrame } from './core/live.js';
 import { PALETTE } from './core/entities/factory.js';
 import { EntityIcon } from './ui/components/EntityIcon.js';
 import { EntityPalette } from './ui/components/EntityPalette.js';
@@ -69,15 +69,21 @@ export const App: React.FC = () => {
   const [selection, setSelection] = useState<number[]>([]);
   const [clip, setClip] = useState<Clip | null>(null);
   const setSelectedId = (id: number | null) => {
+    setLiveTrain(null);
     setSelectedIdRaw(id);
     setSelection(id === null ? [] : [id]);
   };
   const selectMany = (ids: number[]) => {
+    setLiveTrain(null);
     setSelection(ids);
     setSelectedIdRaw(ids.length === 1 ? ids[0] : null);
     if (ids.length === 1) setSideTab('inspect');
   };
   const [editingId, setEditingId] = useState<number | null>(null);
+  /** The test item the pointer is on, shown on the board and in the analyzer. */
+  const [pointed, setPointed] = useState<BenchFocus | null>(null);
+  /** The game's train picked in the live view. */
+  const [liveTrain, setLiveTrain] = useState<number | null>(null);
   const [altMode, setAltMode] = useState(true);
   const [wireView, setWireView] = useState<WireView>('normal');
   const [probes, setProbes] = useState<Probe[]>(startup.board.probes);
@@ -509,10 +515,24 @@ export const App: React.FC = () => {
   };
 
   // ---------------------------------------------------------------- live bridge
-  const liveRef = useRef({ capture: null as number | null, revision: 0, started: false, hit: false });
+  const liveRef = useRef({
+    capture: null as number | null,
+    revision: 0,
+    started: false,
+    hit: false,
+    ids: undefined as number[] | undefined,
+    stream: new LiveStream(),
+    /** Asked the game for a full frame and not received it yet. */
+    resync: false,
+    /** The game numbers its frames, so it reports every tick it can (mod 0.6.0 and later). */
+    numbered: false
+  });
+  /** The board sent to the game to be followed: its blueprint and its entity ids by blueprint number. */
+  const sentRef = useRef<{ bp: string; ids: number[] } | null>(null);
+  const [following, setFollowing] = useState<'placing' | 'looking' | null>(null);
   const repaint = useRef(0);
-  const setWatching = (capture: number | null) => {
-    liveRef.current = { capture, revision: world.revision, started: false, hit: false };
+  const setWatching = (capture: number | null, ids?: number[]) => {
+    liveRef.current = { capture, revision: world.revision, started: false, hit: false, ids, stream: new LiveStream(), resync: false, numbered: false };
     setWatchingState(capture);
   };
   const askGame = async (message: Parameters<typeof bridge.send>[0]) => {
@@ -531,8 +551,17 @@ export const App: React.FC = () => {
     if (live.capture !== frame.capture) return;
     // the board must still be the one that was loaded for this selection, untouched
     if (live.started ? !world.live : world.revision !== live.revision) return stopWatching();
+    const shown = live.stream.take(frame);
+    if (shown === 'resync') {
+      if (!live.resync) askGame({ t: 'refresh' });
+      live.resync = true;
+      return;
+    }
+    live.resync = false;
+    live.numbered = frame.seq !== undefined;
     live.started = true;
-    const { breakpoint } = world.applyLiveFrame(frameFromGame(frame));
+    const ids = live.ids;
+    const { breakpoint } = world.applyLiveFrame(ids ? renumberFrame(shown, (n) => ids[n - 1]) : shown);
     if (breakpoint && !live.hit) {
       showToast(`Breakpoint hit at game tick ${frame.tick}: ${world.describeBreakpoint(breakpoint)}`, 'bp');
       if (pauseOnBreakpoint && !frame.paused) askGame({ t: 'pause' });
@@ -549,8 +578,29 @@ export const App: React.FC = () => {
   const bridge = useGameBridge(bridgeOn, {
     onFrame,
     onCapture: (c) => showToast(`${c.id ? `${c.count} entities` : 'A blueprint'} arrived from the game: open the Game tab to load ${c.id ? 'them' : 'it'}`),
+    onFollow: (found) => {
+      const sent = sentRef.current;
+      if (!sent) return;
+      sentRef.current = null;
+      setFollowing(null);
+      if (world.exportBlueprint() !== sent.bp) {
+        askGame({ t: 'unwatch' });
+        return showToast('The board changed since it was sent: send it again', 'warn');
+      }
+      setPlaying(false);
+      setWatching(found.id, sent.ids);
+      askGame({ t: 'watch', capture: found.id, every: 1 });
+      showToast(found.count < found.of ? `Following: ${found.count} of ${found.of} combinators and stations found` : 'Following the board in the game');
+      rerender();
+    },
     onNotice: (m) => {
-      if (m.t === 'error') showToast(`Factorio: ${m.message}`, 'warn');
+      if (m.t === 'error') {
+        if (m.re === 'follow') {
+          sentRef.current = null;
+          setFollowing(null);
+        }
+        showToast(`Factorio: ${m.message}`, 'warn');
+      }
       else if (m.re === 'blueprint') {
         const long = longWires(world).length;
         if (long) showToast(`The blueprint is in your cursor in Factorio, but ${longWireWarning(long)}.`, 'warn');
@@ -558,8 +608,30 @@ export const App: React.FC = () => {
       }
     }
   });
+  /** Sends the board to the game to follow it: as a blueprint to place, or to be found there. */
+  const followBoard = async (place: boolean) => {
+    if (!world.entities.size) return showToast('The board is empty');
+    stopWatching();
+    setPlaying(false);
+    const ids = Array.from(world.entities.keys()).sort((a, b) => a - b);
+    sentRef.current = { bp: world.exportBlueprint(), ids };
+    setFollowing(place ? 'placing' : 'looking');
+    const long = place ? longWires(world).length : 0;
+    if (long) showToast(longWireWarning(long), 'warn');
+    const problem = await bridge.send({ t: 'follow', bp: sentRef.current.bp, place });
+    if (problem) {
+      cancelFollow();
+      showToast(problem, 'warn');
+    }
+  };
+  const cancelFollow = () => {
+    sentRef.current = null;
+    setFollowing(null);
+    askGame({ t: 'unwatch' });
+  };
   const loadCapture = (capture: ReceivedCapture, watch: boolean) => {
     stopWatching();
+    if (sentRef.current) cancelFollow();
     pushBoardUndo();
     let warnings: string[];
     try {
@@ -583,7 +655,12 @@ export const App: React.FC = () => {
   });
 
   // the Trains tab is there only for boards with trains
-  const hasTrains = world.trains.trains.length > 0;
+  const hasTrains = world.trains.trains.length > 0 || !!world.liveTrains?.length;
+  const selectLiveTrain = (id: number) => {
+    setSelectedId(null);
+    setLiveTrain(id);
+    setSideTab('inspect');
+  };
   const tabs = SIDE_TABS.filter((t) => t !== 'trains' || hasTrains);
   const sideTab: SideTab = tabs.includes(chosenTab) ? chosenTab : 'inspect';
 
@@ -852,6 +929,9 @@ export const App: React.FC = () => {
                 setSelectedId(id);
                 if (id !== null) setSideTab('inspect');
               }}
+              pointed={pointed}
+              liveTrain={liveTrain}
+              onSelectLiveTrain={selectLiveTrain}
               onEdit={openEditor}
               onBeforeChange={pushUndo}
               onChange={changed}
@@ -863,6 +943,7 @@ export const App: React.FC = () => {
             <LongWireNotice world={world} onShow={selectMany} />
             {stepped && (
               <TestRunBar
+                onPoint={setPointed}
                 world={world}
                 testCase={stepped}
                 progress={progress}
@@ -893,7 +974,7 @@ export const App: React.FC = () => {
               </div>
             )}
           </div>
-          <WaveformOscilloscope world={world} tick={tick} probes={probes} setProbes={setProbes} expanded={scopeOpen} onToggle={() => setScopeOpen(!scopeOpen)} onRewind={rewindTo} />
+          <WaveformOscilloscope pointed={pointed} world={world} tick={tick} probes={probes} setProbes={setProbes} expanded={scopeOpen} onToggle={() => setScopeOpen(!scopeOpen)} onRewind={rewindTo} />
         </main>
 
         {/* ---------------------------------------------------------------- sidebar */}
@@ -934,9 +1015,13 @@ export const App: React.FC = () => {
               <GamePanel
                 bridge={bridge}
                 watching={watching}
+                rate={watching === null || !liveRef.current.started ? undefined : { every: liveRef.current.stream.every, missed: liveRef.current.stream.missed, numbered: liveRef.current.numbered }}
                 tick={tick}
                 pauseOnBreakpoint={pauseOnBreakpoint}
                 setPauseOnBreakpoint={setPauseOnBreakpoint}
+                following={following}
+                onFollow={followBoard}
+                onCancelFollow={cancelFollow}
                 onSendBoard={() => (world.entities.size ? askGame({ t: 'blueprint', bp: world.exportBlueprint() }) : showToast('The board is empty'))}
                 onLoad={loadCapture}
                 onStop={stopWatching}
@@ -948,6 +1033,7 @@ export const App: React.FC = () => {
               <EntityInspector
                 world={world}
                 entityId={selectedId}
+                liveTrain={liveTrain}
                 tick={tick}
                 onProbe={addProbe}
                 onProbeStatus={(id, status) => addProbe(id, 0, undefined, 'status', status)}
@@ -958,9 +1044,23 @@ export const App: React.FC = () => {
                 onCheck={(id, conn, mode) => benchEdit(() => addCheck(world, id, conn, mode, stepped ? world.currentTick : undefined))}
               />
             ) : sideTab === 'trains' ? (
-              <TrainsPanel world={world} tick={tick} onChange={changed} onShow={(at) => setCenterOn({ ...at })} />
+              <TrainsPanel
+                world={world}
+                tick={tick}
+                selectedId={selectedId}
+                liveTrain={liveTrain}
+                onChange={changed}
+                onShow={(at) => setCenterOn({ ...at })}
+                onSelect={(id) => {
+                  setSelectedId(id);
+                  setSideTab('inspect');
+                }}
+                onSelectLive={selectLiveTrain}
+                onEdit={openEditor}
+              />
             ) : sideTab === 'tests' ? (
               <TestBenchPanel
+                onPoint={setPointed}
                 world={world}
                 tick={tick}
                 onEdit={editBench}
@@ -986,17 +1086,17 @@ export const App: React.FC = () => {
         </aside>
       </div>
 
-      <EntityConfigModal entity={editing} onClose={closeEditor} onUpdate={changed} />
+      <EntityConfigModal world={world} entity={editing} onClose={closeEditor} onUpdate={changed} />
       <BlueprintModal
         world={world}
         isOpen={bpOpen !== null}
         initialTab={bpOpen ?? 'import'}
         onClose={() => setBpOpen(null)}
         onBeforeChange={pushBoardUndo}
-        onLoaded={(warnings) => {
+        onLoaded={(warnings, loaded = []) => {
           setPlaying(false);
           setSelectedId(null);
-          setProbes([]);
+          setProbes(loaded);
           setFocusReq((f) => f + 1);
           if (warnings.length) showToast(warnings.join(' · '), 'warn');
           rerender();

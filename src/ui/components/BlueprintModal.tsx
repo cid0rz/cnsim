@@ -3,6 +3,7 @@ import { SimulationWorld } from '../../core/engine/simulation-world.js';
 import { decodeBlueprintString, extractBlueprints } from '../../core/blueprint/decoder.js';
 import { EXAMPLES, loadExample } from '../../minigame/examples.js';
 import { SHOWCASES } from '../../minigame/showcase/showcases.js';
+import type { Probe } from '../../core/probes.js';
 import { longWires, longWireWarning } from '../../core/wire-reach.js';
 import { X, Copy, Check, Upload, Download, BookOpen } from 'lucide-react';
 
@@ -12,7 +13,7 @@ interface Props {
   initialTab?: Tab;
   onClose: () => void;
   onBeforeChange: () => void;
-  onLoaded: (warnings: string[]) => void;
+  onLoaded: (warnings: string[], probes?: Probe[]) => void;
 }
 
 type Tab = 'import' | 'export' | 'examples';
@@ -163,7 +164,7 @@ export const BlueprintModal: React.FC<Props> = ({ world, isOpen, initialTab = 'i
                   onClick={() => {
                     onBeforeChange();
                     world.loadBlueprint(s.blueprint);
-                    onLoaded([]);
+                    onLoaded([], s.setUp?.(world));
                     onClose();
                   }}
                   className="w-full text-left p-3 rounded border border-zinc-700 bg-zinc-800/50 hover:bg-zinc-800 hover:border-amber-600/60"

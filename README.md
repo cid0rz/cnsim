@@ -16,9 +16,11 @@ npm run build
 npm run game-test   # compare the simulator with your installed game (see below)
 ```
 
+**The [handbook](docs/cnsim-handbook.html)** (one offline HTML file with pictures and clips) describes every feature, the architecture and the rail dispatcher 2.0 showcase step by step. Download it and open it in a browser; `node docs/handbook/build.mjs` rebuilds it.
+
 ## Features
 
-- **Board:** place constant/arithmetic/decider/selector combinators, lamps, display panels, chests, poles and radars. Wire them with red and green wires (click one terminal, then another). Rotate, move, delete, undo/redo (the simulation tick is kept), and autosave to localStorage. Shift+drag box-selects, Ctrl+click toggles, Ctrl+C/X/V copy, cut and paste (also Factorio blueprint strings, both ways), Ctrl+A selects all, and a minimap appears on large boards. The wheel zooms from 4% to 333% (far out, entities are drawn as flat blocks), and F fits the whole circuit. An entity's settings window can be dragged by its title bar.
+- **Board:** place constant/arithmetic/decider/selector combinators, lamps, display panels, chests, poles and radars. Wire them with red and green wires (click one terminal, then another). Rotate, move, delete, undo/redo (the simulation tick is kept), and autosave to localStorage. Shift+drag box-selects, Ctrl+click toggles, Ctrl+C/X/V copy, cut and paste (also Factorio blueprint strings, both ways), Ctrl+A selects all, and a minimap appears on large boards. The wheel zooms from 1% to 333% (far out, entities are drawn as flat blocks), and F fits the whole circuit. An entity's settings window can be dragged by its title bar.
 - **Wire reach:** wires are limited to what the game allows (9 tiles for most entities; poles differ, and reach farther with quality). A longer wire cannot be drawn. One that results from moving entities or importing is marked **too long**, with a notice on the board and warnings when you export or send it to the game.
 - **Boards:** the board is autosaved. **Boards** (Ctrl+S) saves it under a name in the browser, or downloads and opens it as a file, with its test cases, probes and breakpoints. **Share** copies a link that contains all of that; opening a link first keeps a copy of your board among the saves.
 - **Safety nets:** an autosave that cannot be read is copied among the saves before anything replaces it; if the app fails, it offers to download the board or set it aside; and closing the page during a recording asks first.
@@ -34,17 +36,18 @@ npm run game-test   # compare the simulator with your installed game (see below)
   - The right-hand panel folds away to the side.
 - **Test bench:** test cases with ⚡ stimuli (inject signals into any red/green pin, wired or not, from tick A to B or as a repeating pulse) and ✓ checks (a pin's wire value, an entity's own output, or a lamp's state, at a tick or over a tick range). Run cases all at once on a copy of the board, with a pass/fail report showing the first failing tick, or **Step through** one on the board itself. Test cases are saved with the board but are not exported to Factorio.
   - Stepping starts at tick 0. A bar over the board goes a tick back or on, plays at the chosen speed up to the end, or runs there at once; it shows what is injected at this tick and how many checks have passed, failed or are still open. On the board, active stimuli are written beside their pins, and a check's mark turns into a green ✓ or a red ✗ while the tick is in its range.
+  - Pointing at a stimulus or a check marks its entity, pin and wires on the board (with an arrow at the edge if it is out of view) and the traces of the logic analyzer that show the same value.
   - Stimuli, checks and probes can be added and changed while stepping. New ones start at the current tick. A change to what was injected before that tick runs the case again from 0 up to it, so the board always shows what a full run would. Checks on ticks older than the 3600 of history are reported as partly checked.
 - **Display:** separate red and green pins on every terminal; labels and badges are drawn above the wires; wire display modes (W): all, dimmed, or focus on the selected/hovered entity.
 - **Space Age:** quality on any signal (pick it in the signal picker), all selector quality modes, and the expansion's items, signals and entities.
 - **Blueprints:** imports Factorio 2.0 and 1.1 strings (including blueprint books) and exports 2.0 strings. Entities the simulator doesn't model (inserters, belts, train stops, machines, rails…) are placed as placeholders with the right footprint, wire pins (only where the real entity has a circuit connector) and their blueprint settings, and are re-exported unchanged.
 - **Factorio icons (optional):** read straight from your installed game, or from a folder you choose; without them the UI shows text badges. See [Icons](#icons).
-- **Live link to your game:** send the board into Factorio, bring circuits back, watch their signals tick by tick on the board, slow down, pause and step. Needs the included mod: see [factorio-mod/README.md](factorio-mod/README.md).
+- **Live link to your game:** send the board into Factorio and follow it there, bring circuits back, watch signals and trains tick by tick on the board, slow down, pause and step. Needs the included mod: see [factorio-mod/README.md](factorio-mod/README.md).
 - **Checked against the game:** `npm run game-test` runs the simulator and Factorio side by side and compares them tick by tick.
-- **Trains:** a blueprint with trains and schedules runs: trains travel between named stops, follow wait conditions and interrupts, and inserters move items between chests and wagons. There is no track simulation. See [Trains](#trains).
+- **Trains:** a blueprint with trains and schedules runs: trains travel between named stops, follow wait conditions and interrupts, and inserters move items between chests and wagons. Click a train to inspect it, double-click it to edit its schedule. There is no track simulation. See [Trains](#trains).
 - **Challenges:** 16 levels, ordered from beginner to expert. A badge over the board names the active level, says which pieces are locked and lets you leave it (also after a reload). Tests run on a copy of your board, and each level has a reference solution in `test/minigame.test.ts`.
 - **Examples:** 12 circuits: clock, SR latch, edge detector, Each filter + selector, radar link, tick counter, memory register, blinkers, multiplexer, stock status display, RGB colour cycle, rising-edge counter.
-- **Showcase:** a [rail dispatcher](showcases/rail-dispatcher/README.md) as one blueprint: depots, providers and requesters on a one-way loop, polled over radar and served by four-wagon trains, checked with real trains in the game. It is also in the app, under **Examples**, and runs there.
+- **Showcase:** a train logistics system run by combinators, checked with real trains in the game. [Rail dispatcher 2.0](showcases/rail-dispatcher-2/README.md) delivers exact amounts of any item and comes with a [learning guide](docs/rail-dispatcher-2.0-guide.md), a kit of station blueprints, named probes and lessons; the smaller [1.0](showcases/rail-dispatcher/README.md) is still there. Both are in the app, under **Examples**.
 
 ## Icons
 
@@ -83,20 +86,22 @@ The game is not needed to run the simulator. To have icons on a computer without
 
 ## Trains
 
-A blueprint that carries train schedules gets a **Trains** tab: what each train is doing, what it holds, its schedule, a switch to turn the simulation off and the number of ticks a trip takes (300 unless changed). Trains are drawn where they are; between stops, a numbered marker moves along a straight line. Reset, step back, undo and saved boards include them. Exported blueprints keep the schedules and couplings.
+A blueprint that carries train schedules gets a **Trains** tab: what each train is doing, what it holds, its schedule, a switch to turn the simulation off and the speed of the trains. Trains are drawn where they are; between stops, a numbered marker moves along a straight line. Reset, step back, undo and saved boards include them. Exported blueprints keep the schedules and couplings.
+
+Click a train on the board to see its schedule and interrupts in the inspector. Double-click it (or any of its cars) to edit them like any other setting: stops, their order, wait conditions, interrupts and the stops they add. A schedule shared by several trains changes for all of them. A locomotive without a schedule can be given one.
 
 | Topic | Behaviour |
 |---|---|
 | Start | A train begins at the stop it stands at in the blueprint. The first car of a train is 3 tiles behind its stop, the track 2 tiles to its left, and cars are 7 tiles apart. Only north, east, south and west. |
-| Travel | Every trip takes the same number of ticks. No rails, signals, blocks, collisions, speed or fuel. |
+| Travel | A trip takes time in proportion to the straight distance between the two stops, at 20 tiles per second unless changed. That is the average of 18 trips of the 2.0 demo in the game; short trips are slower there and long ones faster. No rails, signals, blocks, collisions, acceleration or fuel. |
 | Wait conditions | Circuit, item count, empty, not empty, full, time, inactivity, at / not at station, specific destination full or not. "And" binds tighter than "or". Other types are never met, and the app names them. |
 | Interrupts | Checked when a train leaves a stop; their stops come before the schedule goes on. While such stops remain, only an interrupt that allows it cuts in. Wildcards take the first matching signal in the game's order and are written into the station name. |
-| Stops | Several stops may share a name: a train takes one with room, by priority, then distance. Train limit and priority can be fixed or come from the circuit (missing limit signal = 0). A stop sends its signals to the train, and can report the train's contents, its ID (1, 2…) and the number of trains. A disabled stop takes no trains. |
+| Stops | Several stops may share a name: a train takes one with room, by priority, then distance. Train limit and priority can be fixed or come from the circuit (missing limit signal = 0). A stop sends its signals to the train, and can report the train's contents, its ID (1, 2…) and the number of trains. A disabled stop takes no trains. A stop's name can be changed in its settings. |
 | Waiting for room | If every stop of the next name is full, the train stays where it is and tries again each tick. |
 | Inserters | Move items between a chest and a stopped wagon, once per swing: 26 ticks for fast, bulk and stack inserters, 50 long-handed, 72 basic, 76 burner. Hand size is the override, a "set stack size" signal, or 1 (bulk 2, stack 6). Enable conditions and filters apply. |
 | Chests | Start with their set contents; a blueprint's item requests fill them. Reset puts the contents back. |
 
-Not simulated: inserters between anything but a chest and a wagon, belts, fluids, fuel, passengers, and editing schedules in the app. Timing is an approximation, so compare ticks with the game with care.
+Not simulated: inserters between anything but a chest and a wagon, belts, fluids, fuel and passengers. Timing is an approximation, so compare ticks with the game with care.
 
 ## Comparing with the game
 
@@ -112,7 +117,7 @@ It also exercises the live bridge end to end against that headless game. It uses
 ```bash
 npm run game-test -- -t clock                    # only matching cases
 GAME_BLUEPRINT=my-circuit.txt npm run game-test  # also compare your own blueprint (GAME_TICKS=600 for longer)
-npm run showcase                                 # rewrite and rerun the rail dispatcher blueprint
+npm run showcase                                 # rewrite and rerun the rail dispatcher blueprints
 npm run game-data                                # regenerate item stats, wire reach and signal order after a game update
 ```
 
@@ -147,8 +152,9 @@ src/minigame/*                 Builder helper, examples, challenge levels
 src/core/live.ts, src/bridge/  live bridge messages and the browser's end of it
 factorio-mod/cnsim-bridge/     Factorio mod: the live bridge, as released
 factorio-mod/test-runner/      test commands the headless server adds to its copy of the mod
-src/minigame/showcase/         the rail dispatcher showcase: its circuit, positions and app entry
+src/minigame/showcase/         the rail dispatcher showcases: circuits, positions, lessons and app entries
 tools/factorio/                headless server, comparison, game data; icon and UDP relay served by Vite
+docs/handbook/                 the handbook: chapters, drawings, and the scripts that capture its pictures
 ```
 
 **Tick pipeline** (`SimulationWorld.step`):

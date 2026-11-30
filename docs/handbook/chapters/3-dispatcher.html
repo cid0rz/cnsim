@@ -1,0 +1,421 @@
+<h1 class="part">Rail dispatcher 2.0</h1>
+
+<h2>What the system does</h2>
+<p>A train logistics network made only of combinators. <b>Requesters</b> say how much of an item they want to keep. <b>Providers</b> offer what their chests hold. One <b>dispatcher</b> asks them all in turn over radar, keeps the best offer and the largest demand of every item, and sends one order at a time: <i>fetch 80 iron plates at A and take them to W</i>. A free <b>depot</b> accepts the order and its <b>train</b> carries it out, loading exactly that amount.</p>
+{{marked overview | The whole demo on the CNSim board, 10 seconds in: trains 1 and 2 travel to their providers (numbered markers on dashed lines), train 3 is loading at A
+providers: <b>Providers A to D</b>, each a siding with a stop, four chests and inserters.
+dispatcher: <b>The dispatcher:</b> nine rows of combinators and one radar.
+depots: <b>Three depots</b>, where empty trains wait and refuel.
+dump: <b>The dump</b>, which empties a train that comes home with cargo.
+requesters: <b>Requesters W to Z</b>.
+}}
+<h3>The demo</h3>
+<table>
+<thead><tr><th>Provider</th><th>Item</th><th>Has</th><th>Requester</th><th>Item</th><th>Wants</th></tr></thead>
+<tbody>
+<tr><td><b>A</b></td><td>iron plate</td><td>240</td><td><b>W</b></td><td>iron plate</td><td>120</td></tr>
+<tr><td><b>B</b></td><td>copper plate</td><td>200</td><td><b>X</b></td><td>copper plate</td><td>80</td></tr>
+<tr><td><b>C</b></td><td>steel plate</td><td>120</td><td><b>Y</b></td><td>steel plate</td><td>60</td></tr>
+<tr><td><b>D</b></td><td>iron gear wheel</td><td>240</td><td><b>Z</b></td><td>iron gear wheel</td><td>100</td></tr>
+</tbody>
+</table>
+<p>Three trains of one locomotive and four wagons. A trip carries at most 80 items (a setting), so W's 120 and Z's 100 take two trips each: six orders in all.</p>
+<details><summary>What the demo is made of</summary>{{table counts}}</details>
+
+<h2>The idea and its four rules</h2>
+{{diagram systemMap | Who talks to whom}}
+<table>
+<thead><tr><th>Rule</th><th>Meaning</th></tr></thead>
+<tbody>
+<tr><td><b>On the radio, green talks and red answers</b></td><td>The dispatcher puts polls, questions and orders on radar green. Stations reply on radar red.</td></tr>
+<tr><td><b>In a station, green is the status wire, red carries the job</b></td><td>Everything a station's parts need to know is on its green wire. Its memory feeds itself on red.</td></tr>
+<tr><td><b>The layout reads like a page</b></td><td>The dispatcher goes top to bottom, one step per row, each row left to right. A station goes from its radio to its stop.</td></tr>
+<tr><td><b>Names explain</b></td><td>CAPITALS mark the memories and main results. “Edit me” marks a setting. The lines under a name say what the part does.</td></tr>
+</tbody>
+</table>
+<p>The key to reading it all: a <b>station is a letter</b>. The letter is a virtual signal; its value says what is meant (1 for the provider of an order, 2 for the requester), and the train's schedule turns the letter into a stop name.</p>
+
+<h2>Run it in CNSim</h2>
+<ol class="steps">
+<li><b>Open it.</b> <code>./start.sh</code>, then <b>Examples</b>, scroll to <b>Showcases</b> and choose <b>Rail dispatcher 2.0 (learning demo)</b>.
+{{shot v2-examples | The showcases at the bottom of the Examples list}}</li>
+<li><b>Look around.</b> The board opens with ten named probes in the analyzer and seven lessons in the Test bench. Wheel to zoom, drag to pan, <kbd>F</kbd> to fit.
+{{shot v2-loaded | Freshly loaded, tick 0}}</li>
+<li><b>Run to the first order.</b> Press <b>Run</b> (or <kbd>Space</kbd>). At tick 146 the order is on the radio for one tick; at 149 train 3 leaves depot 1.
+{{shot v2-first-order | Tick 160: the spike in the “order” traces and the first train on its way}}</li>
+<li><b>Follow the trains.</b> Open the <b>Trains</b> tab.
+{{shot v2-trains | The Trains tab at tick 900}}</li>
+<li><b>Inspect one.</b> Click a train to read its schedule; double-click to edit it.
+{{shot v2-train-inspector | A waiting train in the inspector: cargo, current stop and interrupts}}</li>
+<li><b>Click any combinator.</b> Its name says what it does and the blue box in the inspector explains how.</li>
+</ol>
+
+<h2>One whole delivery</h2>
+<p>Everything below comes from one run of the simulator with the demo's settings. It takes about <b>7300 ticks</b>, two minutes at normal speed, until all four requesters are full and the three trains are home.</p>
+{{video clip-delivery 640 | Clip: the whole run, 24 ticks a frame. Watch the numbered markers: depots on the left, providers above, requesters below.}}
+<h3>Storyboard</h3>
+<div class="pair">
+{{shot story-160 | Tick 160: the first order is out; train 3 leaves depot 1 for A}}
+{{shot story-600 | Tick 600: train 3 loads at A while two more are on their way to B and C}}
+{{shot story-1150 | Tick 1150: train 3 leaves A with 80 iron plates}}
+{{shot story-1720 | Tick 1720: train 3 unloads at W}}
+{{shot story-2240 | Tick 2240: W holds 80; train 3 goes home}}
+{{shot story-3760 | Tick 3760: the second round, to Z and to W for the missing 40}}
+</div>
+<h3>Where the goods go</h3>
+{{chart requesters | Requesters fill up in steps as trains unload. Point at the chart for values.}}
+{{chart providers | Providers lose exactly what was ordered}}
+<h3>What the trains do</h3>
+{{chart trains | Each train's day. The letters and numbers on the blocks are stations; point at a block for details.}}
+<p>With three trains and six orders, the first three orders go out one cycle apart. The fourth has to wait until a train is home again, at tick 2730.</p>
+<h3>The six orders</h3>
+{{table orders}}
+<p>The depot bit is 1, 2 or 4 for depots 1, 2 and 3.</p>
+<h3>The first delivery, tick by tick</h3>
+<table>
+<thead><tr><th>Tick</th><th>What happens</th></tr></thead>
+<tbody>
+<tr><td>0</td><td>Everything is idle. The clock starts.</td></tr>
+<tr><td>7–63</td><td>Providers A, B, C and D are polled; their stock appears on the offer board.</td></tr>
+<tr><td>71–127</td><td>Requesters W, X, Y and Z are polled; what they miss appears on the demand board.</td></tr>
+<tr><td>138–139</td><td>The dispatcher asks which depots are free; all three answer.</td></tr>
+<tr><td>146</td><td><b>The order:</b> A = 1, W = 2, amount 80, depot bit 1. One tick.</td></tr>
+<tr><td>147–149</td><td>Depot 1, A and W recognise the order and store it. The depot puts A on its stop.</td></tr>
+<tr><td>149</td><td>Train 3 leaves depot 1 for <code>[A] Load</code>.</td></tr>
+<tr><td>573</td><td>It arrives at A. The inserters start loading.</td></tr>
+<tr><td>1096</td><td>80 plates aboard: A raises its white flag, sends W, and the train leaves.</td></tr>
+<tr><td>1696</td><td>It arrives at <code>[W] Drop</code> and is unloaded.</td></tr>
+<tr><td>2210</td><td>Empty: it goes home. W holds 80 plates.</td></tr>
+<tr><td>3034</td><td>The second order for W, for exactly the missing 40.</td></tr>
+<tr><td>4610</td><td>W holds 120 plates.</td></tr>
+</tbody>
+</table>
+{{table trips}}
+
+<h2>Run it in Factorio</h2>
+<p>The blueprint is <code>showcases/rail-dispatcher-2/demo.txt</code>, about 255 × 310 tiles. The automated test builds it on an empty surface and runs it with real trains in Factorio 2.1.24.</p>
+<ol class="steps">
+<li>Open a world in the map editor (<code>/editor</code>) with a large, flat, empty area. The blueprint takes its power from electric energy interfaces, which only the editor has.</li>
+<li>Import the string and place it with instant blueprint building on.</li>
+<li>If the trains are missing, place the blueprint again on the same spot: a train can only be built once its rails exist.</li>
+<li>If chests are empty, fill the providers as in the table above and put some nuclear fuel in the chest beside each depot. The <a href="#capture-the-game-pictures">capture command</a> does this for you.</li>
+<li>The trains belong to the group <code>CNSim dispatcher 2</code> and should be in automatic mode. Delivering everything takes about two minutes.</li>
+</ol>
+<div class="warn">All radars on a surface share one circuit channel: keep other radar-wired circuits, the 1.0 showcase included, off this surface. The demo has also been built by hand and has delivered in a real game.</div>
+{{ingame overview}}
+{{ingame delivery}}
+<p>A game does not always fetch the items in the simulator's order. Among equal priorities the item that has waited longest goes first, which depends on what happened before.</p>
+<h3>Watch it live in CNSim</h3>
+<ol class="steps">
+<li>With the <a href="#the-live-link-to-your-game">bridge mod set up</a>, load the demo from <b>Examples</b> and open the <b>Game</b> tab.</li>
+<li>Click <b>Send board and follow it</b> and place the blueprint as above (for one already built, <b>Follow it where it is built</b>).</li>
+<li>Probes plot the game's signals and the Trains tab lists the game's trains. To stop on the order, set a breakpoint on the <code>order sent</code> probe.
+{{shot live-following | CNSim following the demo in a headless Factorio}}</li>
+</ol>
+{{ingame follow}}
+
+<h2>The cycle and the radio</h2>
+<p>The dispatcher's clock runs a cycle of <b>152 ticks</b>: 16 ticks for each of the 8 stations, then 24 to decide. All of these follow from the station tables, so adding a station just makes the cycle 16 ticks longer.</p>
+{{diagram cycle | The cycle}}
+<h3>One polling turn</h3>
+<p>The dispatcher puts a station's letter on the radio with the signal <code>info</code>: letter = 1 polls a provider, letter = 2 a requester. Only the station with that letter answers, so the dispatcher knows whose reply it hears by when it arrives.</p>
+{{diagram pollSlot | The first turn: station A}}
+<h3>What travels over the air</h3>
+<table>
+<thead><tr><th>Wire</th><th>Signals</th><th>Meaning</th></tr></thead>
+<tbody>
+<tr><td rowspan="4"><b style="color:var(--green)">green</b></td><td>a letter = 1, <code>info</code></td><td>Poll of a provider</td></tr>
+<tr><td>a letter = 2, <code>info</code></td><td>Poll of a requester</td></tr>
+<tr><td><code>question mark</code></td><td>Which depots are free?</td></tr>
+<tr><td>provider = 1, requester = 2, <code>output</code>, <code>map marker</code>, <code>check</code></td><td>The order: who, how much, which depot</td></tr>
+<tr><td rowspan="2"><b style="color:var(--red)">red</b></td><td>items</td><td>A station's reply: stock or shortfall</td></tr>
+<tr><td><code>map marker</code></td><td>The bits of the free depots, added up</td></tr>
+</tbody>
+</table>
+
+<h2>The dispatcher</h2>
+<p>80 combinators: 7 settings, the clock's +1, 6 that only show what is going on, and 66 that do the work. Their number does not grow with more items or stations.</p>
+{{marked dispatcher | The dispatcher at tick 146, the moment of its first order
+tables: <b>Row 0: tables and times</b>
+clock: <b>Row 1: clock</b>
+poll: <b>Row 2: poll</b>
+offer board: <b>Row 3: offer board</b>
+demand board: <b>Row 4: demand board</b>
+choose the item: <b>Row 5: choose the item</b>
+find the stations: <b>Row 6: find the stations</b>
+amount: <b>Row 7: amount</b>
+order: <b>Row 8: order</b>
+}}
+{{video clip-dispatcher | Clip: the first cycle, one tick a frame. Watch the values fill the boards, then the choice move down to the order.}}
+
+<h3>Row 0: tables and times</h3>
+<p>Two constants give every station a <b>number</b>: A = 1 to D = 4 for providers, W = 1 to Z = 4 for requesters. Selectors count the lines, and arithmetic combinators work out the timetable: polling ends at 8 × 16 = 128, the depots are asked at 136, the order goes out at 144 and the cycle ends at 152. (These are values of the dispatcher's clock; they reach the radio two ticks later.)</p>
+{{row tables}}
+
+<h3>Row 1: clock</h3>
+<p>A decider that feeds itself counts up while <i>clock &lt; cycle length</i>. From the clock follow <b>whose turn it is</b> (clock / 16) and <b>how far into the turn</b> (clock % 16). Two lamps show polling and matching.</p>
+{{row clock}}
+
+<h3>Row 2: poll</h3>
+<p>A selector takes line number <i>turn</i> from a station table, which is one letter. When the tick within the turn reads 4 and 5 (board ticks 7 and 8 of the first turn) a decider puts it on the radio with <code>info</code>. The four combinators on the right are <b>views</b>: they show the two boards as plain amounts, for you to read.</p>
+{{row poll}}
+
+<h3>Rows 3 and 4: the offer board and the demand board</h3>
+<p>This is the cleverest part. For <b>every item at once</b> the board must remember the best station: highest priority, then largest amount. It does so with one number per item.</p>
+{{diagram entryBits | The packed entry}}
+<p>Because priority sits highest and the amount next, <b>the larger number is always the better station</b>. So keeping the best means keeping the maximum, which two deciders do for every item in parallel:</p>
+<table>
+<thead><tr><th>Combinator</th><th>Condition</th><th>Output</th></tr></thead>
+<tbody>
+<tr><td>new entry wins</td><td>Each red &gt; Each green</td><td>the new value</td></tr>
+<tr><td>the BOARD</td><td>Each green ≥ Each red, and Each green &gt; 0</td><td>the stored value</td></tr>
+<tr><td>wipe, at the start of a cycle</td><td>clock = 1</td><td>the board × −1, back onto the board</td></tr>
+</tbody>
+</table>
+<p>Both outputs share the board's green wire, which loops back to their inputs: that loop is the memory. Only one of the two passes a value for any item, so the sum on the wire is always exactly the larger one.</p>
+<h4>Offer board</h4>
+{{row offer board}}
+<h4>Demand board</h4>
+{{row demand board}}
+
+<h3>Row 5: choose the item</h3>
+<ol>
+<li>Keep the demands whose item somebody offers.</li>
+<li>If the <b>allow list</b> names anything, keep only those items. An empty list allows all.</li>
+<li>Once a cycle, each remaining item gains 1 in the <b>waiting times</b> memory.</li>
+<li>Score = priority × 1 048 576 + cycles waited, so priority always beats waiting.</li>
+<li>A selector takes the highest score: the <b>chosen item</b>. Its waiting time returns to 0 when its order leaves.</li>
+</ol>
+<p>In the first cycle all four items score the same, and the selector's tie follows the game's signal order, so iron plate goes first.</p>
+{{row choose the item}}
+
+<h3>Row 6: find the stations</h3>
+<p>The chosen item's entry is read from both boards. <code>AND 63</code> leaves the station number, and a decider finds the table line with that value: the station's letter. The requester's letter is doubled to 2, so that one signal set can name both stations.</p>
+{{row find the stations}}
+
+<h3>Row 7: amount</h3>
+<p>The smallest of four values: what is <b>offered</b> (240), what is <b>wanted</b> (120), what a <b>train holds</b> (stack size × 160 slots) and the <b>load limit</b> (80). Here the limit wins.</p>
+{{row amount}}
+
+<h3>Row 8: order</h3>
+<p>Each free depot answers with one bit, and the bits add up on the radio. One arithmetic trick picks exactly one of them:</p>
+{{diagram depotBits | Choosing a depot}}
+<p>When the clock reads 144, if there is an offer, a demand, a free depot and orders are on, <b>one decider</b> copies provider letter, requester letter, amount and depot bit to the radio with <code>check</code>. <i>VIEW: LAST ORDER</i> keeps a copy for you to read, and <i>Served</i> resets the item's waiting time.</p>
+{{row order}}
+{{ingame dispatcher}}
+
+<h2>The stations</h2>
+<p>Every station follows the same four steps: <b>listen → answer → remember → forget</b>. It answers only while free, remembers one job, and forgets it when the train has left. The memory is always the same pair: one decider <b>writes</b> the job when the station is free, and a second, <b>JOB MEMORY</b>, <b>holds</b> it by feeding itself.</p>
+{{diagram stationStates | The life of a job}}
+<p>Two lamps stand by every stop: the first is on while the station has a job, the second warns of a <a href="#when-something-goes-wrong">fault</a>.</p>
+
+<h3>Provider</h3>
+{{shot station-provider | Provider A at tick 850, loading: 80 ordered, 40 aboard, 40 still to load. Radio on the left, job memory in the middle, cargo counting above, inserters below.}}
+{{video clip-loading | Clip: A loads exactly 80. Watch “still to load” fall and the inserters stop one by one.}}
+<table>
+<thead><tr><th>Part</th><th>What it does</th></tr></thead>
+<tbody>
+<tr><td>polled?</td><td>My letter is 1 on the radio together with <code>info</code>: the poll is for me.</td></tr>
+<tr><td>answer the poll</td><td>If I have no job, put my stock (at least 10) on the radio.</td></tr>
+<tr><td>ordered?</td><td>The same test with <code>check</code>: the order is for me.</td></tr>
+<tr><td>hold the order one tick</td><td>The order is on the air for one tick; this copy arrives together with “ordered?”.</td></tr>
+<tr><td>take the job, JOB MEMORY</td><td>Remember the order.</td></tr>
+<tr><td>count the cargo</td><td>Add up what is in the train: <code>input</code>.</td></tr>
+<tr><td>still to load</td><td>Ordered amount minus cargo. Inserter 1 works while this is above 0, inserter 2 above 1, then 2 and 3.</td></tr>
+<tr><td>loading done?</td><td>Raise the white flag when the amount is aboard.</td></tr>
+<tr><td>send the train</td><td>Pick the requester's letter (value 2) out of the job and put it on the stop's red wire.</td></tr>
+</tbody>
+</table>
+<div class="tip-box"><b>Why the load is exact.</b> With four inserters all running until the amount is reached, a load of 50 would end at 52. Here the last items are loaded by fewer and fewer inserters, each moving one at a time.</div>
+{{station A 150}}
+{{ingame provider}}
+{{ingame loading}}
+
+<h3>Requester</h3>
+{{shot station-requester | Requester W at tick 1900, unloading its first 80 plates. The wanted amount (120) stands beside the radio; the lock is set.}}
+<p><i>What is missing</i> puts the chest contents times −1 on the same wire as the wanted amount: the wire sums them to the shortfall. An order sets a <b>lock</b>, so the station stays silent while its train is on the way. When a train has arrived and left, the lock clears. Its inserters always unload, and its stop sends nothing to the train.</p>
+{{station W 150}}
+{{ingame requester}}
+
+<h3>Depot</h3>
+<div class="pair">
+{{shot station-depot | Depot 1 at tick 147, the order just heard. The block runs north–south.}}
+<div>
+<p>A depot with a train and no job answers “which depots are free?” with <b>its bit</b>. An order carrying that bit is for this depot: it stores the order and puts the <b>provider's letter</b> on the stop's red wire. An inserter refuels the locomotive from the chest beside it.</p>
+<p>The “letters” constant is a filter: a stop must send a train exactly one signal, so only the station letter is let through.</p>
+</div>
+</div>
+{{station 1 148}}
+{{ingame depots}}
+
+<h3>Dump</h3>
+<p>A stop called <code>Dump</code> with chests and unload inserters, and no circuit at all. A train that comes home with cargo empties itself there.</p>
+{{shot station-dump 220 | The dump}}
+
+<h2>The train schedule</h2>
+<p>All trains share one schedule: one stop, <code>Depot</code>, and three interrupts. None of them names a station.</p>
+{{diagram schedule | The whole schedule}}
+<table>
+<thead><tr><th>Order</th><th>Interrupt</th><th>Applies when</th><th>Goes to</th><th>Leaves when</th></tr></thead>
+<tbody>
+<tr><td></td><td>the normal stop</td><td>always</td><td><code>Depot</code></td><td>a signal arrives, or it has cargo</td></tr>
+<tr><td>1</td><td>dump</td><td>at <code>Depot</code> with cargo</td><td><code>Dump</code></td><td>empty</td></tr>
+<tr><td>2</td><td>fetch</td><td>at <code>Depot</code> and the stop sends a signal</td><td><code>[signal] Load</code></td><td>a signal arrives</td></tr>
+<tr><td>3</td><td>deliver</td><td>cargo aboard and the stop sends a signal</td><td><code>[signal] Drop</code></td><td>empty</td></tr>
+</tbody>
+</table>
+<p><i>Signal</i> is the game's signal wildcard: whatever letter the stop sends becomes part of the next station's name. That is why a stop must send <b>exactly one letter</b>. The order of the interrupts matters, because only the first that applies is used.</p>
+
+<h2>When something goes wrong</h2>
+<table>
+<thead><tr><th>What happens</th><th>What the system does</th></tr></thead>
+<tbody>
+<tr><td>A provider runs dry while loading</td><td>After 60 seconds without progress it sends the train on with what it has.</td></tr>
+<tr><td>A provider gets a job but no train</td><td>Its fault lamp lights.</td></tr>
+<tr><td>A requester's train is not emptied, or takes too long</td><td>Its fault lamp lights after 2 minutes.</td></tr>
+<tr><td>A depot's train does not leave</td><td>Its fault lamp lights after 60 seconds.</td></tr>
+<tr><td>A train reaches a depot with cargo</td><td>It goes to the dump.</td></tr>
+<tr><td>No depot is free</td><td>No order. The item keeps waiting and gains priority over newer ones.</td></tr>
+</tbody>
+</table>
+<p>Each station's time limit is a constant labelled <i>fault after this many ticks</i>: 3600, and 7200 for requesters.</p>
+
+<h2>Seven lessons</h2>
+<p>Open <b>Test bench</b>, pick a lesson and <b>Step through</b> it, or press <b>Run test</b>. Each table below lists what the lesson injects and checks, with the result of running it for this handbook. The explanations in the “Why” column are stored with the lessons; the app does not show them.</p>
+<h3>Lesson 1: polling fills the two boards</h3>
+{{shot lesson-1 | Tick 135, pointing at a check: its combinator is outlined in blue and the matching trace is highlighted}}
+{{lesson 1}}
+<h3>Lesson 2: the first order</h3>
+{{shot lesson-2 | Tick 146: the order is on the radio}}
+{{lesson 2}}
+<h3>Lesson 3: the train loads exactly what was ordered</h3>
+{{shot lesson-3 | Tick 850 at provider A}}
+{{lesson 3}}
+<h3>Lesson 4: W ends up with the 120 plates it wants</h3>
+{{shot lesson-4 | Tick 4800 at requester W}}
+{{lesson 4}}
+<h3>Lesson 5: priority</h3>
+{{shot lesson-5 | Pointing at the stimulus (amber): 2 is added to Z's priority and Z is served first}}
+{{lesson 5}}
+<h3>Lesson 6: allow list</h3>
+{{shot lesson-6 | Copper is injected into the allow list, on both wires: one is counted, the other matched}}
+{{lesson 6}}
+<h3>Lesson 7: pause the orders</h3>
+{{shot lesson-7 | The “orders on” signal is cancelled until tick 400; the next cycle after that sends an order}}
+{{lesson 7}}
+
+<h2>Exercises</h2>
+<p>Load the demo again before each one, make the change <b>before</b> pressing Run, and guess the result first. The automated tests check the answers.</p>
+<h4>1. A larger wish</h4>
+<p>Set X to want 200 copper plates. How many trips does it take, and how large are they?</p>
+<details><summary>Answer</summary><p>Three: 80, 80 and 40. The load limit caps the first two.</p></details>
+<h4>2. Smaller trains</h4>
+<p>Set the load limit (row 7) to 40. What orders does W get?</p>
+<details><summary>Answer</summary><p>Three orders of 40.</p></details>
+<h4>3. Two providers of one item</h4>
+<p>Replace the gear wheels in D's four chests with 75 iron plates each. Who supplies W first, A or D?</p>
+<details><summary>Answer</summary><p>D: with the same priority the larger stock wins (300 against 240). Give A priority 2 on the offer row and A is chosen instead. Nobody supplies Z any more.</p></details>
+<h4>4. Break a provider</h4>
+<p>On A, set <i>fault after this many ticks</i> to 600. Run until a train at A holds some plates, pause, empty A's four chests and run on. What happens?</p>
+<details><summary>Answer</summary><p>Ten seconds after loading stops, A's fault lamp flashes, A raises the white flag, and the train leaves for W with what it has.</p></details>
+<h4>5. Add a requester</h4>
+<p>Copy the text of <code>showcases/rail-dispatcher-2/kit/requester.txt</code>, press <kbd>Ctrl</kbd>+<kbd>V</kbd> on the board and click an empty spot. Then change <i>my letter</i> to V, set the station name to <code>[virtual-signal=signal-V] Drop</code>, set <i>what to keep in stock</i> to 40 steel plates, add V = 5 to the requesters table (row 0) and V = 1 to the requester priorities (row 4). Reset and run.</p>
+<details><summary>Answer</summary><p>A train brings 40 steel plates to V. Nothing else in the dispatcher changed: the cycle is simply 16 ticks longer.</p></details>
+<h4>6. A train with leftovers (in the game)</h4>
+<p>Put a few items into a wagon of a train waiting at a depot. Where does it go?</p>
+<details><summary>Answer</summary><p>To the dump, where it is emptied, and back to a depot.</p></details>
+<h4>Think further</h4>
+<ul>
+<li>What would go wrong if stations answered polls while they already had a job?</li>
+<li>Why does the order need to last only one tick, and what would two ticks do to a depot?</li>
+<li>A requester with priority 3 wants more than the providers can ever deliver. What happens to the others?</li>
+</ul>
+
+<h2>Build your own layout</h2>
+<p>The kit in <code>showcases/rail-dispatcher-2/kit</code> has one blueprint per part. Each station comes with a straight piece of track, its stop, signals, circuit and power; they find each other by radar.</p>
+<table>
+<thead><tr><th>Blueprint</th><th>Size</th><th>After placing it</th></tr></thead>
+<tbody>
+<tr><td><code>dispatcher.txt</code></td><td>54 × 40</td><td>Fill the tables with your stations.</td></tr>
+<tr><td><code>provider.txt</code></td><td>47 × 16</td><td>Set <i>my letter</i>, rename the stop <code>[letter] Load</code>, add the letter to the providers table and priorities, fill the chests with <b>one</b> item.</td></tr>
+<tr><td><code>requester.txt</code></td><td>47 × 16</td><td>Set <i>my letter</i>, rename the stop <code>[letter] Drop</code>, set what to keep, add it to the requesters table and priorities.</td></tr>
+<tr><td><code>depot.txt</code></td><td>16 × 47</td><td>Give it a bit no other depot has (1, 2, 4, 8 …); it brings a train with the schedule. Add fuel.</td></tr>
+<tr><td><code>dump.txt</code></td><td>16 × 47</td><td>Nothing.</td></tr>
+</tbody>
+</table>
+<ul>
+<li>A letter names <b>one</b> station: do not use it for both a provider and a requester.</li>
+<li>The power interfaces exist only in the editor. In a normal game remove them and wire the substations to your grid.</li>
+<li>You build the track between the parts. Each stop stands to the right of the train that uses it.</li>
+<li>Each blueprint is tested to build completely on empty ground. A layout assembled by hand from the kit has been tried only in CNSim, with one added requester.</li>
+</ul>
+
+<h2>Reference</h2>
+<h3>Settings</h3>
+<table>
+<thead><tr><th>Setting</th><th>Where</th><th>In the demo</th></tr></thead>
+<tbody>
+<tr><td>Station letter = number</td><td>Dispatcher row 0</td><td>A–D = 1–4, W–Z = 1–4</td></tr>
+<tr><td>Priorities, 1 to 31</td><td>Rows 3 and 4</td><td>all 1</td></tr>
+<tr><td>Allow list</td><td>Row 5</td><td>empty</td></tr>
+<tr><td>Largest load per trip</td><td>Row 7</td><td>80</td></tr>
+<tr><td>Orders on</td><td>Row 8</td><td>on</td></tr>
+<tr><td>Wanted item and amount</td><td>Each requester</td><td>one item</td></tr>
+<tr><td>Time limit of the fault lamp</td><td>Each station</td><td>3600, requesters 7200</td></tr>
+</tbody>
+</table>
+<h3>Signals in a station</h3>
+<table>
+<thead><tr><th>Signal</th><th>Meaning</th></tr></thead>
+<tbody>
+<tr><td><code>exclamation mark</code>, <code>star</code></td><td>The poll, or the order, is for me</td></tr>
+<tr><td><code>output</code></td><td>The amount of my job</td></tr>
+<tr><td><code>input</code></td><td>Items in the train</td></tr>
+<tr><td><code>minus</code></td><td>Still to load</td></tr>
+<tr><td><code>white flag</code></td><td>Loading done, or train arrived</td></tr>
+<tr><td><code>lock</code></td><td>A requester is waiting for a train</td></tr>
+<tr><td><code>number sign</code></td><td>ID of the train at the stop</td></tr>
+<tr><td><code>hourglass</code>, <code>alert</code></td><td>Ticks without progress, and the limit</td></tr>
+<tr><td><code>recycle</code></td><td>The cargo one tick ago</td></tr>
+</tbody>
+</table>
+<h3>Signals in the dispatcher</h3>
+<table>
+<thead><tr><th>Signal</th><th>Meaning</th></tr></thead>
+<tbody>
+<tr><td><code>hourglass</code>, <code>clock</code>, <code>alarm</code></td><td>Clock, whose turn, tick within the turn</td></tr>
+<tr><td><code>left</code> and <code>right parenthesis</code>, <code>plus</code></td><td>Number of providers, requesters, both</td></tr>
+<tr><td><code>sun</code>, <code>clockwise arrow</code>, <code>moon</code>, <code>recycle</code></td><td>End of polling, depot question, order tick, cycle length</td></tr>
+<tr><td><code>snowflake</code></td><td>Requester index</td></tr>
+<tr><td><code>dot</code>, <code>comma</code></td><td>Provider number, requester number</td></tr>
+<tr><td><code>heart</code>, <code>minus</code></td><td>Offered and wanted amount</td></tr>
+<tr><td><code>stack size</code>, <code>full battery</code></td><td>Train capacity, load limit</td></tr>
+<tr><td><code>no entry</code>, <code>multiplication</code>, <code>green</code></td><td>Lines of the allow list, negated depot bits, orders on</td></tr>
+</tbody>
+</table>
+<h3>Limits</h3>
+<table>
+<thead><tr><th>Limit</th><th>Value</th></tr></thead>
+<tbody>
+<tr><td>Providers and requesters together</td><td>36 (letters and digits)</td></tr>
+<tr><td>Depots</td><td>31</td></tr>
+<tr><td>Amount per board entry</td><td>1 048 575</td></tr>
+<tr><td>Items per station</td><td>1</td></tr>
+<tr><td>Dispatchers per surface</td><td>1</td></tr>
+<tr><td>Fluids and quality</td><td>not handled</td></tr>
+</tbody>
+</table>
+
+<h2>Capture the game pictures</h2>
+<p>This handbook shows CNSim only, because pictures from the game contain Factorio's art, which belongs to Wube Software. For your own use you can build a <b>private copy</b> that also shows the demo in your game. A console command takes the pictures. It takes two to five minutes of game time: it waits for trains to reach provider A and requester W.</p>
+<div class="warn">The command <b>changes the demo</b>: it refills the provider chests, empties the requesters, adds fuel and switches the demo's trains to automatic. It also replaces the pictures an earlier run left in <code>script-output/cnsim-dispatcher2</code>. Use it in an editor test world. Like any console command it turns off achievements for that save.</div>
+<ol class="steps">
+<li>Build the demo as in <a href="#run-it-in-factorio">Run it in Factorio</a>.</li>
+<li>Press <kbd>`</kbd> to open the console, paste the line below and press <kbd>Enter</kbd>. If the game warns that commands disable achievements, send it once more. It is also in <code>docs/handbook/capture-in-game-2.txt</code>.
+{{command}}</li>
+<li>Leave the game running, unpaused, until it prints that it has finished. The pictures are in <code>script-output/cnsim-dispatcher2</code> in Factorio's user folder (<code>~/.factorio</code> on Linux).</li>
+<li>Build the private copy, which is written to <code>docs/private/cnsim-handbook.html</code>:<pre>node docs/handbook/build.mjs --game-pictures</pre></li>
+</ol>
+<div class="warn"><b>Keep the private copy to yourself.</b> It and its pictures are in <code>docs/private/</code>, which git ignores. Do not commit or publish them.</div>
+<h3>Optional: a recording by hand</h3>
+<p>The command cannot show a player at work. To include that, record the screen with CNSim and Factorio side by side: click <b>Send board and follow it</b>, place the blueprint, wait until the red <b>LIVE</b> badge appears and the first train leaves. Keep it under a minute, save it as <code>docs/private/ingame/follow.mp4</code> and build the private copy again.</p>

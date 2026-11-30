@@ -4,7 +4,7 @@ import { Assembler, GameLink, packets } from '../tools/factorio/link.js';
 import { isTrusted } from '../tools/factorio/bridge-plugin.js';
 import { SimulationWorld } from '../src/core/engine/simulation-world.js';
 import { Builder, V } from '../src/minigame/builder.js';
-import { GameFrame, frameFromGame } from '../src/core/live.js';
+import { GameFrame, LiveFrame, LiveStream, frameFromGame, renumberFrame } from '../src/core/live.js';
 import { getSignal } from '../src/core/types/signal.js';
 import { WireConnectorId as W } from '../src/core/graph/connector.js';
 
@@ -149,5 +149,135 @@ describe('live view', () => {
     expect(w.live).toBe(false);
     expect(w.currentTick).toBe(0);
     expect(getSignal(w.getNetworkSignals(lamp.id, W.CircuitRed), V('B'))).toBe(0);
+  });
+});
+
+describe('live trains', () => {
+  const frame: GameFrame = {
+    t: 'frame',
+    capture: 1,
+    tick: 10,
+    paused: false,
+    entities: [{ n: 1, connectors: [] }, { n: 2, connectors: [] }],
+    trains: {
+      anchor: 2,
+      list: [
+        {
+          id: 7,
+          state: 'wait_station',
+          moving: false,
+          manual: false,
+          at: 'A',
+          records: ['A', 'B'],
+          current: 2,
+          cars: [{ name: 'locomotive', x: 3, y: -1, o: 0.25, items: {} }, { name: 'cargo-wagon', x: -4, y: -1, o: 0.25, items: [['item', 'iron-plate', 'normal', 12]] }]
+        }
+      ]
+    }
+  };
+
+  function board() {
+    const w = new SimulationWorld();
+    w.loadBlueprintData({
+      version: 562949955256320,
+      entities: [
+        { entity_number: 4, name: 'constant-combinator', position: { x: 0.5, y: 0.5 } },
+        { entity_number: 9, name: 'train-stop', position: { x: 11, y: 5 } },
+        { entity_number: 12, name: 'locomotive', position: { x: 100, y: 100 } }
+      ]
+    });
+    return w;
+  }
+
+  it('places the trains from an entity of the board, whatever its numbers there', () => {
+    const w = board();
+    w.applyLiveFrame(renumberFrame(frameFromGame(frame), (n) => [4, 9][n - 1]));
+    const [train] = w.liveTrains!;
+    expect(train).toMatchObject({ id: 7, at: 'A', current: 1, records: ['A', 'B'] });
+    expect(train.cars[1]).toEqual({ name: 'cargo-wagon', x: 7, y: 4, orientation: 0.25, cargo: { 'item:iron-plate': 12 } });
+    // the blueprint's own cars make way for the game's
+    expect([...w.trains.carIds()]).toEqual([12]);
+    expect(w.trains.marks()).toMatchObject([{ ref: { live: 7 }, number: 7, moving: false, at: { x: 14, y: 4 } }]);
+  });
+
+  it('reads the empty lists of the game, and forgets the trains when the live view ends', () => {
+    const w = board();
+    w.applyLiveFrame(frameFromGame({ ...frame, trains: { anchor: 4, list: {} } }));
+    expect(w.liveTrains).toEqual([]);
+    w.resetSimulation();
+    expect(w.liveTrains).toBeUndefined();
+    // a mod that reports none leaves the blueprint's cars where they are
+    w.applyLiveFrame(frameFromGame({ ...frame, trains: undefined }));
+    expect(w.trains.carIds().size).toBe(0);
+  });
+});
+
+describe('frames that carry only what changed', () => {
+  const rows = (count: number): [any, string, string, number][] => [['virtual', 'signal-A', 'normal', count]];
+  const frame = (seq: number, over: Partial<GameFrame> = {}): GameFrame => ({ t: 'frame', capture: 3, seq, tick: 100 + seq, every: 1, paused: false, entities: {}, nets: [], ...over });
+  const first = frame(1, {
+    full: true,
+    nets: { '7': rows(1), '9': rows(5) },
+    entities: [
+      { n: 1, c: { '1': 7 }, output: rows(1) },
+      { n: 2, c: { '1': 7, '2': 9 }, disabled: true },
+      { n: 3, c: [] }
+    ]
+  });
+  const value = (tick: LiveFrame | 'resync', n: number, connector: number) =>
+    getSignal((tick as LiveFrame).entities.find((e) => e.id === n)!.connectors.get(connector)!, V('A'));
+
+  it('completes each tick from the one before', () => {
+    const stream = new LiveStream();
+    const one = stream.take(first);
+    expect([value(one, 1, 1), value(one, 2, 1), value(one, 2, 2)]).toEqual([1, 1, 5]);
+    // a network changes: every entity on it follows, although none was sent
+    const two = stream.take(frame(2, { nets: { '7': rows(2) } }));
+    expect([value(two, 1, 1), value(two, 2, 1), value(two, 2, 2)]).toEqual([2, 2, 5]);
+    // the tick before keeps what it had
+    expect(value(one, 1, 1)).toBe(1);
+    // an entity changes: it moves to another network and is no longer disabled
+    const three = stream.take(frame(3, { entities: [{ n: 2, c: { '1': 9 }, disabled: false }] }));
+    expect(value(three, 2, 1)).toBe(5);
+    expect((three as LiveFrame).entities.find((e) => e.id === 2)).toMatchObject({ disabled: false });
+    expect((three as LiveFrame).entities).toHaveLength(3);
+    // nothing changes: the tick still counts
+    expect(stream.take(frame(4))).toMatchObject({ tick: 104 });
+    expect(stream.missed).toBe(0);
+  });
+
+  it('asks for a full frame after losing one, and counts the ticks that went', () => {
+    const stream = new LiveStream();
+    expect(stream.take(frame(2))).toBe('resync'); // nothing to build on yet
+    stream.take(first);
+    expect(stream.take(frame(3))).toBe('resync');
+    expect(stream.take(frame(4))).toBe('resync');
+    const again = stream.take(frame(5, { full: true, nets: { '7': rows(8) }, entities: [{ n: 1, c: { '1': 7 } }] }));
+    expect(value(again, 1, 1)).toBe(8);
+    expect((again as LiveFrame).entities).toHaveLength(1);
+    expect(stream.missed).toBe(3); // ticks 102 to 104
+    // another watch starts afresh
+    stream.take({ ...first, capture: 4 });
+    expect(stream.missed).toBe(0);
+  });
+
+  it('knows how often a large circuit or an older mod reports', () => {
+    const large = new LiveStream();
+    large.take({ ...first, every: 3 });
+    large.take(frame(2, { tick: 104, every: 3 }));
+    expect([large.every, large.missed]).toEqual([3, 0]);
+    const old = new LiveStream();
+    const plain = (tick: number): GameFrame => ({ t: 'frame', capture: 1, tick, paused: false, entities: [{ n: 1, connectors: { '1': rows(tick) } }] });
+    old.take(plain(10));
+    expect(value(old.take(plain(14)), 1, 1)).toBe(14);
+    expect([old.every, old.missed]).toEqual([4, 0]);
+  });
+
+  it('keeps the trains until the game reports a change', () => {
+    const stream = new LiveStream();
+    const trains = { anchor: 1, list: [{ id: 2, state: 'wait_station', moving: false, manual: false, records: {}, cars: {} }] };
+    stream.take({ ...first, trains });
+    expect((stream.take(frame(2)) as LiveFrame).trains?.list.map((t) => t.id)).toEqual([2]);
+    expect((stream.take(frame(3, { trains: { anchor: 1, list: {} } })) as LiveFrame).trains?.list).toEqual([]);
   });
 });
