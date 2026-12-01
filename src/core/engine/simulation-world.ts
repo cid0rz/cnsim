@@ -4,6 +4,7 @@ import { Radar } from '../entities/passive.js';
 import { WireNetworkGraph, WireConnection, makeNodeKey, parseNodeKey } from '../graph/wire-network.js';
 import { WireColor, connectorColor } from '../graph/connector.js';
 import { decodeBlueprintString, encodeBlueprintString, extractBlueprints } from '../blueprint/decoder.js';
+import { checkParts } from '../unpack.js';
 import { BlueprintData, importBlueprint, exportBlueprint, ExportOptions } from '../blueprint/serialize.js';
 import { SignalID, SignalMap, createSignalMap, cloneSignalMap, getSignal, addSignals, normalizeSignal } from '../types/signal.js';
 import { Comparator, evaluateComparator } from '../math/conditions.js';
@@ -517,6 +518,7 @@ export class SimulationWorld {
     const choices = extractBlueprints(decodeBlueprintString(blueprintStr));
     if (choices.length === 0) throw new Error('No blueprint found in the string.');
     const choice = choices[Math.min(index, choices.length - 1)];
+    checkParts(choice.data, 'blueprint');
     const warnings = this.loadBlueprintData(choice.data);
     this.bench = createBench();
     this.resetSimulation();

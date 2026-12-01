@@ -12,6 +12,10 @@ export default defineConfig({
   server: {
     port: 3000,
     // this computer only (`vite preview` follows): the dev server hands out any file of the project
-    host: 'localhost'
-  }
+    host: 'localhost',
+    // and only to the app itself: by default Vite lets every page on localhost, whatever its port,
+    // read what it serves
+    cors: false
+  },
+  preview: { cors: false }
 });

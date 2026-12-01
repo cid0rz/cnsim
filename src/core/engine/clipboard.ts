@@ -3,6 +3,7 @@ import { BaseEntity } from '../entities/base-entity.js';
 import { StorageChest } from '../entities/storage-chest.js';
 import { BlueprintData, exportBlueprint, importBlueprint } from '../blueprint/serialize.js';
 import { decodeBlueprintString, encodeBlueprintString, extractBlueprints } from '../blueprint/decoder.js';
+import { TooLargeError, checkParts } from '../unpack.js';
 import { bounds, footprintFor } from '../geometry.js';
 import { normalizeSignal } from '../types/signal.js';
 
@@ -34,15 +35,20 @@ export function clipToString(clip: Clip): string {
   return encodeBlueprintString({ blueprint: clip.bp });
 }
 
-/** Parses blueprint text (string, JSON or book) into a clip; null when it is not a blueprint. */
+/**
+ * Parses blueprint text (string, JSON or book) into a clip; null when it is not a blueprint. Throws
+ * TooLargeError for one that holds too much.
+ */
 export function clipFromText(text: string): Clip | null {
   const t = text.trim();
   if (t.length < 20) return null;
   try {
     const choices = extractBlueprints(decodeBlueprintString(t));
     const data = choices[0]?.data;
+    checkParts(data, 'blueprint');
     return data?.entities?.length ? { bp: data } : null;
-  } catch {
+  } catch (e) {
+    if (e instanceof TooLargeError) throw e;
     return null;
   }
 }

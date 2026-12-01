@@ -20,7 +20,7 @@ import { PALETTE } from './core/entities/factory.js';
 import { EntityIcon } from './ui/components/EntityIcon.js';
 import { EntityPalette } from './ui/components/EntityPalette.js';
 import { catalogEntry } from './core/entity-catalog.js';
-import { encodeShare, shareFromHash, SHARE_PREFIX } from './core/share.js';
+import { encodeShare, linkProblem, shareFromHash, SHARE_PREFIX } from './core/share.js';
 import { longWires, longWireWarning } from './core/wire-reach.js';
 import { LongWireNotice } from './ui/components/LongWireNotice.js';
 import { Clip, copySelection, clipToString, clipFromText, rotateGroup } from './core/engine/clipboard.js';
@@ -251,12 +251,14 @@ export const App: React.FC = () => {
     rerender();
   };
   /** A share link pasted into the address bar of the open app. */
-  const openShared = (shared: string | null) => {
+  const openShared = (hash: string) => {
+    let shared: string | null;
     try {
+      shared = shareFromHash(hash);
       if (shared === null) throw new Error('unreadable link');
       openBoard(new SimulationWorld(), shared);
-    } catch {
-      return showToast('The share link is damaged or incomplete, so it was not opened.', 'warn');
+    } catch (e) {
+      return showToast(linkProblem(e), 'warn');
     }
     const mine = currentBoard();
     if (hasContent(mine)) {
@@ -277,9 +279,9 @@ export const App: React.FC = () => {
   useEffect(() => {
     const onHash = () => {
       if (!window.location.hash.startsWith(SHARE_PREFIX)) return;
-      const shared = shareFromHash(window.location.hash);
+      const hash = window.location.hash;
       forgetLink();
-      openShared(shared);
+      openShared(hash);
     };
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
@@ -749,7 +751,13 @@ export const App: React.FC = () => {
       if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
       if (editingId !== null || bpOpen || boardsOpen) return;
       const text = e.clipboardData?.getData('text') ?? '';
-      const fromText = text ? clipFromText(text) : null;
+      let fromText: Clip | null = null;
+      try {
+        fromText = text ? clipFromText(text) : null;
+      } catch (problem) {
+        e.preventDefault();
+        return showToast((problem as Error).message, 'warn');
+      }
       e.preventDefault();
       startPaste(fromText ?? clip);
     };
@@ -847,7 +855,12 @@ export const App: React.FC = () => {
         </button>
         <button
           onClick={() => {
-            const url = `${window.location.origin}${window.location.pathname}${SHARE_PREFIX}${encodeShare(currentBoard(''))}`;
+            let url: string;
+            try {
+              url = `${window.location.origin}${window.location.pathname}${SHARE_PREFIX}${encodeShare(currentBoard(''))}`;
+            } catch (e) {
+              return showToast(`${(e as Error).message} Download it as a file instead (Boards).`, 'warn');
+            }
             navigator.clipboard?.writeText(url).then(
               () => showToast(url.length > 8000 ? `Link copied (${url.length} chars — very long, some apps may cut it)` : 'Share link copied: it contains the whole board'),
               () => showToast('Could not access the clipboard', 'warn')

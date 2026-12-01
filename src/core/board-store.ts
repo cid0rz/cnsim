@@ -4,7 +4,7 @@
  */
 import { SimulationWorld } from './engine/simulation-world.js';
 import { Board, hasContent, openBoard } from './board.js';
-import { shareFromHash, SHARE_PREFIX } from './share.js';
+import { linkProblem, shareFromHash, SHARE_PREFIX } from './share.js';
 
 export const BOARD_KEY = 'cnsim.board.v2';
 export const SAVES_KEY = 'cnsim.saves.v1';
@@ -148,9 +148,9 @@ export function startBoard(world: SimulationWorld, store: Store, hash: string, n
   }
 
   if (hash.startsWith(SHARE_PREFIX)) {
-    const shared = shareFromHash(hash);
     const mine = own && saved !== null && hasContent(saved) ? saved : undefined;
     try {
+      const shared = shareFromHash(hash);
       if (shared === null) throw new Error('unreadable link');
       // the sender's name for it must not make saving write over a board of the same name here
       const board: Board = { probes: openBoard(world, shared).probes };
@@ -165,8 +165,8 @@ export function startBoard(world: SimulationWorld, store: Store, hash: string, n
         return { board, replaced: mine, notices, autosave };
       }
       return { board, notices, autosave };
-    } catch {
-      notices.push('The share link is damaged or incomplete, so it was not opened.');
+    } catch (e) {
+      notices.push(linkProblem(e));
     }
   }
 

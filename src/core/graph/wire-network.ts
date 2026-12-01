@@ -35,12 +35,21 @@ export class CircuitNetwork {
   }
 }
 
+/** The same for a wire whichever of its ends is named first. */
+function wireKey(aEntity: number, aConn: number, bEntity: number, bConn: number, color: WireColor): string {
+  const a = makeNodeKey(aEntity, aConn);
+  const b = makeNodeKey(bEntity, bConn);
+  return a < b ? `${color}|${a}|${b}` : `${color}|${b}|${a}`;
+}
+
 /**
  * Maintains wires and derives circuit networks (connected components per colour).
  * `extraLinks` lets the world inject virtual connections (e.g. radar wireless channels).
  */
 export class WireNetworkGraph {
   private wires: Map<string, WireConnection> = new Map();
+  /** The wires again by what they join: looking through them all would make loading a board quadratic. */
+  private byEnds: Map<string, WireConnection> = new Map();
   private nextWireId = 1;
   private networks: Map<number, CircuitNetwork> = new Map();
   private nodeToNetwork: Map<string, CircuitNetwork> = new Map();
@@ -61,16 +70,7 @@ export class WireNetworkGraph {
     bConn: number,
     color: WireColor
   ): WireConnection | undefined {
-    for (const w of this.wires.values()) {
-      if (w.color !== color) continue;
-      if (
-        (w.fromEntityId === aEntity && w.fromConnectorId === aConn && w.toEntityId === bEntity && w.toConnectorId === bConn) ||
-        (w.fromEntityId === bEntity && w.fromConnectorId === bConn && w.toEntityId === aEntity && w.toConnectorId === aConn)
-      ) {
-        return w;
-      }
-    }
-    return undefined;
+    return this.byEnds.get(wireKey(aEntity, aConn, bEntity, bConn, color));
   }
 
   public addWire(
@@ -91,23 +91,28 @@ export class WireNetworkGraph {
       color
     };
     this.wires.set(wire.id, wire);
+    this.byEnds.set(wireKey(fromEntityId, fromConnectorId, toEntityId, toConnectorId, color), wire);
     this.dirty = true;
     return wire;
   }
 
   public removeWire(wireId: string): boolean {
-    const deleted = this.wires.delete(wireId);
-    if (deleted) this.dirty = true;
-    return deleted;
+    const wire = this.wires.get(wireId);
+    if (!wire) return false;
+    this.forget(wire);
+    return true;
   }
 
   public removeWiresForEntity(entityId: number): void {
-    for (const [id, w] of this.wires) {
-      if (w.fromEntityId === entityId || w.toEntityId === entityId) {
-        this.wires.delete(id);
-        this.dirty = true;
-      }
+    for (const w of this.wires.values()) {
+      if (w.fromEntityId === entityId || w.toEntityId === entityId) this.forget(w);
     }
+  }
+
+  private forget(w: WireConnection): void {
+    this.wires.delete(w.id);
+    this.byEnds.delete(wireKey(w.fromEntityId, w.fromConnectorId, w.toEntityId, w.toConnectorId, w.color));
+    this.dirty = true;
   }
 
   public getAllWires(): WireConnection[] {
@@ -198,6 +203,7 @@ export class WireNetworkGraph {
 
   public clear(): void {
     this.wires.clear();
+    this.byEnds.clear();
     this.networks.clear();
     this.nodeToNetwork.clear();
     this.dirty = true;

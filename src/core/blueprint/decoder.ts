@@ -1,4 +1,5 @@
-import { deflate, inflate } from 'pako';
+import { deflate } from 'pako';
+import { MAX_UNPACKED, tooManyBytes, unpack } from '../unpack.js';
 import type { BlueprintData } from './serialize.js';
 
 export interface BlueprintRoot {
@@ -26,7 +27,10 @@ function base64ToUint8Array(base64: string): Uint8Array {
 /** Decodes a Factorio blueprint string ('0' + base64(zlib(json))) or raw JSON. */
 export function decodeBlueprintString(blueprintString: string): BlueprintRoot {
   const trimmed = blueprintString.trim();
-  if (trimmed.startsWith('{')) return JSON.parse(trimmed) as BlueprintRoot;
+  if (trimmed.startsWith('{')) {
+    if (trimmed.length > MAX_UNPACKED) throw tooManyBytes('blueprint');
+    return JSON.parse(trimmed) as BlueprintRoot;
+  }
   const compact = trimmed.replace(/\s+/g, '');
   if (!compact.startsWith('0')) throw new Error('Unsupported blueprint string version (expected it to start with "0").');
   let bytes: Uint8Array;
@@ -35,7 +39,7 @@ export function decodeBlueprintString(blueprintString: string): BlueprintRoot {
   } catch {
     throw new Error('Blueprint string is not valid base64.');
   }
-  const json = new TextDecoder().decode(inflate(bytes));
+  const json = new TextDecoder().decode(unpack(bytes, 'blueprint'));
   return JSON.parse(json) as BlueprintRoot;
 }
 
