@@ -86,7 +86,7 @@
 <h3>Who may talk to it</h3>
 <p>The two relay addresses answer only a browser on this computer that is showing the app itself: loopback address, local host name, same origin. The game accepts a short fixed list of requests and never runs code it receives. The development server and the release server listen on <code>localhost</code> only, and let no other web page, on this computer or elsewhere, read what they serve.</p>
 <h3>Versions</h3>
-<p>The app and the mod have their own version numbers. The app is built for one mod version and the Game tab says when the game has another; the messages between them only grow, so an older mod still works with what it knows. <code>RELEASING.md</code> in the repository has the rules and the release steps.
+<p>The app and the mod share one version number and are released together. The app is built for the mod of its own version, and the Game tab says when the game has another one; the messages between them only grow, so an older mod still works with what it knows. <code>RELEASING.md</code> in the repository has the rules and the release steps.</p>
 <h3>Finding the board in the game</h3>
 <p><code>follow.lua</code> takes the app's blueprint and searches the surfaces for the entities that tell one circuit from another (combinators, constants, lamps, displays, speakers, switches, stops and radars). It starts from the rarest names, tries the eight placings, scores a sample first and then all, and needs at least half to be there.</p>
 {{diagram placings | The eight ways a blueprint can lie}}
@@ -96,14 +96,15 @@
 <li>remembers what stands at each place and which network each pin is on, and looks again at one 120th of them every tick;</li>
 <li>reads each network once, however many pins share it;</li>
 <li>asks nothing about poles and radars beyond their network;</li>
-<li>builds and sends a row only when it changed, and reads constants again only when their wires change or every tenth frame.</li>
+<li>builds and sends a row only when it changed, and reads constants again only when their wires change or every tenth frame;</li>
+<li>does that once per tick however many players watch: each player's own game then sends the same frame to the app beside it.</li>
 </ul>
 {{diagram costChart | What watching costs, measured on the 2.0 demo with about 440 wired entities}}
 <p>The first frame is about 61 kB and later ones average 2.4 kB. The app (<code>LiveStream</code>) puts the whole tick back together; if a frame number is missing it asks for a full frame again.</p>
 
 <h2>How it is verified</h2>
 <h3>Unit tests</h3>
-<p><code>npm test</code> runs vitest over the engine and the content: combinator behaviour, blueprints and saved boards, wire reach, trains, probes and test bench, the live protocol and relay, the mod's rules against a stand-in game, every challenge's reference solution, and both showcases delivering in the simulator.</p>
+<p><code>npm test</code> runs vitest over the engine and the content: combinator behaviour, blueprints and saved boards, wire reach, trains, probes and test bench, the live protocol and relay, the mod's rules against a stand-in game, every challenge's reference solution, both showcases delivering in the simulator, the release server and the release packaging.</p>
 <h3>Against the game</h3>
 <p><code>npm run game-test</code> starts a private headless Factorio in <code>.game-test/</code>, bound to this computer, with a copy of the mod and extra test commands (<code>factorio-mod/test-runner</code>). Your saves and mods are not touched. It checks:</p>
 <ul>
@@ -125,6 +126,8 @@ GAME_BLUEPRINT=my-circuit.txt npm run game-test  # compare your own blueprint</p
   blueprint/                   string ⇄ JSON ⇄ entities
   trains/                      schedules, trains and inserters
   board.ts board-store.ts      saved boards
+  share.ts unpack.ts           share links, size limits
+  version.ts                   app version and the mod it expects
   live.ts probes.ts pacer.ts   live frames, probes, real-time speed
 src/renderer/ src/debugger/    board canvas, logic analyzer
 src/ui/components/             panels and dialogs

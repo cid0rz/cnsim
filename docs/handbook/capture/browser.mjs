@@ -2,8 +2,10 @@
  * A private headless Chromium showing the app, for the handbook's pictures. It has its own empty
  * profile, so nothing saved in anyone's browser is read or changed.
  *
- * The game's icons are kept from the page, which then draws text badges: the pictures are published
- * with the project, and the art belongs to Wube Software.
+ * The pictures show the app as someone with Factorio sees it, with the game's icons, which the app's
+ * server reads from the installed game. The art belongs to Wube Software; it may be shown in the
+ * documentation, never shipped with the program (see NOTICE.md). Without icons no picture is taken,
+ * so that one set of pictures does not end up half and half.
  */
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -67,12 +69,12 @@ export async function openApp({ url = 'http://localhost:3000', work }) {
   let id = 0;
   const pending = new Map();
   const errors = [];
-  /** Game art that reached the page all the same. */
-  const art = [];
+  /** The game's icons the page has received. */
+  const icons = [];
   socket.onmessage = (m) => {
     const d = JSON.parse(m.data);
     if (d.method === 'Runtime.exceptionThrown') errors.push(d.params.exceptionDetails.exception?.description ?? d.params.exceptionDetails.text);
-    if (d.method === 'Network.responseReceived' && /\/factorio\//.test(d.params.response.url) && d.params.response.status === 200) art.push(d.params.response.url);
+    if (d.method === 'Network.responseReceived' && /\/factorio\//.test(d.params.response.url) && d.params.response.status === 200) icons.push(d.params.response.url);
     // a confirm() would stop everything: the answer is yes, this board is a throwaway
     if (d.method === 'Page.javascriptDialogOpening') send('Page.handleJavaScriptDialog', { accept: true });
     pending.get(d.id)?.(d);
@@ -82,7 +84,6 @@ export async function openApp({ url = 'http://localhost:3000', work }) {
   await send('Page.enable');
   await send('Runtime.enable');
   await send('Network.enable');
-  await send('Network.setBlockedURLs', { urls: ['*/factorio/*'] });
 
   const app = {
     errors,
@@ -163,7 +164,7 @@ export async function openApp({ url = 'http://localhost:3000', work }) {
     },
     /** A screenshot of the page or part of it, as WebP (or PNG, by the file's name). */
     async shot(file, clip, quality = 86) {
-      if (art.length) throw new Error(`game art reached the page, no picture taken: ${art[0]}`);
+      if (!icons.length) throw new Error("the app is not showing the game's icons: install Factorio, or point cnsim.config.json at it, then restart the app");
       const params = { format: file.endsWith('.png') ? 'png' : 'webp' };
       if (params.format === 'webp') params.quality = quality;
       if (clip) params.clip = { ...clip, scale: 1 };

@@ -7,7 +7,7 @@ dist/
 factorio-assets/
 public/factorio/
 
-# your own copies with Factorio art in them: screenshots of the game, or of the app showing its icons
+# local files kept out of the repository (backups, private copies)
 docs/private/
 
 # this computer's settings (see cnsim.config.example.json)

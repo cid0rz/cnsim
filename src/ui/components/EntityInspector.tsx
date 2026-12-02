@@ -22,6 +22,8 @@ interface Props {
   /** The game's train picked on the board, in the live view. */
   liveTrain: number | null;
   tick: number;
+  /** Bring the entity to the middle of the board. */
+  onShow?: (entityId: number) => void;
   /** Without a signal the whole pin is plotted. */
   onProbe: (entityId: number, connectorId: number, signal: SignalID | undefined, mode: 'network' | 'output') => void;
   /** Plot a state of the entity that follows the circuit (lit, enabled...). */
@@ -60,7 +62,7 @@ const SignalTable: React.FC<{ signals: SignalMap; onProbe?: (s: SignalID) => voi
   );
 };
 
-export const EntityInspector: React.FC<Props> = ({ world, entityId, liveTrain, tick, onProbe, onProbeStatus, onEdit, onRotate, onDelete, onStimulus, onCheck }) => {
+export const EntityInspector: React.FC<Props> = ({ world, entityId, liveTrain, tick, onShow, onProbe, onProbeStatus, onEdit, onRotate, onDelete, onStimulus, onCheck }) => {
   const entity: BaseEntity | undefined = entityId !== null ? world.getEntity(entityId) : undefined;
   const inGame = world.liveTrains?.find((t) => t.id === liveTrain);
   if (!entity && inGame) {
@@ -98,7 +100,13 @@ export const EntityInspector: React.FC<Props> = ({ world, entityId, liveTrain, t
             <div className="font-semibold text-sm truncate">{prettyName(entity)}</div>
             {entity.customName && <div className="text-[11px] text-amber-300 truncate">{entity.customName}</div>}
             <div className="text-[10px] text-zinc-500 font-mono">
-              pos ({entity.position.x}, {entity.position.y}) · dir {entity.direction}
+              <button
+                onClick={() => onShow?.(entity.id)}
+                title="Show it in the middle of the board"
+                className="hover:text-amber-300 underline decoration-dotted underline-offset-2"
+              >
+                pos ({entity.position.x}, {entity.position.y}) · dir {entity.direction}
+              </button>
               {entity.locked && (
                 <span className="ml-1 text-amber-400">
                   <Lock className="inline w-3 h-3" /> fixture

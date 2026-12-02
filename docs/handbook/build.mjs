@@ -5,12 +5,12 @@
  *   node docs/handbook/build.mjs          build docs/cnsim-handbook.html from the chapters
  *   node docs/handbook/build.mjs --data   first run the simulator again for the numbers it quotes
  *   node docs/handbook/build.mjs --game-pictures
- *                                         build a private copy that includes pictures of your game
+ *                                         first take the game pictures again from Factorio's
+ *                                         script-output (after capture-in-game-2.txt has been run there)
  *
- * Pictures come from docs/handbook/img (see capture/): the app, without the game's art, so that they
- * can be published. Pictures of a real game show Factorio's art, which belongs to Wube Software.
- * They go into the private copy only (all of it under docs/private/, which git ignores), taken from Factorio's
- * script-output once capture-in-game-2.txt has been run there.
+ * Pictures of the app come from docs/handbook/img (see capture/), pictures of the game from
+ * docs/handbook/ingame. Both show Factorio's art, which belongs to Wube Software and may be shown in
+ * the documentation but is never shipped with the program (see NOTICE.md).
  */
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -21,8 +21,8 @@ import * as dg from './diagrams.mjs';
 
 const dir = path.dirname(fileURLToPath(import.meta.url));
 const project = path.join(dir, '../..');
-const PRIVATE = process.argv.includes('--game-pictures');
-const OUT = path.join(project, PRIVATE ? 'docs/private/cnsim-handbook.html' : 'docs/cnsim-handbook.html');
+const REFRESH = process.argv.includes('--game-pictures');
+const OUT = path.join(project, 'docs/cnsim-handbook.html');
 
 if (process.argv.includes('--data')) execFileSync('npx', ['vitest', 'run', '--config', 'docs/handbook/capture/vitest.config.mjs'], { cwd: project, stdio: 'inherit' });
 
@@ -178,13 +178,13 @@ function lesson(n) {
 
 // ---------------------------------------------------------------- pictures from the game
 
-/** Where the private copy keeps what it took from your game: nothing here is ever committed. */
-const GAME = path.join(project, 'docs/private/ingame');
+/** The pictures and clips taken from the game. */
+const GAME = path.join(dir, 'ingame');
 
 function fromGame() {
   const from = process.env.CNSIM_CAPTURE ?? path.join(os.homedir(), '.factorio/script-output/cnsim-dispatcher2');
   const kept = GAME;
-  if (fs.existsSync(`${from}/overview.jpg`)) {
+  if (REFRESH && fs.existsSync(`${from}/overview.jpg`)) {
     fs.mkdirSync(kept, { recursive: true });
     for (const n of ['overview', 'dispatcher', 'provider', 'requester', 'depots']) {
       if (fs.existsSync(`${from}/${n}.jpg`)) execFileSync('magick', [`${from}/${n}.jpg`, '-resize', '1800x1800>', '-quality', '82', `${kept}/${n}.webp`]);
@@ -201,7 +201,6 @@ function fromGame() {
 }
 
 function ingame(what) {
-  if (!PRIVATE) return '';
   // a screen recording made by hand goes into the same folder
   const kept = fromGame() ?? GAME;
   const CAPTIONS = {
@@ -328,10 +327,10 @@ ${css}</style></head>
 <main id="top">
 <header class="cover"><p class="eyebrow">Factorio 2.x circuit network simulator</p><h1>CNSim handbook</h1>
 <p class="lead">What the simulator does, how it is built, and a train logistics system explained tick by tick.</p>
-<p class="meta">${today} · checked against Factorio 2.1.24 with Space Age · bridge mod ${version}</p>${figure(hero, 'CNSim with the rail dispatcher 2.0 demo: three trains on their way, probes plotting below')}</header>
+<p class="meta">${today} · checked against Factorio 2.1.24 with Space Age · CNSim and bridge mod ${version}</p>${figure(hero, 'CNSim with the rail dispatcher 2.0 demo: three trains on their way, probes plotting below')}</header>
 ${body}
 <footer>CNSim is an unofficial fan project, not affiliated with Wube Software. MIT licence for CNSim's own work. Factorio, its names, art and data belong to Wube Software Ltd.; ${
-  PRIVATE ? '<b>this private copy has pictures with their art in it: do not publish it.</b>' : 'the pictures here show CNSim with text badges in place of the game’s icons.'
+  'the pictures and clips here that show the game and its icons contain that art.'
 }</footer>
 </main>
 <div id="light" hidden><img alt=""><button type="button" aria-label="Close">✕</button></div>

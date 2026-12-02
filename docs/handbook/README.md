@@ -10,6 +10,7 @@
 | `build.mjs` | Puts it together; `--data` first reruns the simulator |
 | `data/` | Numbers from a simulator run (`capture/data.capture.ts`) |
 | `img/` | Screenshots and clips of the app |
+| `ingame/` | Pictures and clips of the game |
 | `capture-in-game-2.txt` | Console command that photographs the demo in Factorio (source: `capture/ingame.lua`) |
 
 Taking the pictures again needs Chromium and ffmpeg, the app running (`npm run dev`) and:
@@ -20,14 +21,14 @@ node docs/handbook/capture/shoot.mjs
 
 The live view pictures (`capture/live.mjs`) need an app whose relay talks to a game with the demo built; the script explains.
 
-## No game art in what is published
+## Game art in the documentation
 
-Factorio's icons and graphics belong to Wube Software and are not part of this project. The capture scripts keep the icons from the page, which draws text badges instead, and stop if one gets through. Do not add screenshots of the game, or of the app showing its icons.
+Factorio's icons and graphics belong to Wube Software. They may be shown in guides and documentation (screenshots and videos), and are **never shipped with the program**: not in the app, the mod, a build or a release, which read the icons from the player's own installation.
 
-Pictures of your own game go into a private copy that git ignores:
+So the pictures show the app with the game's icons (the capture scripts stop if the icons are missing), and the pictures and clips of the game itself are in `ingame/`. To take those again, run the command in `capture-in-game-2.txt` in Factorio and then:
 
 ```bash
-node docs/handbook/build.mjs --game-pictures   # writes docs/private/cnsim-handbook.html
+node docs/handbook/build.mjs --game-pictures
 ```
 
-The console command that takes them (`capture-in-game-2.txt`) refills and empties the demo's chests, adds fuel, switches its trains to automatic and turns off achievements for that save.
+The command refills and empties the demo's chests, adds fuel, switches its trains to automatic and turns off achievements for that save.

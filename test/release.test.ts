@@ -17,6 +17,10 @@ describe('releases', () => {
     expect(appProblems()).toEqual([]);
   });
 
+  it('gives the app and the mod one version number, released together', () => {
+    expect(modInfo().version).toBe(appVersion());
+  });
+
   it('builds the app for the mod version that is in the repository', () => {
     expect(WANTED_MOD).toBe(modInfo().version);
     expect(APP_VERSION).toBe(appVersion());

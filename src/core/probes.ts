@@ -24,6 +24,19 @@ export interface Probe {
 /** The trace of a probe a name belongs to: one signal, or the status a status probe plots. */
 export const channelOf = (signal?: SignalID): string => (signal ? signalKey(signal) : 'status');
 
+/** The colours traces take, one after the other. */
+export const TRACE_COLORS = ['#38bdf8', '#fbbf24', '#f472b6', '#34d399', '#a78bfa', '#fb7185', '#22d3ee', '#facc15'];
+
+/**
+ * The colour of a probe's `index`-th trace (a probe of a whole pin has one per signal). The first is
+ * the probe's own colour, whatever it is, so that the circle on the board and the line in the logic
+ * analyzer match; the others follow in the palette.
+ */
+export function traceColor(probe: Pick<Probe, 'color'>, index: number): string {
+  if (index === 0) return probe.color;
+  return TRACE_COLORS[(Math.max(0, TRACE_COLORS.indexOf(probe.color)) + index) % TRACE_COLORS.length];
+}
+
 /** The probe with a trace renamed; an empty name goes back to the signal's own. */
 export function rename(probe: Probe, channel: string, name: string): Probe {
   const names = { ...probe.names };

@@ -114,6 +114,8 @@ export function appProblems() {
   if (!headings.length) problems.push('CHANGELOG.md has no "## x.y.z - date" heading');
   else if (headings[0][1] !== version) problems.push(`CHANGELOG.md starts with ${headings[0][1]}, but package.json says ${version}`);
   else if (!headings[0][2]) problems.push(`CHANGELOG.md: ${version} has no date`);
+  // one number for both, released together
+  if (modInfo().version !== version) problems.push(`the mod is ${modInfo().version} and the app ${version}: they share one version number`);
   return problems;
 }
 

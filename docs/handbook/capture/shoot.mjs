@@ -50,7 +50,7 @@ const dialog = async (name, margin = 12) => {
 };
 /** The n-th check (or stimulus) card of the test case on screen, scrolled into view. */
 const benchCard = (kind, n) =>
-  app.js(`(() => { const b = [...document.querySelectorAll('aside button[title="Select target"]')].filter((x) => x.textContent.trim() === '${kind === 'check' ? '✓' : ''}')[${n}]; if (!b) return null; const el = b.parentElement.parentElement; el.scrollIntoView({ block: 'center' }); return __cn.box(el); })()`);
+  app.js(`(() => { const b = [...document.querySelectorAll('aside button[title="Show it on the board"]')].filter((x) => x.textContent.trim() === '${kind === 'check' ? '✓' : ''}')[${n}]; if (!b) return null; const el = b.parentElement.parentElement; el.scrollIntoView({ block: 'center' }); return __cn.box(el); })()`);
 const hideScope = async () => {
   if (await app.js(`__cn.buttons('Hide').length`)) await app.click('Hide');
 };

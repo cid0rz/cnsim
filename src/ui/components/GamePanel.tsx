@@ -220,7 +220,8 @@ export const GamePanel: React.FC<Props> = ({ bridge, watching, tick, rate, pause
         ) : (
           <p className="text-zinc-500">Follow the board, or load a selection with “watch live”, to see the game's signals and trains here.</p>
         )}
-        {status?.owner !== undefined && (
+        {/* worth a word only when somebody else is, or could be, in it: alone there is nothing to share */}
+        {status?.owner !== undefined && (!status.joined || (status.viewers ?? 0) > 1) && (
           <div className="rounded border border-zinc-700 bg-zinc-900 p-2 space-y-1.5" data-testid="shared-watch">
             {status.joined ? (
               <p>

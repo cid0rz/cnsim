@@ -4,8 +4,8 @@
 
 | Part | Where | File |
 |---|---|---|
-| The Factorio mod **cnsim-bridge** | The **Factorio mod portal** (players install it from the game's Mods menu), and attached to the GitHub release | `cnsim-bridge_<mod version>.zip` |
-| The **app**, built, with its own small server | **GitHub Releases** | `cnsim_<app version>.zip` |
+| The Factorio mod **cnsim-bridge** | The **Factorio mod portal** (players install it from the game's Mods menu), and attached to the GitHub release | `cnsim-bridge_<version>.zip` |
+| The **app**, built, with its own small server | **GitHub Releases** | `cnsim_<version>.zip` |
 | The source | The GitHub repository | |
 
 The mod portal is for the mod **only**. The app is a web page served on the player's own computer and cannot live there; the portal page says so and links to the releases. Never published: `factorio-mod/test-runner` (the test commands), `docs/private/`, `factorio-assets/` and anything with Factorio's art.
@@ -14,29 +14,30 @@ The mod portal is for the mod **only**. The app is a web page served on the play
 
 ## Version numbers
 
-There are two numbers, each `x.y.z`, and they move on their own:
+The app and the mod have **one version number**, `x.y.z`, and are released together. It is written in three places that must agree, and `npm test` and `npm run package` check that they do:
 
-| Number | Kept in | Changes when |
-|---|---|---|
-| **App** | `package.json`, and `CHANGELOG.md` | anything in the app changes |
-| **Mod** | `factorio-mod/cnsim-bridge/info.json`, and `changelog.txt` | a file of the mod changes, and only then |
+| Where | What |
+|---|---|
+| `package.json` | the version of the app |
+| `factorio-mod/cnsim-bridge/info.json` | the same number, for the mod |
+| `CHANGELOG.md` and `factorio-mod/cnsim-bridge/changelog.txt` | each starts with that number (the mod's changelog may say only that nothing in the mod changed) |
 
-`npm test` checks that each number is the newest one in its changelog and that the mod is ready for the portal (changelog format, thumbnail, licence). `npm run package` refuses to run when they disagree.
+Raise it for every release, even when only one of the two changed: the number on the mod portal and on the GitHub release then always match.
 
 **While the number starts with 0** (now): a new feature or a change of behaviour raises the middle number, a fix only the last. Anything that breaks what came before says so in the changelog.
 
-**From 1.0.0**: Semantic Versioning. Major for something that breaks a saved board, a share link or the conversation between app and mod; minor for features; patch for fixes. Call it 1.0.0, for the app and the mod together, when what [factorio-mod/README.md](factorio-mod/README.md) lists under "Check with a real player" has been tried in a real game, with real players for multiplayer.
+**From 1.0.0**: Semantic Versioning. Major for something that breaks a saved board, a share link or the conversation between app and mod; minor for features; patch for fixes. Call it 1.0.0 when what [factorio-mod/README.md](factorio-mod/README.md) lists under "Check with a real player" has been tried in a real game, with real players for multiplayer.
 
 ### How the app and the mod stay compatible
 
 - The messages between them only **grow**: new optional fields and new kinds of message. The app copes with an older mod by looking for the fields it needs (the Game tab says what an older mod cannot do), and the mod ignores requests it does not know.
-- The app is built for one mod version, the one in `info.json` when it was built (`WANTED_MOD`). When the game has an older or newer mod, the Game tab says so. A change that cannot be additive raises the mod's middle number (0.x) or major number (1.x), and says in both changelogs which app version it needs.
+- The app is built for the mod of its own version (`WANTED_MOD`). When the game has an older or newer mod, because someone updated only one of them, the Game tab says so.
 - **Saved boards and share links** must keep opening in later versions. A change of their format has to read the old one.
 - The mod's `factorio_version` is `2.1`, the game it was tested with (2.1.24). A new game version means running `npm run game-test` (and `npm run game-data` if the game's tables changed) before saying it works.
 
 ### Tags
 
-`v<app version>` for the app (`v0.8.0`) and `mod-v<mod version>` for the mod (`mod-v0.7.0`). Both can point at the same commit.
+One tag per release, `v<version>` (`v0.8.0`), for both.
 
 ### The mod portal never lets a version be replaced
 
@@ -44,7 +45,7 @@ A number that was uploaded cannot be used again, and a bad file cannot be swappe
 
 ## Checklist
 
-1. Write what changed in `CHANGELOG.md` (newest first, `## x.y.z - YYYY-MM-DD`), and, if the mod changed, in `factorio-mod/cnsim-bridge/changelog.txt` too, raising `info.json` and `package.json` to match.
+1. Choose the new number. Write what changed in `CHANGELOG.md` (newest first, `## x.y.z - YYYY-MM-DD`) and in `factorio-mod/cnsim-bridge/changelog.txt` (say "nothing changed in the mod" if so), and raise `package.json` and `info.json` to it.
 2. `npm test`, then `npm run build`, then `npm run game-test` (needs Factorio 2.1).
 3. `npm run package`. Read the list it prints.
 4. Try what you made, from the zips and not from the source folder:

@@ -4,10 +4,10 @@ import {
   TestCase, Stimulus, Check, CaseResult, CheckProgress, CheckMode, createCase, newId, runCase, activeCase, isActiveAt, caseLength
 } from '../../core/engine/test-bench.js';
 import { COMPARATORS, Comparator } from '../../core/math/conditions.js';
-import { prettyName } from '../../renderer/circuit-canvas.js';
+import { prettyName, PickRequest } from '../../renderer/circuit-canvas.js';
 import { BenchFocus, FOCUS_COLORS } from '../../core/probes.js';
 import { SignalPicker, NumberInput } from './SignalPicker.js';
-import { Plus, Trash2, Play, StepForward, Zap, CheckCircle2, XCircle, FlaskConical, Copy } from 'lucide-react';
+import { Plus, Trash2, Play, StepForward, Zap, CheckCircle2, XCircle, FlaskConical, Copy, Crosshair } from 'lucide-react';
 
 interface Props {
   world: SimulationWorld;
@@ -18,7 +18,13 @@ interface Props {
   onStepThrough: (caseId: string) => void;
   /** Set while a case is stepped through: how its checks stand at the tick on screen. */
   run?: { caseId: string; progress: CheckProgress[] };
-  onSelectEntity: (id: number) => void;
+  /** Select the entity of a stimulus or check and bring its pin to the middle of the board. */
+  onShow: (entityId: number, connectorId: number) => void;
+  /** Wait for a pin to be clicked on the board (null: stop waiting). */
+  onPick: (request: PickRequest | null) => void;
+  /** What a pin clicked on the board is waiting for now. */
+  picking: PickRequest | null;
+  onNotice: (text: string) => void;
   /** The pointer is on a stimulus or a check (null: it left): the board and analyzer show which. */
   onPoint: (focus: BenchFocus | null) => void;
 }
@@ -85,56 +91,79 @@ export function addCheck(world: SimulationWorld, entityId: number, connectorId: 
   });
 }
 
+/**
+ * What a pin picked on the board does: a new stimulus or check there, or the new pin of one that
+ * exists. `from` is the tick new ones start at (the tick on screen while stepping through a test).
+ * Returns what is wrong when the pin cannot be used.
+ */
+export function applyPick(world: SimulationWorld, request: PickRequest, entityId: number, connectorId: number, from?: number): string | undefined {
+  const e = world.getEntity(entityId);
+  if (!e) return 'That entity is not on the board any more';
+  const lamp = e.kind === 'lamp';
+  if (request.lampOnly && !lamp) return 'Pick a lamp';
+  if (request.id) {
+    const tc = activeCase(world.bench);
+    const fixture = (request.kind === 'stimulus' ? tc?.stimuli : tc?.checks)?.find((x) => x.id === request.id);
+    if (fixture) fixture.target = { entityId, connectorId: request.lampOnly ? 1 : connectorId };
+  } else if (request.kind === 'stimulus') {
+    addStimulus(world, entityId, connectorId, from ?? 0);
+  } else {
+    // a lamp is checked for being on; any other pin for the value on its wire
+    addCheck(world, entityId, lamp ? 1 : connectorId, lamp ? 'lamp' : 'network', from);
+  }
+  return undefined;
+}
+
 const inputCls = 'bg-zinc-800 border border-zinc-700 rounded px-1.5 py-0.5 text-[11px] outline-none focus:border-amber-500';
 
-const TargetPicker: React.FC<{
+/** The entity of a stimulus or check and its pin, always written out in full; clicking it shows it on the board. */
+const TargetChip: React.FC<{
   world: SimulationWorld;
   entityId: number;
   connectorId: number;
-  onChange: (entityId: number, connectorId: number) => void;
   lampOnly?: boolean;
-}> = ({ world, entityId, connectorId, onChange, lampOnly }) => {
-  const ent = world.getEntity(entityId);
-  // a large board has thousands of entities: they are listed once the list is about to be used,
-  // as every card listing them all slows down each tick shown
-  const [wanted, setWanted] = useState(false);
-  const ents = wanted ? Array.from(world.entities.values()).filter((e) => !lampOnly || e.kind === 'lamp') : ent ? [ent] : [];
+  /** Waiting for a pin of the board to replace this one. */
+  picking: boolean;
+  onShow: () => void;
+  onRepick: () => void;
+}> = ({ world, entityId, connectorId, lampOnly, picking, onShow, onRepick }) => {
+  const e = world.getEntity(entityId);
+  const title = e?.customName?.split('\n')[0];
+  const pin = e && !lampOnly ? pinLabel(world, entityId, connectorId) : '';
   return (
-    <div className="flex gap-1 min-w-0">
-      <select
-        value={entityId}
-        onPointerEnter={() => setWanted(true)}
-        onFocus={() => setWanted(true)}
-        onBlur={() => setWanted(false)}
-        onChange={(e) => {
-          const id = Number(e.target.value);
-          const first = world.getEntity(id)?.getConnectors()[0]?.connectorId ?? 1;
-          onChange(id, first);
-        }}
-        className={`${inputCls} flex-1 min-w-0`}
+    <div className="flex gap-1 min-w-0 items-stretch">
+      <button
+        onClick={onShow}
+        title={e ? 'Show it on the board' : 'This entity was deleted: pick another pin'}
+        className={`flex-1 min-w-0 text-left rounded border px-1.5 py-0.5 text-[11px] leading-snug hover:border-zinc-500 ${e ? 'bg-zinc-800 border-zinc-700' : 'bg-red-900/20 border-red-800/60 text-red-300'}`}
       >
-        {!ent && <option value={entityId}>(deleted #{entityId})</option>}
-        {ents.map((e) => (
-          <option key={e.id} value={e.id}>
-            {prettyName(e)}
-            {e.customName ? ` · ${e.customName}` : ''}
-          </option>
-        ))}
-      </select>
-      {!lampOnly && ent && (
-        <select value={connectorId} onChange={(e) => onChange(entityId, Number(e.target.value))} className={inputCls}>
-          {ent.getConnectors().map((c) => (
-            <option key={c.connectorId} value={c.connectorId}>
-              {c.label.toLowerCase()}
-            </option>
-          ))}
-        </select>
-      )}
+        {e ? (
+          <>
+            <span className="text-zinc-100">{prettyName(e)}</span>
+            {title && <span className="text-zinc-300"> · {title}</span>}
+            {pin && <span className="text-zinc-400"> · {pin} pin</span>}
+          </>
+        ) : (
+          `(deleted #${entityId})`
+        )}
+      </button>
+      <button
+        onClick={onRepick}
+        title={lampOnly ? 'Pick another lamp on the board' : 'Pick another pin on the board'}
+        className={`px-1.5 rounded border ${picking ? 'bg-amber-600 border-amber-500 text-zinc-950' : 'bg-zinc-800 border-zinc-700 text-zinc-400 hover:text-zinc-100'}`}
+      >
+        <Crosshair className="w-3.5 h-3.5" />
+      </button>
     </div>
   );
 };
 
-export const TestBenchPanel: React.FC<Props> = ({ world, tick, onEdit, onStepThrough, run, onSelectEntity, onPoint }) => {
+/** A click on a card, but not on what is in it, shows what it is about. */
+const plainClick = (show: () => void) => (e: React.MouseEvent) => {
+  if (!(e.target as HTMLElement).closest('input,button,select,label,textarea')) show();
+};
+
+export const TestBenchPanel: React.FC<Props> = ({ world, tick, onEdit, onStepThrough, run, onShow, onPick, picking, onNotice, onPoint }) => {
   const [, force] = useReducer((x) => x + 1, 0);
   const [results, setResultsState] = useState<Record<string, CaseResult>>(() => resultStore);
   const setResults = (fn: (r: Record<string, CaseResult>) => Record<string, CaseResult>) =>
@@ -287,14 +316,25 @@ export const TestBenchPanel: React.FC<Props> = ({ world, tick, onEdit, onStepThr
           <Section
             title="⚡ Stimuli"
             color="text-amber-300"
-            onAdd={() => {
-              const first = world.entities.values().next().value;
-              if (first) edit(() => addStimulus(world, first.id, first.getConnectors()[0].connectorId, stepping ? tick : 0));
-            }}
+            waiting={picking?.kind === 'stimulus' && !picking.id}
+            onAdd={() => onPick(picking?.kind === 'stimulus' && !picking.id ? null : { kind: 'stimulus' })}
           >
-            {tc.stimuli.length === 0 && <Empty text="Inject signals into any pin — tip: use ⚡ in the inspector next to a pin." />}
+            {picking?.kind === 'stimulus' && !picking.id && <Waiting text="Click the pin of the board that gets the signals (Esc cancels)." />}
+            {tc.stimuli.length === 0 && !picking && <Empty text="Press Add, then click a pin on the board. Or use ⚡ in the inspector next to a pin." />}
             {tc.stimuli.map((st) => (
-              <StimulusCard key={st.id} onPoint={onPoint} st={st} world={world} tick={tick} live={bench.live} edit={edit} onRemove={() => edit(() => (tc.stimuli = tc.stimuli.filter((x) => x !== st)))} onFocus={onSelectEntity} />
+              <StimulusCard
+                key={st.id}
+                onPoint={onPoint}
+                st={st}
+                world={world}
+                tick={tick}
+                live={bench.live}
+                edit={edit}
+                picking={picking?.kind === 'stimulus' && picking.id === st.id}
+                onRepick={() => onPick(picking?.id === st.id ? null : { kind: 'stimulus', id: st.id })}
+                onRemove={() => edit(() => (tc.stimuli = tc.stimuli.filter((x) => x !== st)))}
+                onShow={onShow}
+              />
             ))}
           </Section>
 
@@ -302,14 +342,26 @@ export const TestBenchPanel: React.FC<Props> = ({ world, tick, onEdit, onStepThr
           <Section
             title="✓ Checks"
             color="text-sky-300"
-            onAdd={() => {
-              const first = world.entities.values().next().value;
-              if (first) edit(() => addCheck(world, first.id, first.getConnectors()[0].connectorId, 'network', stepping ? tick : undefined));
-            }}
+            waiting={picking?.kind === 'check' && !picking.id}
+            onAdd={() => onPick(picking?.kind === 'check' && !picking.id ? null : { kind: 'check' })}
           >
-            {tc.checks.length === 0 && <Empty text="Assert a signal value or a lamp state at a tick or over a tick range." />}
+            {picking?.kind === 'check' && !picking.id && <Waiting text="Click the pin (or the lamp) of the board to check (Esc cancels)." />}
+            {tc.checks.length === 0 && !picking && <Empty text="Press Add, then click a pin on the board: assert a signal value or a lamp state at a tick or over a tick range." />}
             {tc.checks.map((c) => (
-              <CheckCard key={c.id} onPoint={onPoint} c={c} world={world} edit={edit} result={resultFor(c.id)} progress={progressFor(c.id)} onRemove={() => edit(() => (tc.checks = tc.checks.filter((x) => x !== c)))} onFocus={onSelectEntity} />
+              <CheckCard
+                key={c.id}
+                onPoint={onPoint}
+                c={c}
+                world={world}
+                edit={edit}
+                result={resultFor(c.id)}
+                progress={progressFor(c.id)}
+                picking={picking?.kind === 'check' && picking.id === c.id}
+                onRepick={(lampOnly) => onPick(picking?.id === c.id ? null : { kind: 'check', id: c.id, lampOnly })}
+                onNotice={onNotice}
+                onRemove={() => edit(() => (tc.checks = tc.checks.filter((x) => x !== c)))}
+                onShow={onShow}
+              />
             ))}
           </Section>
         </div>
@@ -318,15 +370,26 @@ export const TestBenchPanel: React.FC<Props> = ({ world, tick, onEdit, onStepThr
   );
 };
 
-const Section: React.FC<{ title: string; color: string; onAdd: () => void; children: React.ReactNode }> = ({ title, color, onAdd, children }) => (
+const Section: React.FC<{ title: string; color: string; onAdd: () => void; waiting?: boolean; children: React.ReactNode }> = ({ title, color, onAdd, waiting, children }) => (
   <div className="space-y-1.5">
     <div className="flex items-center justify-between">
       <span className={`text-[11px] font-semibold uppercase tracking-wider ${color}`}>{title}</span>
-      <button onClick={onAdd} className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 text-[10px]">
-        <Plus className="w-3 h-3" /> Add
+      <button
+        onClick={onAdd}
+        title="Then click a pin on the board"
+        className={`flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] ${waiting ? 'bg-amber-600 text-zinc-950' : 'bg-zinc-800 hover:bg-zinc-700'}`}
+      >
+        {waiting ? 'Cancel' : (<><Plus className="w-3 h-3" /> Add</>)}
       </button>
     </div>
     {children}
+  </div>
+);
+
+/** Shown while a pin of the board is awaited. */
+const Waiting: React.FC<{ text: string }> = ({ text }) => (
+  <div className="flex items-center gap-1.5 rounded border border-amber-500/60 bg-amber-500/10 px-2 py-1 text-[11px] text-amber-200">
+    <Crosshair className="w-3.5 h-3.5 shrink-0" /> {text}
   </div>
 );
 
@@ -336,27 +399,32 @@ type Edit = (fn: () => void) => void;
 
 type Point = (focus: BenchFocus | null) => void;
 
-const StimulusCard: React.FC<{ st: Stimulus; world: SimulationWorld; tick: number; live: boolean; edit: Edit; onRemove: () => void; onFocus: (id: number) => void; onPoint: Point }> = ({
-  st, world, tick, live, edit, onRemove, onFocus, onPoint
-}) => {
+const StimulusCard: React.FC<{
+  st: Stimulus; world: SimulationWorld; tick: number; live: boolean; edit: Edit; picking: boolean; onRepick: () => void; onRemove: () => void;
+  onShow: (entityId: number, connectorId: number) => void; onPoint: Point
+}> = ({ st, world, tick, live, edit, picking, onRepick, onRemove, onShow, onPoint }) => {
   const pointing = usePointing({ kind: 'stimulus', ...st.target, mode: 'network', signals: st.signals.map((s) => s.signal) }, onPoint);
   const sch = st.schedule;
   const repeating = !!sch.period;
   const on = live && st.enabled && isActiveAt(sch, tick);
+  const show = () => onShow(st.target.entityId, st.target.connectorId);
   return (
-    <div {...pointing} className={`rounded border p-1.5 space-y-1.5 hover:ring-1 hover:ring-amber-400 ${on ? 'border-amber-500/60 bg-amber-500/5' : 'border-zinc-800 bg-zinc-900'}`}>
+    <div
+      {...pointing}
+      onClick={plainClick(show)}
+      className={`rounded border p-1.5 space-y-1.5 cursor-pointer hover:ring-1 hover:ring-amber-400 ${picking ? 'ring-1 ring-amber-400' : ''} ${on ? 'border-amber-500/60 bg-amber-500/5' : 'border-zinc-800 bg-zinc-900'}`}
+    >
       <div className="flex items-center gap-1.5">
         <input type="checkbox" checked={st.enabled} onChange={(e) => edit(() => (st.enabled = e.target.checked))} title="Enabled" />
-        <button onClick={() => onFocus(st.target.entityId)} title="Select target" className={on ? 'text-amber-300' : 'text-zinc-500'}>
+        <button onClick={show} title="Show it on the board" className={on ? 'text-amber-300' : 'text-zinc-500'}>
           <Zap className="w-3.5 h-3.5" />
         </button>
-        <div className="flex-1 min-w-0">
-          <TargetPicker world={world} entityId={st.target.entityId} connectorId={st.target.connectorId} onChange={(e, c) => edit(() => (st.target = { entityId: e, connectorId: c }))} />
-        </div>
-        <button onClick={onRemove} className="text-zinc-600 hover:text-red-400">
+        <span className="flex-1 text-[11px] text-zinc-500">{picking ? 'click the new pin on the board…' : 'injects into'}</span>
+        <button onClick={onRemove} title="Remove" className="text-zinc-600 hover:text-red-400">
           <Trash2 className="w-3 h-3" />
         </button>
       </div>
+      <TargetChip world={world} entityId={st.target.entityId} connectorId={st.target.connectorId} picking={picking} onShow={show} onRepick={onRepick} />
       <div className="flex flex-wrap gap-1">
         {st.signals.map((s, i) => (
           <div key={i} className="flex items-center gap-1 bg-zinc-800/60 rounded p-0.5">
@@ -416,44 +484,49 @@ function standing(p: CheckProgress, c: Check): string {
   }
 }
 
-const CheckCard: React.FC<{ c: Check; world: SimulationWorld; edit: Edit; result?: { passed: boolean; failTick?: number; actual?: number; evaluated: number }; progress?: CheckProgress; onRemove: () => void; onFocus: (id: number) => void; onPoint: Point }> = ({
-  c, world, edit, result, progress, onRemove, onFocus, onPoint
-}) => {
+const CheckCard: React.FC<{
+  c: Check; world: SimulationWorld; edit: Edit; result?: { passed: boolean; failTick?: number; actual?: number; evaluated: number }; progress?: CheckProgress;
+  picking: boolean; onRepick: (lampOnly: boolean) => void; onNotice: (text: string) => void; onRemove: () => void;
+  onShow: (entityId: number, connectorId: number) => void; onPoint: Point
+}> = ({ c, world, edit, result, progress, picking, onRepick, onNotice, onRemove, onShow, onPoint }) => {
   const pointing = usePointing({ kind: 'check', ...c.target, mode: c.mode, signals: c.signal && c.mode !== 'lamp' ? [c.signal] : [] }, onPoint);
   const outcome = progress ? (progress.state === 'failed' ? false : progress.state === 'passed' ? true : undefined) : result?.passed;
+  const show = () => onShow(c.target.entityId, c.target.connectorId);
+  const changeMode = (mode: CheckMode) => {
+    // a lamp check needs a lamp: take the first one, then let the player pick the right one on the board
+    const needsLamp = mode === 'lamp' && world.getEntity(c.target.entityId)?.kind !== 'lamp';
+    const lamp = needsLamp ? Array.from(world.entities.values()).find((x) => x.kind === 'lamp') : undefined;
+    if (needsLamp && !lamp) return onNotice('There is no lamp on the board to check.');
+    edit(() => {
+      c.mode = mode;
+      if (mode === 'lamp') {
+        if (lamp) c.target = { entityId: lamp.id, connectorId: 1 };
+        if (c.value !== 0 && c.value !== 1) c.value = 1;
+      } else if (!c.signal) c.signal = { type: 'virtual', name: 'signal-A' };
+    });
+    if (needsLamp) onRepick(true);
+  };
   return (
-  <div {...pointing} className={`rounded border p-1.5 space-y-1.5 hover:ring-1 hover:ring-sky-400 ${outcome === true ? 'border-emerald-700/50' : outcome === false ? 'border-red-700/60 bg-red-900/10' : 'border-zinc-800 bg-zinc-900'}`}>
+  <div
+    {...pointing}
+    onClick={plainClick(show)}
+    className={`rounded border p-1.5 space-y-1.5 cursor-pointer hover:ring-1 hover:ring-sky-400 ${picking ? 'ring-1 ring-sky-400' : ''} ${outcome === true ? 'border-emerald-700/50' : outcome === false ? 'border-red-700/60 bg-red-900/10' : 'border-zinc-800 bg-zinc-900'}`}
+  >
     <div className="flex items-center gap-1.5">
       <input type="checkbox" checked={c.enabled} onChange={(e) => edit(() => (c.enabled = e.target.checked))} title="Enabled" />
-      <button onClick={() => onFocus(c.target.entityId)} title="Select target" className="text-sky-400">
+      <button onClick={show} title="Show it on the board" className="text-sky-400">
         ✓
       </button>
-      <select
-        value={c.mode}
-        onChange={(e) =>
-          edit(() => {
-            c.mode = e.target.value as CheckMode;
-            if (c.mode === 'lamp') {
-              const lamp = Array.from(world.entities.values()).find((x) => x.kind === 'lamp');
-              if (world.getEntity(c.target.entityId)?.kind !== 'lamp' && lamp) c.target = { entityId: lamp.id, connectorId: 1 };
-              if (c.value !== 0 && c.value !== 1) c.value = 1;
-            } else if (!c.signal) c.signal = { type: 'virtual', name: 'signal-A' };
-          })
-        }
-        className={inputCls}
-        title="What to check"
-      >
-        <option value="network">wire value</option>
-        <option value="output">own output</option>
-        <option value="lamp">lamp on (1/0)</option>
+      <select value={c.mode} onChange={(e) => changeMode(e.target.value as CheckMode)} className={`${inputCls} flex-1 min-w-0`} title="What to check">
+        <option value="network">the wire value at a pin</option>
+        <option value="output">the entity's own output</option>
+        <option value="lamp">that a lamp is on (1) or off (0)</option>
       </select>
-      <div className="flex-1 min-w-0">
-        <TargetPicker world={world} lampOnly={c.mode === 'lamp'} entityId={c.target.entityId} connectorId={c.target.connectorId} onChange={(e, conn) => edit(() => (c.target = { entityId: e, connectorId: conn }))} />
-      </div>
-      <button onClick={onRemove} className="text-zinc-600 hover:text-red-400">
+      <button onClick={onRemove} title="Remove" className="text-zinc-600 hover:text-red-400">
         <Trash2 className="w-3 h-3" />
       </button>
     </div>
+    <TargetChip world={world} lampOnly={c.mode === 'lamp'} entityId={c.target.entityId} connectorId={c.target.connectorId} picking={picking} onShow={show} onRepick={() => onRepick(c.mode === 'lamp')} />
     <div className="flex items-center gap-1 flex-wrap text-[11px] text-zinc-400">
       {c.mode !== 'lamp' && <SignalPicker value={c.signal} size={24} allowEmpty={false} onChange={(s) => s && edit(() => (c.signal = s))} />}
       {c.mode === 'lamp' && <span className="text-zinc-300">lamp</span>}

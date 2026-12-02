@@ -32,6 +32,10 @@ Every station is called what a train needs to read, and takes one train at a tim
 
 The bracketed letter is the icon of the signal with that letter. A lamp at each station is lit while the station has a job, and a display panel names it.
 
+![The whole rail dispatcher seen from above in Factorio](images/ingame-overview.jpg)
+
+In the game: the loop from above, with both trains waiting at the depots on the left. The next picture is the same view in CNSim.
+
 ![The whole layout in CNSim: providers on top, requesters at the bottom, depots on the left, the dispatcher in the middle](images/overview.png)
 
 The whole layout in CNSim: providers on top, requesters below, the two depots on the left, the dispatcher in the middle. Numbered circles are the trains.
@@ -39,6 +43,10 @@ The whole layout in CNSim: providers on top, requesters below, the two depots on
 ![The two depots with a train in each](images/depots.png)
 
 The depots with both trains home. Each depot is a stop, a radar and a column of combinators.
+
+![The two depots in Factorio with a locomotive and four wagons in each](images/ingame-depots.jpg)
+
+The same depots in the game: stop and signal at the front, radar and combinators beside the track.
 
 ## One radio channel, two colours
 
@@ -123,6 +131,10 @@ Two consequences of "largest first": a small request waits while bigger ones exi
 
 The dispatcher at tick 50. The cells in the middle still show what was heard: stock 240 and 120, need −120 and −40.
 
+![The dispatcher's combinators in Factorio, with signals shown in alt mode](images/ingame-dispatcher.jpg)
+
+The dispatcher in the game. Alt mode shows on each combinator which signals it handles.
+
 ## What a station does with an order
 
 All stations hear the order; only the three it names react, and each remembers its job until its train has gone.
@@ -145,9 +157,17 @@ The amount N reaches the provider only. Its inserters move one item at a time an
 
 Provider C while it loads: chests above the wagons, inserters between them, the job combinators to the right and the lamp lit.
 
+![Provider C in Factorio](images/ingame-provider.jpg)
+
+The same station in the game, waiting for its next train.
+
 ![Requester W with a train being unloaded](images/requester.png)
 
 Requester W while it unloads. The constant under the combinators holds what it wants to keep: 120 iron plates.
+
+![Requester W in Factorio](images/ingame-requester.jpg)
+
+A requester in the game: chests and inserters below the track, combinators under them.
 
 ## How the trains obey
 
@@ -186,11 +206,19 @@ The first order sends a train from depot 1 to fetch 80 iron plates at C and take
 
 ![Animated clip of provider C loading a train](images/loading.gif)
 
+**Clip, in the game:** a real train arrives at C, is loaded and leaves.
+
+![Animated clip from Factorio of a train being loaded at provider C](images/ingame-loading.gif)
+
 Meanwhile the second train takes the copper order from B to X. From the starting stock, every request (W 120, X 80, Y 40) is filled by about tick 3900. With real trains in the game it took about 4700 ticks, as trips there depend on distance and acceleration.
 
 **Clip:** the whole run from the starting stock, one picture per second of game time. A dashed line shows where a travelling train is heading; the simulator has no rails to drive it along.
 
 ![Animated clip of both trains serving every request and returning to the depots](images/delivery.gif)
+
+**Clip, in the game:** the same run with real trains, one frame every two seconds of game time.
+
+![Animated clip from Factorio of both trains serving the requests and returning to the depots](images/ingame-delivery.gif)
 
 ## Try it, watch it, know its limits
 
@@ -211,4 +239,4 @@ Meanwhile the second train takes the copper order from B to X. From the starting
 | Stock removed while loading | The train waits until the provider has enough again |
 | No fault handling | A stuck train or leftover cargo needs a person |
 
-The pictures and clips are CNSim's, drawn with text badges instead of the game's icons.
+Pictures and clips marked in the game come from Factorio, taken in a test world with a console command; the others are CNSim's, with the game's icons. Factorio's art in them belongs to Wube Software (see [NOTICE.md](../NOTICE.md)).

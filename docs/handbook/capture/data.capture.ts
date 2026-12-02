@@ -10,6 +10,8 @@ import { BaseEntity } from '../../../src/core/entities/base-entity.js';
 import { StorageChest } from '../../../src/core/entities/storage-chest.js';
 import { SmallLamp } from '../../../src/core/entities/small-lamp.js';
 import { packBoard } from '../../../src/core/board.js';
+import { channelOf } from '../../../src/core/probes.js';
+import { GenericEntity } from '../../../src/core/entities/passive.js';
 import { runCase } from '../../../src/core/engine/test-bench.js';
 import { footprintFor } from '../../../src/core/geometry.js';
 import { SignalMap } from '../../../src/core/types/signal.js';
@@ -174,3 +176,37 @@ function count(list: BaseEntity[]) {
   for (const e of list) out[e.name] = (out[e.name] ?? 0) + 1;
   return out;
 }
+
+/**
+ * The 1.0 showcase, for the pictures of its guide (capture/classic.mjs): the board with the radio
+ * probes the guide shows, and where its parts stand.
+ */
+it('writes the 1.0 board and where its parts stand', () => {
+  const demo = SHOWCASES.find((s) => s.id === 'rail-dispatcher')!;
+  const world = new SimulationWorld();
+  world.loadBlueprint(demo.blueprint);
+  demo.setUp?.(world);
+  const all = [...world.entities.values()];
+  const radar = all.find((e) => e.kind === 'radar')!;
+  const probe = (name: string, connectorId: number, type: 'item' | 'virtual', signal: string, color: string, n: number) => ({
+    id: `rail1-${n}`, entityId: radar.id, connectorId, signal: { type, name: signal }, mode: 'network' as const, color,
+    names: { [channelOf({ type, name: signal })]: name }
+  });
+  const GREEN = '#34d399', RED = '#fb7185', AMBER = '#fbbf24', BLUE = '#38bdf8';
+  const probes = [
+    probe('ask: iron?', 2, 'item', 'iron-plate', GREEN, 0), probe('ask: copper?', 2, 'item', 'copper-plate', GREEN, 1), probe('ask: free depot?', 2, 'virtual', 'signal-D', GREEN, 2),
+    probe('C offers', 1, 'virtual', 'signal-C', RED, 3), probe('A offers', 1, 'virtual', 'signal-A', RED, 4), probe('B offers', 1, 'virtual', 'signal-B', RED, 5),
+    probe('W needs (negative)', 1, 'virtual', 'signal-W', AMBER, 6), probe('X needs (negative)', 1, 'virtual', 'signal-X', AMBER, 7), probe('Y needs (negative)', 1, 'virtual', 'signal-Y', AMBER, 8),
+    probe('depot 1 free', 1, 'virtual', 'signal-1', RED, 9), probe('depot 2 free', 1, 'virtual', 'signal-2', RED, 10), probe('order: items to carry', 2, 'virtual', 'signal-N', BLUE, 11)
+  ];
+  write('classic-board.json', packBoard(world, { probes }));
+  const named = (match: RegExp) => all.filter((e) => match.test(e.customName ?? '') || match.test((e as GenericEntity).raw?.station ?? ''));
+  const boxes = {
+    bounds: box(all),
+    dispatcher: box(named(/^(Dispatcher|Stock of|Need of|Depots with|Match|Order|Amount|Largest)/)),
+    depots: box(named(/^(Depot [12]\b|Depot$)/)),
+    provider: box(named(/^(C:|\[C\] Load)/)),
+    requester: box(named(/^(W:|\[W\] Drop)/))
+  };
+  write('classic-parts.json', boxes);
+});

@@ -40,8 +40,18 @@ function shade(hex: string, amt: number): string {
   return `rgb(${c(n >> 16)},${c((n >> 8) & 255)},${c(n & 255)})`;
 }
 
+/** What a pin picked on the board is for: a new stimulus or check, or another pin for one that exists. */
+export interface PickRequest {
+  kind: 'stimulus' | 'check';
+  /** The fixture that gets another pin; without it, a new one is made. */
+  id?: string;
+  /** Only the pins of lamps can be picked. */
+  lampOnly?: boolean;
+}
+
 export type Tool =
   | { mode: 'select' }
+  | { mode: 'pick'; request: PickRequest }
   | { mode: 'wire'; color: WireColor }
   | { mode: 'cutter' }
   | { mode: 'place'; name: string }
@@ -77,8 +87,12 @@ interface CircuitCanvasProps {
   onTooFar?: (reach: number) => void;
   onToolDone?: () => void;
   focusRequest?: number;
-  /** Bring a point of the board to the middle of the view (a new object each time). */
-  centerOn?: { x: number; y: number };
+  /** Bring a point of the board to the middle of the view (a new object each time), zoomed in to at least `zoom` pixels per tile. */
+  centerOn?: { x: number; y: number; zoom?: number };
+  /** The colours of each probe's traces in the logic analyzer, by probe id: its circle is drawn in them. */
+  traceColors?: React.MutableRefObject<Map<string, string[]>>;
+  /** A pin was clicked while a test item waits for one (tool mode 'pick'). */
+  onPickPin?: (entityId: number, connectorId: number) => void;
   /** The test item under the pointer: its entity, pin and wires are marked. */
   pointed?: BenchFocus | null;
 }
@@ -168,6 +182,10 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
   useEffect(() => {
     const at = props.centerOn;
     if (!at) return;
+    if (at.zoom && cam.current.zoom < at.zoom) {
+      cam.current.zoom = Math.min(MAX_ZOOM, at.zoom);
+      setZoomPct(Math.round((cam.current.zoom / 48) * 100));
+    }
     cam.current.x = size.current.w / 2 - at.x * cam.current.zoom;
     cam.current.y = size.current.h / 2 - at.y * cam.current.zoom;
   }, [props.centerOn]);
@@ -218,10 +236,12 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
     const tr = Math.max(0.16, 8 / z);
     let best: PinHit | null = null;
     let bestD = Infinity;
-    const pinTargets = z >= DETAIL_ZOOM || tool.mode === 'wire' ? world.entities.values() : [];
+    const picking = tool.mode === 'pick' ? tool.request : undefined;
+    const pinTargets = z >= DETAIL_ZOOM || tool.mode === 'wire' || picking ? world.entities.values() : [];
     const away = world.trains.carIds();
     for (const e of pinTargets) {
       if (away.has(e.id)) continue;
+      if (picking?.lampOnly && e.kind !== 'lamp') continue;
       for (const pin of pins(e)) {
         if (tool.mode === 'wire' && pin.color !== tool.color) continue;
         const d = Math.hypot(p.x - pin.x, p.y - pin.y);
@@ -491,11 +511,17 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
       const t = pinPosition(e, p.connectorId);
       if (!t) return;
       const s = toScreen(t.x, t.y);
-      ctx.strokeStyle = p.color;
+      // the circle has the colour of the probe's line in the logic analyzer; a pin with several traces gets one arc for each
+      const colors = (propsRef.current.traceColors?.current.get(p.id) ?? [p.color]).slice(0, 8);
+      const radius = Math.max(6, 0.17 * z);
       ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.arc(s.x, s.y, Math.max(6, 0.17 * z), 0, Math.PI * 2);
-      ctx.stroke();
+      colors.forEach((color, i) => {
+        ctx.strokeStyle = color;
+        ctx.beginPath();
+        if (colors.length === 1) ctx.arc(s.x, s.y, radius, 0, Math.PI * 2);
+        else ctx.arc(s.x, s.y, radius, -Math.PI / 2 + (i / colors.length) * Math.PI * 2, -Math.PI / 2 + ((i + 1) / colors.length) * Math.PI * 2);
+        ctx.stroke();
+      });
     });
 
     drawMinimap(ctx);
@@ -1160,8 +1186,8 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
       const wired = !!world.wireGraph.getNetworkForNode(e.id, pin.connectorId);
       const hovered = hv?.type === 'pin' && hv.hit.entity.id === e.id && hv.hit.pin.connectorId === pin.connectorId;
       const start = wireStart.current?.entity.id === e.id && wireStart.current.pin.connectorId === pin.connectorId;
-      const usable = tool.mode !== 'wire' || tool.color === pin.color;
-      if (z < DETAIL_ZOOM && tool.mode !== 'wire' && !hovered) continue;
+      const usable = tool.mode === 'pick' ? !tool.request.lampOnly || e.kind === 'lamp' : tool.mode !== 'wire' || tool.color === pin.color;
+      if (z < DETAIL_ZOOM && tool.mode !== 'wire' && tool.mode !== 'pick' && !hovered) continue;
       const rr = r * (hovered || start ? 1.45 : 1);
       ctx.save();
       ctx.globalAlpha = usable ? 1 : 0.35;
@@ -1414,6 +1440,13 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
       return;
     }
 
+    if (tool.mode === 'pick') {
+      // a pin is the answer; anything else only moves the view
+      if (hit?.type === 'pin') propsRef.current.onPickPin?.(hit.hit.entity.id, hit.hit.pin.connectorId);
+      else drag.current = { type: 'pan', sx: p.x, sy: p.y, cx: cam.current.x, cy: cam.current.y, button: 0, moved: false };
+      return;
+    }
+
     if (tool.mode === 'wire') {
       if (hit?.type === 'pin') {
         if (wireStart.current) {
@@ -1644,7 +1677,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
   }, [props.tool, props.clip]);
 
   const cursor =
-    props.tool.mode === 'place' || props.tool.mode === 'paste' ? 'copy' : props.tool.mode === 'wire' ? 'crosshair' : props.tool.mode === 'cutter' ? 'not-allowed' : hover?.type === 'train' ? 'pointer' : hover?.type === 'entity' || (hover?.type === 'wire' && overEntity) ? 'move' : 'default';
+    props.tool.mode === 'place' || props.tool.mode === 'paste' ? 'copy' : props.tool.mode === 'wire' || props.tool.mode === 'pick' ? 'crosshair' : props.tool.mode === 'cutter' ? 'not-allowed' : hover?.type === 'train' ? 'pointer' : hover?.type === 'entity' || (hover?.type === 'wire' && overEntity) ? 'move' : 'default';
 
   return (
     <div ref={containerRef} className="relative w-full h-full overflow-hidden" onContextMenu={(e) => e.preventDefault()}>

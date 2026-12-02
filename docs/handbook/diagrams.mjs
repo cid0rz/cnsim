@@ -318,7 +318,7 @@ export function costChart() {
     ['Game running, nothing watched', 0.17, 'idle'],
     ['Reading every entity (benchmark)', 6.1, 'idle'],
     ['Watcher, first version', 4.29, 'idle'],
-    ['Watcher as shipped (0.6.0)', 1.82, 'c1']
+    ['Watcher as shipped (0.8.0)', 1.98, 'c1']
   ];
   let body = text(20, 18, 'Milliseconds of one game tick, 2.0 demo, headless test machine (a tick has 16.7 ms)', 'strong', 'start');
   rows.forEach(([label, v, cls], i) => {
@@ -326,5 +326,5 @@ export function costChart() {
     body += text(L - 12, y + 16, label, 'small', 'end') + `<path class="f-${cls}" d="M${L} ${y} h${wd - 4} a4 4 0 0 1 4 4 v14 a4 4 0 0 1 -4 4 h${-(wd - 4)}z"/>` + text(L + wd + 8, y + 16, `${v} ms`, 'small strong', 'start');
   });
   body += `<path class="line s-ink faint" d="M${L} 32 V186"/>`;
-  return svg(w, h, body, 'Cost of watching: 0.17 ms with nothing watched, 6.1 ms reading every entity, 4.29 ms first watcher, 1.82 ms shipped watcher');
+  return svg(w, h, body, 'Cost of watching: 0.17 ms with nothing watched, 6.1 ms reading every entity, 4.29 ms first watcher, 1.98 ms shipped watcher');
 }

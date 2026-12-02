@@ -80,3 +80,47 @@ describe('test bench', () => {
     expect(tc.stimuli).toHaveLength(0);
   });
 });
+
+describe('picking a pin on the board for the test bench', () => {
+  const board = () => {
+    const w = new SimulationWorld();
+    const b = new Builder(w);
+    const source = b.constant(0, 0, [[V('A'), 1]]);
+    const lamp = b.lamp(6, 0, { first_signal: V('A'), comparator: '>', constant: 0 });
+    b.wire('red', source, lamp);
+    return { w, source, lamp };
+  };
+
+  it('makes a stimulus at the pin that was clicked, from the tick given', async () => {
+    const { applyPick } = await import('../src/ui/components/TestBenchPanel.js');
+    const { w, source } = board();
+    expect(applyPick(w, { kind: 'stimulus' }, source.id, W.CircuitRed, 7)).toBeUndefined();
+    const tc = w.bench.cases[0];
+    expect(tc.stimuli).toHaveLength(1);
+    expect(tc.stimuli[0]).toMatchObject({ target: { entityId: source.id, connectorId: W.CircuitRed }, schedule: { from: 7 } });
+  });
+
+  it('makes a check on the wire at a pin, and on the state of a lamp', async () => {
+    const { applyPick } = await import('../src/ui/components/TestBenchPanel.js');
+    const { w, source, lamp } = board();
+    applyPick(w, { kind: 'check' }, source.id, W.CircuitRed);
+    applyPick(w, { kind: 'check' }, lamp.id, W.CircuitGreen);
+    const [wire, state] = w.bench.cases[0].checks;
+    expect(wire).toMatchObject({ mode: 'network', target: { entityId: source.id, connectorId: W.CircuitRed } });
+    expect(state).toMatchObject({ mode: 'lamp', target: { entityId: lamp.id, connectorId: 1 }, value: 1 });
+  });
+
+  it('moves an existing one to another pin, and only to a lamp when it must be one', async () => {
+    const { applyPick } = await import('../src/ui/components/TestBenchPanel.js');
+    const { w, source, lamp } = board();
+    applyPick(w, { kind: 'check' }, lamp.id, 1);
+    const check = w.bench.cases[0].checks[0];
+    expect(applyPick(w, { kind: 'check', id: check.id, lampOnly: true }, source.id, W.CircuitRed)).toBe('Pick a lamp');
+    expect(check.target.entityId).toBe(lamp.id);
+    applyPick(w, { kind: 'stimulus' }, source.id, W.CircuitRed);
+    const stimulus = w.bench.cases[0].stimuli[0];
+    applyPick(w, { kind: 'stimulus', id: stimulus.id }, lamp.id, W.CircuitGreen);
+    expect(stimulus.target).toEqual({ entityId: lamp.id, connectorId: W.CircuitGreen });
+    expect(applyPick(w, { kind: 'stimulus' }, 9999, 1)).toMatch(/not on the board/);
+  });
+});

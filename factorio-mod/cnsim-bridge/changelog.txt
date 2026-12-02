@@ -1,5 +1,5 @@
 ---------------------------------------------------------------------------------------------------
-Version: 0.7.0
+Version: 0.8.0
 Date: 2026-12-02
   Features:
     - In multiplayer, several players can watch the same circuit, each in the app next to their own game. Anyone can start the watch and anyone on the same team can join it; it goes on while somebody watches.
@@ -7,6 +7,7 @@ Date: 2026-12-02
     - Following a circuit only looks at entities of the player's own team.
     - A player's selection and a blueprint they hold go to their own app, and a second app no longer takes the first one's watch away.
   Changes:
+    - The mod and the CNSim app now share one version number and are released together.
     - Saves made with an earlier version of the mod forget a watch that was running.
 ---------------------------------------------------------------------------------------------------
 Version: 0.6.0

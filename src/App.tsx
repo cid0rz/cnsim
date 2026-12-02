@@ -6,7 +6,8 @@ import { openBoard, packBoard, boardInfo, hasContent } from './core/board.js';
 import { BOARD_KEY, browserStore, keepCopy, putSave, listSaves, startBoard, Startup } from './core/board-store.js';
 import { BoardsModal } from './ui/components/BoardsModal.js';
 import { NoticeList } from './ui/components/NoticeList.js';
-import { TestBenchPanel, addStimulus, addCheck } from './ui/components/TestBenchPanel.js';
+import { TestBenchPanel, addStimulus, addCheck, applyPick } from './ui/components/TestBenchPanel.js';
+import { pinPosition } from './core/geometry.js';
 import { WaveformOscilloscope, TRACE_COLORS } from './debugger/waveform-oscilloscope.js';
 import { EntityConfigModal } from './ui/components/EntityConfigModal.js';
 import { EntityInspector } from './ui/components/EntityInspector.js';
@@ -99,7 +100,9 @@ export const App: React.FC = () => {
   const notify = (notice: string) => setNotices((n) => (n.includes(notice) ? n : [...n, notice]));
   const [scopeOpen, setScopeOpen] = useState(true);
   const [chosenTab, setSideTab] = useState<SideTab>('inspect');
-  const [centerOn, setCenterOn] = useState<{ x: number; y: number }>();
+  /** The colours of each probe's traces, written by the logic analyzer and read by the board. */
+  const traceColors = useRef(new Map<string, string[]>());
+  const [centerOn, setCenterOn] = useState<{ x: number; y: number; zoom?: number }>();
   /** The right-hand panel can be folded away to give the board its room. */
   const [panelOpen, setPanelOpen] = useState(() => {
     try {
@@ -485,6 +488,33 @@ export const App: React.FC = () => {
       world.touch();
     }
     rerender();
+  };
+  /** A pin of the board was clicked while a stimulus or check waited for one. */
+  const finishPick = (entityId: number, connectorId: number) => {
+    if (tool.mode !== 'pick') return;
+    const request = tool.request;
+    const e = world.getEntity(entityId);
+    if (!e) return;
+    if (request.lampOnly && e.kind !== 'lamp') return showToast('Pick a lamp', 'warn');
+    editBench(() => applyPick(world, request, entityId, connectorId, stepped ? tick : undefined));
+    setTool({ mode: 'select' });
+  };
+  /** Selects the entity of a stimulus or check and brings its pin to the middle of the board, close enough to see it. */
+  /** Brings a point of the board to the middle of the view, close enough to see it. */
+  const centerAt = (x: number, y: number) => setCenterOn({ x, y, zoom: 24 });
+  /** Where a probe is: its pin, or the entity for a state. */
+  const showProbe = (p: Probe) => {
+    const e = world.getEntity(p.entityId);
+    if (!e) return showToast('That probe\'s entity is not on the board any more', 'warn');
+    const at = (p.mode === 'status' ? undefined : pinPosition(e, p.connectorId)) ?? e.position;
+    centerAt(at.x, at.y);
+  };
+  const showFixture = (entityId: number, connectorId: number) => {
+    const e = world.getEntity(entityId);
+    if (!e) return showToast('That entity is not on the board any more: pick another pin', 'warn');
+    setSelectedId(entityId);
+    const at = pinPosition(e, connectorId) ?? e.position;
+    centerAt(at.x, at.y);
   };
   const benchEdit = (fn: () => void) => {
     editBench(fn);
@@ -949,6 +979,7 @@ export const App: React.FC = () => {
               probes={probes}
               focusRequest={focusReq}
               centerOn={centerOn}
+              traceColors={traceColors}
               onSelect={(id) => {
                 setSelectedId(id);
                 if (id !== null) setSideTab('inspect');
@@ -960,9 +991,24 @@ export const App: React.FC = () => {
               onBeforeChange={pushUndo}
               onChange={changed}
               onToolDone={() => setTool({ mode: 'select' })}
+              onPickPin={finishPick}
               onLocked={lockedNotice}
               onTooFar={(reach) => showToast(`Too far: this wire reaches ${reach} tiles. Put an electric pole in between.`, 'warn')}
             />
+            {tool.mode === 'pick' && (
+              <div className="absolute top-2 left-1/2 -translate-x-1/2 z-20 flex items-center gap-3 rounded-lg border border-amber-500/70 bg-zinc-900/95 px-3 py-1.5 text-xs text-amber-200 shadow-lg">
+                <span>
+                  {tool.request.lampOnly
+                    ? 'Click a lamp on the board'
+                    : tool.request.id
+                      ? `Click the new pin for this ${tool.request.kind === 'stimulus' ? '⚡ stimulus' : '✓ check'}`
+                      : `Click a pin on the board to add a ${tool.request.kind === 'stimulus' ? '⚡ stimulus' : '✓ check'}`}
+                </span>
+                <button onClick={() => setTool({ mode: 'select' })} className="px-2 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200">
+                  Cancel (Esc)
+                </button>
+              </div>
+            )}
             <ChallengeBanner world={world} onOpen={() => openTab('challenges')} onLeave={leaveChallenge} />
             <LongWireNotice world={world} onShow={selectMany} />
             {stepped && (
@@ -998,7 +1044,7 @@ export const App: React.FC = () => {
               </div>
             )}
           </div>
-          <WaveformOscilloscope pointed={pointed} world={world} tick={tick} probes={probes} setProbes={setProbes} expanded={scopeOpen} onToggle={() => setScopeOpen(!scopeOpen)} onRewind={rewindTo} />
+          <WaveformOscilloscope traceColors={traceColors} onShowProbe={showProbe} pointed={pointed} world={world} tick={tick} probes={probes} setProbes={setProbes} expanded={scopeOpen} onToggle={() => setScopeOpen(!scopeOpen)} onRewind={rewindTo} />
         </main>
 
         {/* ---------------------------------------------------------------- sidebar */}
@@ -1060,6 +1106,10 @@ export const App: React.FC = () => {
                 entityId={selectedId}
                 liveTrain={liveTrain}
                 tick={tick}
+                onShow={(id) => {
+                  const e = world.getEntity(id);
+                  if (e) centerAt(e.position.x, e.position.y);
+                }}
                 onProbe={addProbe}
                 onProbeStatus={(id, status) => addProbe(id, 0, undefined, 'status', status)}
                 onEdit={openEditor}
@@ -1091,7 +1141,10 @@ export const App: React.FC = () => {
                 onEdit={editBench}
                 onStepThrough={stepThrough}
                 run={stepped ? { caseId: stepped.id, progress } : undefined}
-                onSelectEntity={(id) => setSelectedId(id)}
+                onShow={showFixture}
+                onPick={(request) => setTool(request ? { mode: 'pick', request } : { mode: 'select' })}
+                picking={tool.mode === 'pick' ? tool.request : null}
+                onNotice={(text) => showToast(text, 'warn')}
               />
             ) : (
               <MinigamePanel

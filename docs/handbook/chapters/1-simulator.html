@@ -8,7 +8,7 @@
 <div class="card"><h4>Debug</h4><p>Inspector, wire tooltips, logic analyzer with breakpoints, and a test bench that injects and checks signals.</p></div>
 <div class="card"><h4>Exchange</h4><p>Blueprint strings both ways, named boards, files and share links.</p></div>
 <div class="card"><h4>Trains</h4><p>Schedules, wait conditions, interrupts and wagon inserters, so that train logic can be tried without rails.</p></div>
-<div class="card"><h4>Live</h4><p>Follow the board in your game: signals and trains, every tick, with pause and slow motion.</p></div>
+<div class="card"><h4>Live</h4><p>Follow the board in your game: signals and trains, every tick, with pause and slow motion, also with other players.</p></div>
 <div class="card"><h4>Learn</h4><p>12 examples, 16 challenges and two train logistics showcases.</p></div>
 <div class="card"><h4>Verify</h4><p>The same circuits run in the simulator and in a headless Factorio, and are compared tick by tick.</p></div>
 </div>
@@ -54,7 +54,7 @@ npm run dev                # http://localhost:3000, reachable from this computer
 <p>Builds in <code>dist/</code> never include the art, which belongs to Wube Software.</p>
 
 <h2>The screen</h2>
-<div class="note">The pictures in this handbook show text badges, such as <code>CC</code> or <code>Fe</code>. With Factorio installed on your computer, the app draws the game's own icons instead.</div>
+<div class="note">The pictures show the app with the game's own icons, which it reads from your installed Factorio. Without the game it draws text badges, such as <code>CC</code> or <code>Fe</code>, in their place. Factorio's art belongs to Wube Software; none of it comes with CNSim.</div>
 {{marked hero | The app, here running the 2.0 demo with the Trains tab open
 time: <b>Time controls:</b> step back, Run/Pause, step 1, step 60, reset, speed, and the current tick.
 edit: <b>Undo, redo, Alt mode</b> (settings and outputs on the board) and <b>wire display</b>.
@@ -152,9 +152,11 @@ panel: <b>Side panel:</b> Inspector, Test bench, Challenges, Game, and Trains wh
 <p>Plot buttons in the inspector add a probe. A probe can watch one signal on a wire, a whole pin (every signal it ever carries), an entity's own output, or a <b>status</b>: lamp on or off with its colour, an enable condition, a train limit, priority or stack size set by signal, or a display's message.</p>
 {{shot analyzer | Ten named probes of the 2.0 demo. The one-tick order shows as a spike.}}
 <ul>
+<li>The circle around a probed pin has the colour of its line, and <b>clicking a row</b> brings the probe to the middle of the board; the position written under an entity's name in the inspector does the same.</li>
 <li><b>Rename</b> a trace by clicking its name; the name is kept with the board and heads its CSV column.</li>
 <li><b>Breakpoint:</b> the pause button on a probe stops the run when the value meets a condition.</li>
 <li><b>Scales</b> keep the widest range they have seen, so a trace does not jump when a large value leaves the window; <b>Fit scales</b> fits them again.</li>
+<li><b>Newest right / newest left</b> turns the time axis round: by default new values arrive at the right and older ones scroll away to the left; with the newest on the left they enter from the left and move right. It is remembered.</li>
 <li>The <b>window</b> list sets how many ticks are shown; drag the top edge for height; click the plot to rewind to that tick.</li>
 <li><b>Record</b> writes every probe tick by tick, in the order things happen, until <b>Stop &amp; save</b> downloads a CSV.</li>
 </ul>
@@ -169,6 +171,7 @@ panel: <b>Side panel:</b> Inspector, Test bench, Challenges, Game, and Trains wh
 </tbody>
 </table>
 <ol class="steps">
+<li><b>Add a stimulus or a check</b> with the <b>Add</b> button, then <b>click a pin on the board</b>: it is made right there (a lamp becomes a check of its state). Each item names its entity in full; the crosshair beside it picks another pin, and clicking the item brings its pin to the middle of the board. Esc cancels.</li>
 <li><b>Run all</b> runs every case on a copy of the board and reports each check, with the first failing tick and the value found. Your board is not touched.
 {{shot tests-report | The Test bench tab after running a case}}</li>
 <li><b>Step through</b> runs one case on the board itself. The bar over the board steps both ways, plays, or jumps to the end, and says what is injected now and how many checks passed, failed or are open. Check marks on the board turn into ✓ or ✗ while their range is on.
@@ -205,6 +208,7 @@ panel: <b>Side panel:</b> Inspector, Test bench, Challenges, Game, and Trains wh
 <li>Install the mod: in the game, <b>Mods</b> and search <b>CNSim bridge</b> (or take it from the mod portal, from the zip in the download, or run <code>npm run install-mod</code> with Factorio closed; run that again after updating the app).</li>
 <li>In Steam: Factorio → Properties → Launch options:<pre>--enable-lua-udp 34200</pre></li>
 <li>Start the app, open the <b>Game</b> tab, then load a game with the mod enabled. The dot turns green.</li>
+<li>The app and the mod share one version number. The <b>Game</b> tab says when the mod in your game is older or newer than the app, and Help (<kbd>?</kbd>) shows the app's version.</li>
 </ol>
 <h3>Use it</h3>
 {{shot live-ready | The Game tab, connected. Here and below the “game” is a headless Factorio running the 2.0 demo.}}

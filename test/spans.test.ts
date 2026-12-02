@@ -67,3 +67,21 @@ describe('analyzer scales', () => {
     expect(memory.update('b', 'q', [], value)).toEqual({ min: 0, max: 100 });
   });
 });
+
+describe('the analyzer\'s direction', () => {
+  it('finds the sample under the pointer, with the newest on the right or on the left', async () => {
+    const { sampleIndexAt } = await import('../src/debugger/waveform-oscilloscope.js');
+    // 120 ticks in 600 px: 5 px each; 20 samples so far, so the data is 100 px wide
+    const width = 600, step = 5, x0 = width - 20 * step;
+    // newest on the right: the last sample is under the right edge, the first at the start of the data
+    expect(sampleIndexAt(width - 1, width, x0, step, false)).toBe(19);
+    expect(sampleIndexAt(x0 + 1, width, x0, step, false)).toBe(0);
+    // newest on the left: mirrored
+    expect(sampleIndexAt(1, width, x0, step, true)).toBe(19);
+    expect(sampleIndexAt(98, width, x0, step, true)).toBe(0);
+    // beyond the data there is no sample
+    expect(sampleIndexAt(300, width, x0, step, false)).toBeLessThan(0);
+    expect(sampleIndexAt(300, width, x0, step, true)).toBeLessThan(0);
+    expect(sampleIndexAt(width - 1, width, x0, step, true)).toBeLessThan(0);
+  });
+});

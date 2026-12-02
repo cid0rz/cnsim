@@ -47,9 +47,9 @@ try {
   await app.view({ x0: 54, y0: 90, x1: 90, y1: 104 }, 1);
   await wait(1500);
   await app.shot(img('live-inspector'));
-  await app.view(parts.bounds, 14);
-  await app.video(`${IMG}/clip-live.mp4`, 90, { x: 70, y: 60, width: 1330, height: 744 }, async () => wait(120), 8);
   await app.click('Game');
+  await app.view(parts.bounds, 14);
+  await app.video(`${IMG}/clip-live.mp4`, 90, { x: 0, y: 0, width: 1440, height: 900 }, async () => wait(120), 8);
   await app.click('Pause game');
   await wait(1500);
   await app.shot(img('live-paused'));

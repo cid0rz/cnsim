@@ -11,7 +11,7 @@ export type ToGame =
   /** Find the board's blueprint in the game (with `place`: put it in the cursor and wait for it) and capture it. */
   | { t: 'follow'; bp: string; place: boolean }
   | { t: 'watch'; capture: number; every?: number }
-  /** Ask for the circuit another player is watching, to watch it too (mod 0.7.0). */
+  /** Ask for the circuit another player is watching, to watch it too (mod 0.8.0). */
   | { t: 'join' }
   | { t: 'unwatch' }
   /** A frame was missed: the next one must carry everything again. */
@@ -35,7 +35,7 @@ export interface GameStatus {
   watching?: number;
   /** Waiting for a blueprint of the app to be placed. Absent in mods older than 0.5.0, which cannot follow one. */
   waiting?: boolean;
-  /** Who started the watch that is running in the game (mod 0.7.0 and later; absent when nobody watches). */
+  /** Who started the watch that is running in the game (mod 0.8.0 and later; absent when nobody watches). */
   owner?: string;
   /** This app takes part in that watch. */
   joined?: boolean;

@@ -92,3 +92,16 @@ describe('the traces of a test item', () => {
     expect(of({ entityId: 2, connectorId: 1, mode: 'lamp', signals: [] })).toEqual([]);
   });
 });
+
+describe('trace colours', () => {
+  it('give a probe\'s first line its own colour, so that the circle on the board and the line match', async () => {
+    const { traceColor, TRACE_COLORS } = await import('../src/core/probes.js');
+    // a colour that is not in the palette (the showcases choose their own) still colours the first line
+    expect(traceColor({ color: '#f59e0b' }, 0)).toBe('#f59e0b');
+    expect(traceColor({ color: TRACE_COLORS[2] }, 0)).toBe(TRACE_COLORS[2]);
+    // the other signals of a whole pin go on through the palette, from the probe's own place in it
+    expect(traceColor({ color: TRACE_COLORS[2] }, 1)).toBe(TRACE_COLORS[3]);
+    expect(traceColor({ color: TRACE_COLORS[TRACE_COLORS.length - 1] }, 1)).toBe(TRACE_COLORS[0]);
+    expect(traceColor({ color: '#f59e0b' }, 2)).toBe(TRACE_COLORS[2]);
+  });
+});

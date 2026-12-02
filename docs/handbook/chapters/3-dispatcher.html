@@ -407,15 +407,14 @@ order: <b>Row 8: order</b>
 </table>
 
 <h2>Capture the game pictures</h2>
-<p>This handbook shows CNSim only, because pictures from the game contain Factorio's art, which belongs to Wube Software. For your own use you can build a <b>private copy</b> that also shows the demo in your game. A console command takes the pictures. It takes two to five minutes of game time: it waits for trains to reach provider A and requester W.</p>
+<p>The pictures and clips of the game in this chapter were taken by one console command, so they can be taken again after the demo changes. It takes two to five minutes of game time: it waits for trains to reach provider A and requester W.</p>
 <div class="warn">The command <b>changes the demo</b>: it refills the provider chests, empties the requesters, adds fuel and switches the demo's trains to automatic. It also replaces the pictures an earlier run left in <code>script-output/cnsim-dispatcher2</code>. Use it in an editor test world. Like any console command it turns off achievements for that save.</div>
 <ol class="steps">
 <li>Build the demo as in <a href="#run-it-in-factorio">Run it in Factorio</a>.</li>
 <li>Press <kbd>`</kbd> to open the console, paste the line below and press <kbd>Enter</kbd>. If the game warns that commands disable achievements, send it once more. It is also in <code>docs/handbook/capture-in-game-2.txt</code>.
 {{command}}</li>
 <li>Leave the game running, unpaused, until it prints that it has finished. The pictures are in <code>script-output/cnsim-dispatcher2</code> in Factorio's user folder (<code>~/.factorio</code> on Linux).</li>
-<li>Build the private copy, which is written to <code>docs/private/cnsim-handbook.html</code>:<pre>node docs/handbook/build.mjs --game-pictures</pre></li>
+<li>Take them into the handbook and build it:<pre>node docs/handbook/build.mjs --game-pictures</pre></li>
 </ol>
-<div class="warn"><b>Keep the private copy to yourself.</b> It and its pictures are in <code>docs/private/</code>, which git ignores. Do not commit or publish them.</div>
 <h3>Optional: a recording by hand</h3>
-<p>The command cannot show a player at work. To include that, record the screen with CNSim and Factorio side by side: click <b>Send board and follow it</b>, place the blueprint, wait until the red <b>LIVE</b> badge appears and the first train leaves. Keep it under a minute, save it as <code>docs/private/ingame/follow.mp4</code> and build the private copy again.</p>
+<p>The command cannot show a player at work. To include that, record the screen with CNSim and Factorio side by side: click <b>Send board and follow it</b>, place the blueprint, wait until the red <b>LIVE</b> badge appears and the first train leaves. Keep it under a minute, save it as <code>docs/handbook/ingame/follow.mp4</code> and build the handbook again.</p>

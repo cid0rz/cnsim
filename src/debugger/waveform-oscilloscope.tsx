@@ -5,14 +5,14 @@ import { signalDisplay } from '../core/types/signal-catalog.js';
 import { signalKey } from '../core/types/signal.js';
 import { COMPARATORS, Comparator } from '../core/math/conditions.js';
 import { prettyName } from '../renderer/circuit-canvas.js';
-import { Probe, BenchFocus, FOCUS_COLORS, channelOf, rename, tracesOf } from '../core/probes.js';
+import { Probe, BenchFocus, FOCUS_COLORS, TRACE_COLORS, channelOf, rename, tracesOf, traceColor } from '../core/probes.js';
 import { downloadText } from '../ui/download.js';
 import { SignalIcon, SignalPicker, NumberInput } from '../ui/components/SignalPicker.js';
-import { Activity, ChevronDown, ChevronUp, Trash2, OctagonPause, Ruler, Circle, Square, MoveVertical, Pencil } from 'lucide-react';
+import { Activity, ChevronDown, ChevronUp, Trash2, OctagonPause, Ruler, Circle, Square, MoveVertical, Pencil, ArrowLeftRight } from 'lucide-react';
 import { Recording } from './recorder.js';
 import { Span, SpanMemory } from './spans.js';
 
-export const TRACE_COLORS = ['#38bdf8', '#fbbf24', '#f472b6', '#34d399', '#a78bfa', '#fb7185', '#22d3ee', '#facc15'];
+export { TRACE_COLORS };
 
 interface Props {
   world: SimulationWorld;
@@ -24,6 +24,10 @@ interface Props {
   onRewind: (tick: number) => void;
   /** The test item under the pointer: its traces are marked. */
   pointed?: BenchFocus | null;
+  /** Filled with the colours of every probe's traces, for the board to draw its circles the same. */
+  traceColors?: React.MutableRefObject<Map<string, string[]>>;
+  /** A probe was clicked: show where it is on the board. */
+  onShowProbe?: (probe: Probe) => void;
 }
 
 /** Smallest and largest height of one trace; between them traces grow with the panel. */
@@ -33,6 +37,12 @@ const MIN_HEIGHT = 92;
 /** Room always left for the toolbar and the board above the analyzer. */
 const KEEP_ABOVE = 220;
 const HEIGHT_KEY = 'cnsim.analyzer.height';
+const FLOW_KEY = 'cnsim.analyzer.flow';
+
+/** Which visible sample (0 = the oldest) lies under a pointer `px` pixels from the left; with the newest on the left time runs right to left. */
+export function sampleIndexAt(px: number, width: number, x0: number, step: number, flipped: boolean): number {
+  return Math.floor(((flipped ? width - px : px) - x0) / step);
+}
 const WINDOWS = [60, 120, 300, 600, 1800];
 
 function savedHeight(): number | null {
@@ -155,11 +165,28 @@ const TraceName: React.FC<{ given?: string; own: string; onRename: (name: string
   );
 };
 
-export const WaveformOscilloscope: React.FC<Props> = ({ world, tick, probes, setProbes, expanded, onToggle, onRewind, pointed }) => {
+export const WaveformOscilloscope: React.FC<Props> = ({ world, tick, probes, setProbes, expanded, onToggle, onRewind, pointed, traceColors, onShowProbe }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(600);
   const [windowTicks, setWindowTicks] = useState(120);
+  /** Which side the newest values are on: the default scrolls to the left, `left` draws time right to left, so new values enter from the left. */
+  const [flow, setFlow] = useState<'right' | 'left'>(() => {
+    try {
+      return localStorage.getItem(FLOW_KEY) === 'left' ? 'left' : 'right';
+    } catch {
+      return 'right';
+    }
+  });
+  const flipped = flow === 'left';
+  const chooseFlow = (next: 'right' | 'left') => {
+    setFlow(next);
+    try {
+      localStorage.setItem(FLOW_KEY, next);
+    } catch {
+      /* the choice just is not remembered */
+    }
+  };
   const [cursor, setCursor] = useState<number | null>(null); // x in px
   /** Measurement marker A (tick), placed with Shift+click; hover gives B. */
   const [markA, setMarkA] = useState<number | null>(null);
@@ -197,7 +224,12 @@ export const WaveformOscilloscope: React.FC<Props> = ({ world, tick, probes, set
   const ROW = size.height === null ? MIN_ROW : Math.min(MAX_ROW, Math.max(MIN_ROW, Math.floor(size.height / Math.max(1, rows.length))));
   const height = Math.max(ROW, rows.length * ROW);
   /** A watched pin's traces take successive colours, starting with its own. */
-  const colorOf = (r: ProbeRow) => TRACE_COLORS[(Math.max(0, TRACE_COLORS.indexOf(r.probe.color)) + r.index) % TRACE_COLORS.length];
+  const colorOf = (r: ProbeRow) => traceColor(r.probe, r.index);
+  // tell the board which colours each probe's traces have, for the circle around its pin
+  if (traceColors) {
+    traceColors.current.clear();
+    for (const r of rows) traceColors.current.set(r.probe.id, [...(traceColors.current.get(r.probe.id) ?? []), colorOf(r)]);
+  }
   const marked = pointed ? tracesOf(pointed, rows, (id, connector) => world.wireGraph.getNetworkForNode(id, connector)) : undefined;
   const markedKey = marked ? Array.from(marked).join() : '';
   // bring the first marked trace into view, scrolling only the analyzer
@@ -212,7 +244,7 @@ export const WaveformOscilloscope: React.FC<Props> = ({ world, tick, probes, set
   const step = width / windowTicks;
   const x0 = width - visible.length * step; // left edge of data
 
-  const cursorIndex = cursor === null ? null : Math.floor((cursor - x0) / step);
+  const cursorIndex = cursor === null ? null : sampleIndexAt(cursor, width, x0, step, flipped);
   const cursorSnap = cursorIndex !== null && cursorIndex >= 0 && cursorIndex < visible.length ? visible[cursorIndex] : null;
 
   useEffect(() => {
@@ -227,6 +259,20 @@ export const WaveformOscilloscope: React.FC<Props> = ({ world, tick, probes, set
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.fillStyle = '#0c0d0f';
     ctx.fillRect(0, 0, width, height);
+    // everything is drawn as if time ran left to right; with the newest on the left the picture is mirrored,
+    // and writing goes through `put`, which keeps the text readable
+    if (flipped) {
+      ctx.translate(width, 0);
+      ctx.scale(-1, 1);
+    }
+    const put = (text: string, x: number, y: number) => {
+      if (!flipped) return ctx.fillText(text, x + 2, y);
+      ctx.save();
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.textAlign = 'right';
+      ctx.fillText(text, width - x - 2, y);
+      ctx.restore();
+    };
 
     // vertical tick grid (every 10 ticks, stronger every 60)
     if (visible.length) {
@@ -243,7 +289,7 @@ export const WaveformOscilloscope: React.FC<Props> = ({ world, tick, probes, set
         if (t % 60 === 0 && step * 60 > 40) {
           ctx.fillStyle = '#52525b';
           ctx.font = '9px ui-monospace, monospace';
-          ctx.fillText(String(t), x + 2, height - 3);
+          put(String(t), x, height - 3);
         }
       }
       void firstTick;
@@ -312,7 +358,7 @@ export const WaveformOscilloscope: React.FC<Props> = ({ world, tick, probes, set
         if (x < nextFree) return;
         const text = label(i);
         nextFree = x + Math.max(28, ctx.measureText(text).width + 8);
-        ctx.fillText(text, x + 2, Math.max(top + 9, yOf(v) - 3));
+        put(text, x, Math.max(top + 9, yOf(v) - 3));
       });
       // breakpoint threshold
       if (p.breakpoint?.enabled) {
@@ -395,6 +441,15 @@ export const WaveformOscilloscope: React.FC<Props> = ({ world, tick, probes, set
           </button>
         )}
         {expanded && (
+          <button
+            onClick={() => chooseFlow(flipped ? 'right' : 'left')}
+            title={flipped ? 'The newest values are on the left and older ones move right. Click to put the newest on the right.' : 'The newest values are on the right and older ones move left. Click to put the newest on the left.'}
+            className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 text-[11px] text-zinc-300 whitespace-nowrap"
+          >
+            <ArrowLeftRight className="w-3 h-3" /> newest {flipped ? 'left' : 'right'}
+          </button>
+        )}
+        {expanded && (
           <label className="flex items-center gap-1 text-[11px] text-zinc-400">
             window
             <select value={windowTicks} onChange={(e) => setWindowTicks(Number(e.target.value))} className="bg-zinc-800 border border-zinc-700 rounded px-1 py-0.5">
@@ -460,7 +515,12 @@ export const WaveformOscilloscope: React.FC<Props> = ({ world, tick, probes, set
                 <div
                   key={row.id}
                   data-marked={marked?.has(row.id) || undefined}
-                  className="px-2 flex flex-col justify-center border-b border-zinc-800/80"
+                  onClick={(e) => {
+                    // a click that is not on a button or a field shows the probe on the board
+                    if (!(e.target as HTMLElement).closest('input,button,select,textarea,label')) onShowProbe?.(p);
+                  }}
+                  title="Click to show it on the board"
+                  className="px-2 flex flex-col justify-center border-b border-zinc-800/80 cursor-pointer"
                   style={{
                     height: ROW,
                     ...(pointed && marked?.has(row.id) ? { background: `${FOCUS_COLORS[pointed.kind]}2e`, boxShadow: `inset 4px 0 0 ${FOCUS_COLORS[pointed.kind]}` } : {})
