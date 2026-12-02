@@ -11,6 +11,7 @@
 <tr><td>Content</td><td><code>src/minigame</code></td><td>Circuit builder, examples, challenge levels, showcases</td></tr>
 <tr><td>Browser end of the link</td><td><code>src/bridge</code></td><td>Listens to the relay, sends requests</td></tr>
 <tr><td>Local server</td><td><code>tools/factorio/*-plugin.ts</code></td><td>Icons from the game; relay between browser and game</td></tr>
+<tr><td>Release server</td><td><code>tools/serve.ts</code></td><td>The same, with the built app, as one file for the downloadable release (<code>node cnsim.mjs</code>)</td></tr>
 <tr><td>In the game</td><td><code>factorio-mod/cnsim-bridge</code></td><td>Capture, follow, watch, pause, slow, send blueprints</td></tr>
 <tr><td>Verification</td><td><code>test/</code>, <code>tools/factorio</code></td><td>Unit tests, headless game comparison, generators</td></tr>
 </tbody>
@@ -83,7 +84,9 @@
 <h3>On the wire</h3>
 <p>Every packet is <code>CNS1 &lt;message id&gt; &lt;part&gt; &lt;parts&gt; </code> followed by a piece of JSON. Towards the game a piece is at most 3500 bytes, sent in bursts of 16, because larger or faster traffic gets dropped. Towards the app a piece is at most 32 000 bytes. The message types are listed in <code>src/core/live.ts</code>.</p>
 <h3>Who may talk to it</h3>
-<p>The two relay addresses answer only a browser on this computer that is showing the app itself: loopback address, local host name, same origin. The game accepts a short fixed list of requests and never runs code it receives. The development server listens on <code>localhost</code> only, and lets no other web page, on this computer or elsewhere, read what it serves.</p>
+<p>The two relay addresses answer only a browser on this computer that is showing the app itself: loopback address, local host name, same origin. The game accepts a short fixed list of requests and never runs code it receives. The development server and the release server listen on <code>localhost</code> only, and let no other web page, on this computer or elsewhere, read what they serve.</p>
+<h3>Versions</h3>
+<p>The app and the mod have their own version numbers. The app is built for one mod version and the Game tab says when the game has another; the messages between them only grow, so an older mod still works with what it knows. <code>RELEASING.md</code> in the repository has the rules and the release steps.
 <h3>Finding the board in the game</h3>
 <p><code>follow.lua</code> takes the app's blueprint and searches the surfaces for the entities that tell one circuit from another (combinators, constants, lamps, displays, speakers, switches, stops and radars). It starts from the rarest names, tries the eight placings, scores a sample first and then all, and needs at least half to be there.</p>
 {{diagram placings | The eight ways a blueprint can lie}}
@@ -129,6 +132,8 @@ src/minigame/                  builder, examples, levels, showcases
 src/bridge/                    browser end of the live link
 factorio-mod/                  cnsim-bridge (released) and test-runner
 tools/factorio/                headless server, comparison, generators, Vite plugins
+tools/serve.ts                 the release server
+scripts/                       install-mod, assets, package
 test/                          vitest and game tests
 docs/handbook/                 the sources of this handbook</pre>
 <h3>Adding an entity</h3>

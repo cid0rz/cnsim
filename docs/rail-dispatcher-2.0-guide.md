@@ -52,7 +52,7 @@ Point at any combinator to read what it does. Opening a combinator shows the liv
 
 ### Watch it live in CNSim
 
-CNSim can show the system as your game runs it: signals, probes and trains. It needs the **CNSim bridge** mod, version 0.6.0, set up as in [the mod's readme](../factorio-mod/README.md).
+CNSim can show the system as your game runs it: signals, probes and trains. It needs the **CNSim bridge** mod, version 0.7.0 or later, set up as in [the mod's readme](../factorio-mod/README.md).
 
 1. In CNSim, load the demo from **Examples** and open the **Game** tab. The dot turns green once the game answers.
 2. Click **Send board and follow it**. The demo is now in your cursor in Factorio.

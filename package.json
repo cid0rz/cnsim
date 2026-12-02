@@ -1,6 +1,6 @@
 {
   "name": "factorio-cnsim",
-  "version": "1.0.0",
+  "version": "0.8.0",
   "description": "Factorio Circuit Network Simulator and Debugger",
   "type": "module",
   "private": true,
@@ -18,7 +18,8 @@
     "ingame-tests": "GEN_INGAME=1 vitest run test/ingame-tests.test.ts",
     "game-test": "GAME_TEST=1 vitest run test/game.test.ts",
     "showcase": "GAME_TEST=1 GAME_WRITE_SHOWCASE=1 vitest run test/game.test.ts -t \"rail dispatcher\"",
-    "game-data": "GAME_TEST=1 GAME_WRITE_DATA=1 vitest run test/game.test.ts -t regenerates"
+    "game-data": "GAME_TEST=1 GAME_WRITE_DATA=1 vitest run test/game.test.ts -t regenerates",
+    "package": "node scripts/package.mjs"
   },
   "dependencies": {
     "@types/pako": "^2.0.4",

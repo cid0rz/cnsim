@@ -16,6 +16,7 @@ import { GamePanel } from './ui/components/GamePanel.js';
 import { ChallengeBanner } from './ui/components/ChallengeBanner.js';
 import { useGameBridge, ReceivedCapture } from './bridge/use-game-bridge.js';
 import { GameFrame, LiveStream, renumberFrame } from './core/live.js';
+import { APP_VERSION, WANTED_MOD } from './core/version.js';
 import { PALETTE } from './core/entities/factory.js';
 import { EntityIcon } from './ui/components/EntityIcon.js';
 import { EntityPalette } from './ui/components/EntityPalette.js';
@@ -1197,7 +1198,7 @@ const HelpOverlay: React.FC<{ onClose: () => void }> = ({ onClose }) => {
           </tbody>
         </table>
         <p className="text-[10px] text-zinc-500 leading-relaxed">
-          CNSim © 2026 cid0rz, MIT licence. An unofficial fan project, not affiliated with or endorsed by Wube Software. Factorio, its art and its game data belong to Wube Software Ltd.
+          CNSim {APP_VERSION} (made for bridge mod {WANTED_MOD}) © 2026 cid0rz, MIT licence. An unofficial fan project, not affiliated with or endorsed by Wube Software. Factorio, its art and its game data belong to Wube Software Ltd.
         </p>
         <div className="text-right">
           <button onClick={onClose} className="px-3 py-1 rounded bg-amber-600 text-zinc-950 font-semibold">

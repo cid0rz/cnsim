@@ -17,7 +17,7 @@ Version 1.0 works, but its cost grows with every item and every new station need
 | Largest need always wins | Priorities, and no request waits forever |
 | A stuck or half-unloaded train needs a person | Timeouts and a rule for leftover cargo |
 
-## What I tried before planning
+## What was tried before planning
 
 Both ideas the plan leans on worked: one combinator can remember every item, and trains can find stations by item alone.
 
@@ -70,11 +70,11 @@ Stations must then answer one at a time, so the poll goes by station: the dispat
 
 This packing allows station numbers up to 63, amounts up to 1,048,575 and priorities 1 to 31.
 
-## Decisions for you
+## Decisions
 
 All 14 were decided on 2026-11-30. Decisions 1, 4 and 8 changed after the first draft of this plan.
 
-| # | Decision | Options | I recommend | Your choice |
+| # | Decision | Options | Recommended | Chosen |
 | --- | --- | --- | --- | --- |
 | 1 | Architecture | A, B or C above | C | A, letters |
 | 2 | Which items | Any item; a list of common items; today's two | Any item, with an optional allow list | As recommended |
@@ -91,7 +91,7 @@ All 14 were decided on 2026-11-30. Decisions 1, 4 and 8 changed after the first 
 | 13 | Quality | Normal only; every quality as its own goods | Normal only | As recommended |
 | 14 | Size of the demo | Today's 3 + 3 stations; larger, such as 5 + 5 with 5 items | 4 + 4 stations, 4 items, 3 trains | As recommended |
 
-## After you decide
+## After the decisions
 
 1. Detailed design: written, with the dispatcher prototyped in CNSim.
 2. Build the dispatcher and the two station types in CNSim, with tests.

@@ -6,21 +6,26 @@ It is an unofficial mod, not affiliated with or endorsed by Wube Software. MIT l
 
 ## Setup
 
-1. Install the mod (run it again after updating the app):
+You need three things: the mod, a launch option for the game, and the CNSim app running on the same computer.
 
-   ```bash
-   npm run install-mod
-   ```
+1. **Install the mod** (with Factorio closed, or from the game's own Mods menu), in any one of these ways:
+   - from the game: **Mods** → search **CNSim bridge** → install, then make sure it is enabled;
+   - from the mod portal, https://mods.factorio.com (search *CNSim bridge*): download the zip and put it, as it is, in Factorio's `mods` folder;
+   - from a CNSim release: the app's download holds `mod/cnsim-bridge_<version>.zip`, to put in the `mods` folder the same way;
+   - from the source: `npm run install-mod` copies the mod into the mods folder (run it again after updating the app). It looks in the usual places; pass a folder, or set `FACTORIO_MODS`, if yours is elsewhere.
 
-2. In Steam: Factorio → Properties → Launch options:
+   The `mods` folder is `~/.factorio/mods` on Linux, `%APPDATA%\Factorio\mods` on Windows and `~/Library/Application Support/factorio/mods` on macOS.
 
-   ```
-   --enable-lua-udp 34200
-   ```
+2. **Start Factorio with the launch option** `--enable-lua-udp 34200`:
+   - **Steam:** right-click Factorio → Properties → General → Launch options.
+   - **Not Steam:** add it to the command that starts the game (a Windows shortcut's *Target*, for instance `...\factorio.exe --enable-lua-udp 34200`), or run `factorio --enable-lua-udp 34200`.
+   - It makes the game listen on that port on this computer only. Without it the mod does nothing.
 
-3. Start the app on that computer (`./start.sh`), open its **Game** tab, then load a game with **CNSim bridge** enabled under Mods. The dot turns green.
+3. **Start the app** on that computer ([README](../README.md#get-it)), open its **Game** tab, then load a game with **CNSim bridge** enabled. The dot turns green. The Game tab tells you if the mod in the game is older or newer than the app expects.
 
-To use another port, change the launch option and start the app with `CNSIM_GAME_PORT=<port>`.
+To use another port, change the launch option and start the app with `CNSIM_GAME_PORT=<port>`. In multiplayer, each player who wants to watch does all three on their own computer, each with their own port if they share one.
+
+The mod needs Factorio 2.1. Windows and macOS locations are included but have not been tried; the mod and the app were made and tested on Linux with Steam.
 
 ## Use
 
@@ -72,16 +77,7 @@ The automated test (`npm run game-test`) covers the relay, area capture, live fr
 
 ## Publishing the mod
 
-The folder `cnsim-bridge/` is the release: it holds no test commands and none of the game's files.
-
-1. For a new release, raise `version` in `info.json` and add a section to `changelog.txt`.
-2. Package it, naming the file after that version:
-
-   ```bash
-   cd factorio-mod && zip -r ../cnsim-bridge_0.7.0.zip cnsim-bridge
-   ```
-
-3. Upload it at <https://mods.factorio.com>, choosing the MIT licence and saying in the description that it needs the CNSim app and the launch option above.
+`npm run package` makes `release/cnsim-bridge_<version>.zip` (the folder `cnsim-bridge/` as the mod portal and the game want it: no test commands, none of the game's files) after checking that `info.json`, `changelog.txt` and the thumbnail are in order. The whole procedure, with the versioning rules, is in [RELEASING.md](../RELEASING.md); the texts for the portal page are in [PORTAL.md](PORTAL.md).
 
 Before uploading, read the mod portal section of the [Factorio Terms of Service](https://www.factorio.com/terms-of-service): uploading grants Wube Software rights over the upload, and it may edit or remove a listing.
 

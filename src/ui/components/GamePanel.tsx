@@ -1,5 +1,6 @@
 import React from 'react';
 import { GameBridge, ReceivedCapture } from '../../bridge/use-game-bridge.js';
+import { WANTED_MOD, checkMod } from '../../core/version.js';
 
 interface Props {
   bridge: GameBridge;
@@ -106,6 +107,17 @@ export const GamePanel: React.FC<Props> = ({ bridge, watching, tick, rate, pause
             <span className="text-zinc-400">Waiting for the game…</span>
           )}
         </div>
+        {online && status && checkMod(status.mod) === 'older' && (
+          <p className="text-amber-400 leading-relaxed">
+            The mod in your game is {status.mod}; this app was made for {WANTED_MOD}. It works, but without what came later. Quit Factorio and update the mod (from the
+            mod portal, or <Code>npm run install-mod</Code>).
+          </p>
+        )}
+        {online && status && checkMod(status.mod) === 'newer' && (
+          <p className="text-amber-400 leading-relaxed">
+            The mod in your game is {status.mod}, newer than the {WANTED_MOD} this app was made for: update the app too.
+          </p>
+        )}
         {paused && !canResume && (
           <p className="text-zinc-400 leading-relaxed">
             This mod version cannot hear the app while paused. Continue in the game with <Code>/cnsim-resume</Code>, then quit Factorio and run{' '}

@@ -14,7 +14,11 @@
 </div>
 
 <h2>Getting started</h2>
-<p>You need Node 22.18 or newer. Factorio is optional: without it the app runs with text badges instead of icons, and without the game comparison and the live link.</p>
+<p>Factorio is optional: without it the app runs with text badges instead of icons, and without the game comparison and the live link. It was made and tested on Linux, in Chrome or Chromium; Windows and macOS are included but untried.</p>
+<h3>Download</h3>
+<p>Install Node.js 22 or newer, download <code>cnsim_&lt;version&gt;.zip</code> from the Releases page of the repository, unzip it and run <code>./start.sh</code> (Linux, macOS) or <code>start.bat</code> (Windows). The app opens in your browser at an address that works on this computer only. The download holds the built app, its small server and the mod; nothing is installed.</p>
+<h3>From the source</h3>
+<p>You need Node 22.18 or newer.</p>
 <pre>./start.sh                 # install if needed, start the app, open the browser
 ./start.sh --prod          # build and serve the optimised version
 ./start.sh --port 4000     # another port
@@ -32,6 +36,7 @@ npm run dev                # http://localhost:3000, reachable from this computer
 <tr><td><code>npm run showcase</code></td><td>Rewrite and rerun the train showcase blueprints</td></tr>
 <tr><td><code>npm run assets</code></td><td>Export the game's icons into a folder, for a computer without the game</td></tr>
 <tr><td><code>npm run install-mod</code></td><td>Copy the bridge mod into Factorio's mods folder</td></tr>
+<tr><td><code>npm run package</code></td><td>Make the release zips (the app, and the mod for the mod portal) in <code>release/</code></td></tr>
 <tr><td><code>node docs/handbook/build.mjs</code></td><td>Build this handbook</td></tr>
 </tbody>
 </table>
@@ -197,7 +202,7 @@ panel: <b>Side panel:</b> Inspector, Test bench, Challenges, Game, and Trains wh
 <p>With the <b>CNSim bridge</b> mod, the app talks to the Factorio you are playing on the same computer. Nothing leaves the machine.</p>
 <h3>Set up once</h3>
 <ol class="steps">
-<li>With Factorio closed, install the mod. Run this again after updating the app.<pre>npm run install-mod</pre></li>
+<li>Install the mod: in the game, <b>Mods</b> and search <b>CNSim bridge</b> (or take it from the mod portal, from the zip in the download, or run <code>npm run install-mod</code> with Factorio closed; run that again after updating the app).</li>
 <li>In Steam: Factorio → Properties → Launch options:<pre>--enable-lua-udp 34200</pre></li>
 <li>Start the app, open the <b>Game</b> tab, then load a game with the mod enabled. The dot turns green.</li>
 </ol>

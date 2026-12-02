@@ -1,22 +1,67 @@
 # CNSim — Factorio circuit network simulator & debugger
 
-A browser sandbox and puzzle game for Factorio 2.x circuit networks, checked against the game itself. An unofficial fan project, not affiliated with Wube Software. You can build circuits or paste a blueprint, then step tick by tick, inspect every network, plot signals and rewind time.
+![CNSim showing the rail dispatcher 2.0 demo: three trains on their way, probes plotting below](docs/handbook/img/hero.webp)
+
+A sandbox and puzzle game for Factorio 2.x circuit networks, in your browser, checked against the game itself. Build circuits or paste a blueprint, then step tick by tick, inspect every network, plot signals and rewind time. Optionally it **follows your running game live**: signals, lamps and trains, every tick, with pause, step and slow motion.
+
+An unofficial fan project, not affiliated with Wube Software. It runs on your own computer; nothing goes over the internet.
+
+## Get it
+
+Developed and tested on Linux, in Chrome/Chromium, with Steam's Factorio 2.1. The Windows and macOS paths are included but have not been tried.
+
+### Download (needs only Node.js)
+
+1. Install [Node.js](https://nodejs.org) 22 or newer.
+2. From the **Releases** page of this repository, download `cnsim_<version>.zip` and unzip it.
+3. Run `./start.sh` (Linux, macOS) or double-click `start.bat` (Windows). The app opens in your browser, at an address that works on this computer only. Stop it with Ctrl+C.
+
+The download holds the built app and its small server, the mod (`mod/`) and a README. Nothing is installed. The server is for this computer only; do not make it reachable from others (see [SECURITY.md](SECURITY.md)).
+
+### From the source
 
 ```bash
 ./start.sh       # install if needed, start the app and open the browser (--prod, --port N, --no-open)
 ```
 
-Or run the steps yourself:
+Or step by step:
 
 ```bash
 npm install
-npm run dev      # http://localhost:3000 (this computer only)
-npm test         # engine + challenge tests (vitest)
+npm run dev         # http://localhost:3000 (this computer only)
+npm test            # engine and challenge tests (vitest)
 npm run build
 npm run game-test   # compare the simulator with your installed game (see below)
+npm run package     # the release zips (see RELEASING.md)
 ```
 
-**The [handbook](docs/cnsim-handbook.html)** (one offline HTML file with pictures and clips) describes every feature, the architecture and the rail dispatcher 2.0 showcase step by step. Download it and open it in a browser; `node docs/handbook/build.mjs` rebuilds it.
+### Follow your game (optional)
+
+The simulator works without Factorio. To see your running game in it you need the **CNSim bridge** mod and a launch option:
+
+1. **Install the mod:** in the game, *Mods* → search **CNSim bridge** (or from the mod portal, or the zip in the download, or `npm run install-mod`).
+2. **Start Factorio with** `--enable-lua-udp 34200` (Steam: Properties → Launch options). The game then listens on that port on this computer only.
+3. **Open the app's Game tab**, then load a game. The dot turns green.
+
+Details, hotkeys and multiplayer are in [factorio-mod/README.md](factorio-mod/README.md). The app says in the Game tab when the mod in your game is older or newer than it expects.
+
+### Icons (optional)
+
+The app does not contain the game's art. Where Factorio is installed it reads the icons from there while it runs; without it, text badges are shown. See [Icons](#icons).
+
+## Documentation
+
+| | |
+|---|---|
+| **[Handbook](docs/cnsim-handbook.html)** | One offline HTML file with pictures and clips: every feature, the architecture and the rail dispatcher 2.0 step by step. Download it and open it in a browser. |
+| [Rail dispatcher 2.0 guide](docs/rail-dispatcher-2.0-guide.md) | Learn the train logistics showcase: how it runs, how every row works, exercises. Also [1.0](docs/rail-dispatcher-1.0-how-it-works.md), the [design](docs/rail-dispatcher-2.0-design.md) and the [plan](docs/rail-dispatcher-2.0-plan.md). |
+| [factorio-mod/README.md](factorio-mod/README.md) | The mod: setup, use, what is tested and what needs a real player |
+| [CHANGELOG.md](CHANGELOG.md) | What changed in the app (the mod has its own, in `factorio-mod/cnsim-bridge/changelog.txt`) |
+| [RELEASING.md](RELEASING.md) | How versions work and how a release is made and published |
+| [SECURITY.md](SECURITY.md) | What the app exposes, and how to report a problem |
+| [NOTICE.md](NOTICE.md) | What the licence covers and what belongs to Wube Software |
+
+`node docs/handbook/build.mjs` rebuilds the handbook.
 
 ## Features
 
@@ -51,7 +96,7 @@ npm run game-test   # compare the simulator with your installed game (see below)
 
 ## Icons
 
-The app does not contain the game's art. While it runs, its server reads the icons from wherever `cnsim.config.json` in the project folder says. To change that, copy the example and edit it, then restart the app:
+The app does not contain the game's art. While it runs, its server reads the icons from wherever `cnsim.config.json` in the project folder says. To change that, copy the example and edit it, then restart the app (in the download, the file goes next to `cnsim.mjs`):
 
 ```bash
 cp cnsim.config.example.json cnsim.config.json
@@ -154,7 +199,10 @@ factorio-mod/cnsim-bridge/     Factorio mod: the live bridge, as released
 factorio-mod/test-runner/      test commands the headless server adds to its copy of the mod
 src/minigame/showcase/         the rail dispatcher showcases: circuits, positions, lessons and app entries
 tools/factorio/                headless server, comparison, game data; icon and UDP relay served by Vite
+tools/serve.ts                 the server of a release: the built app, icons and relay, for this computer only
+scripts/                       install-mod, assets, and package (the release zips; scripts/lib has the checks)
 docs/handbook/                 the handbook: chapters, drawings, and the scripts that capture its pictures
+RELEASING.md, CHANGELOG.md     how releases and version numbers work, and what changed
 ```
 
 **Tick pipeline** (`SimulationWorld.step`):
@@ -183,6 +231,7 @@ docs/handbook/                 the handbook: chapters, drawings, and the scripts
 - Group rotation (R with several selected) rotates 90° about the selection centre; there is no mirror.
 - Curved rails are drawn as straight rails.
 - No browser end-to-end tests yet; the UI is verified by hand and the engine by vitest.
+- Several players watching one circuit, sending to the cursor and the hotkeys have not been tried in a real game with real players: see [what needs a real player](factorio-mod/README.md#check-with-a-real-player).
 
 ## Licence
 
