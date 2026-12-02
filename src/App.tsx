@@ -579,7 +579,14 @@ export const App: React.FC = () => {
   };
   const bridge = useGameBridge(bridgeOn, {
     onFrame,
-    onCapture: (c) => showToast(`${c.id ? `${c.count} entities` : 'A blueprint'} arrived from the game: open the Game tab to load ${c.id ? 'them' : 'it'}`),
+    onCapture: (c) => {
+      // asked for with Join: load the circuit another player watches, and watch it too
+      if (c.shared) {
+        loadCapture(c, true);
+        return showToast(`Watching with ${c.owner ?? 'the others'}. Ctrl+Z brings your board back.`);
+      }
+      showToast(`${c.id ? `${c.count} entities` : 'A blueprint'} arrived from the game: open the Game tab to load ${c.id ? 'them' : 'it'}`);
+    },
     onFollow: (found) => {
       const sent = sentRef.current;
       if (!sent) return;
@@ -596,7 +603,10 @@ export const App: React.FC = () => {
       rerender();
     },
     onNotice: (m) => {
-      if (m.t === 'error') {
+      if (m.t === 'done' && m.re === 'watch-ended') {
+        if (liveRef.current.capture !== null) stopWatching();
+        showToast(`Factorio: ${m.message ?? 'the shared watch ended'}`, 'warn');
+      } else if (m.t === 'error') {
         if (m.re === 'follow') {
           sentRef.current = null;
           setFollowing(null);
@@ -1038,6 +1048,7 @@ export const App: React.FC = () => {
                 onSendBoard={() => (world.entities.size ? askGame({ t: 'blueprint', bp: world.exportBlueprint() }) : showToast('The board is empty'))}
                 onLoad={loadCapture}
                 onStop={stopWatching}
+                onJoin={() => askGame({ t: 'join' })}
                 onSpeed={(speed) => askGame({ t: 'speed', speed })}
                 onPause={() => askGame({ t: 'pause' })}
                 onResume={() => askGame({ t: 'resume' })}

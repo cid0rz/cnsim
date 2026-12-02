@@ -14,4 +14,10 @@ describe('the Factorio mod', () => {
     expect(run.stdout + run.stderr).toBe('');
     expect(run.status).toBe(0);
   });
+
+  it.skipIf(!lua)('shares one watch between the apps of several players, each served by its own game (needs Lua)', () => {
+    const run = spawnSync(lua!, [path.join(root, 'test', 'mod', 'sharing.lua'), mod], { encoding: 'utf8' });
+    expect(run.stdout + run.stderr).toBe('');
+    expect(run.status).toBe(0);
+  });
 });

@@ -2,7 +2,7 @@ import { it, expect, beforeAll, afterAll } from 'vitest';
 import fs from 'node:fs';
 import { SimulationWorld } from '../src/core/engine/simulation-world.js';
 import { Builder, V, I } from '../src/minigame/builder.js';
-import { FromGame, GameCapture, GameFollow, GameFrame, GameStatus, LiveFrame, LiveStream, renumberFrame } from '../src/core/live.js';
+import { FromGame, GameCapture, GameFollow, GameFrame, GameStatus, LiveFrame, LiveStream, ToGame, renumberFrame } from '../src/core/live.js';
 import { lessonBoard } from '../src/minigame/showcase/rail-dispatcher-2-board.js';
 import { deploy, lua } from '../tools/factorio/showcase/dispatcher.js';
 import { AREA_V2, MIDDLE_V2, prepareSurface2 } from '../tools/factorio/showcase/dispatcher2.js';
@@ -423,6 +423,80 @@ if #list>0 then out[#out+1]=e.name.."/"..id.."/"..table.concat(list,",") end end
       }
     }
   }
+
+  it('shares one watch between the apps of several players', async () => {
+    // The headless game has no players, so the apps of two are simulated: what each one says is
+    // delivered as if it had arrived at that player's game, and what the game would send them is
+    // kept instead of sent. Everything else (finding the circuit, reading it) is the real game.
+    await link.send({ t: 'unwatch' });
+    const { bp } = telltale();
+    await game.call('load', { bp, position: [-90, -20] });
+    await game.command('/cnsim-resume');
+    const BETO = 2, CLEO = 3;
+    const port = (player: number) => 41000 + player;
+    const say = (player: number, message: ToGame | { t: 'hello' }) => game.call('deliver', { player, port: port(player), message });
+    type Heard = { port: number; t: string; re?: string; id?: number; shared?: boolean; viewers?: number; watching?: number; tick?: number; seq?: number; full?: boolean; bp?: number; message?: string };
+    const heard = async (): Promise<Heard[]> => {
+      const reply = await game.call('spied');
+      // the test runner's own app (the real link) hears the broadcasts too, but only the two players' matter here
+      return (Array.isArray(reply.packets) ? reply.packets : []).filter((p: Heard) => p.port === port(BETO) || p.port === port(CLEO));
+    };
+    const framesOf = (list: Heard[], player: number) => list.filter((p) => p.t === 'frame' && p.port === port(player));
+    await game.call('spy', { on: true });
+    try {
+      await say(BETO, { t: 'hello' });
+      await say(CLEO, { t: 'hello' });
+      expect((await heard()).filter((p) => p.t === 'status').map((p) => p.port).sort()).toEqual([port(BETO), port(CLEO)]);
+
+      // Beto follows the circuit and watches it: Cleo's app hears of the status only
+      await say(CLEO, { t: 'join' });
+      expect((await heard()).find((p) => p.t === 'error')).toMatchObject({ port: port(CLEO), re: 'join' });
+      await say(BETO, { t: 'follow', bp, place: false });
+      const found = (await heard()).find((p) => p.t === 'capture')!;
+      expect(found.port).toBe(port(BETO));
+      await say(BETO, { t: 'watch', capture: found.id!, every: 1 });
+      await wait(500);
+      let list = await heard();
+      expect(framesOf(list, BETO).length).toBeGreaterThan(10);
+      expect(framesOf(list, CLEO)).toHaveLength(0);
+      expect(list.filter((p) => p.t === 'status' && p.port === port(CLEO)).every((p) => p.watching === found.id)).toBe(true);
+
+      // Cleo joins: the circuit comes to her app, and from then on she gets every frame Beto does
+      await say(CLEO, { t: 'join' });
+      const shared = (await heard()).find((p) => p.t === 'capture')!;
+      expect(shared).toMatchObject({ port: port(CLEO), shared: true, id: found.id });
+      expect(shared.bp).toBeGreaterThan(100);
+      await say(CLEO, { t: 'watch', capture: shared.id!, every: 1 });
+      await wait(600);
+      list = await heard();
+      const beto = framesOf(list, BETO), cleo = framesOf(list, CLEO);
+      expect(cleo.length).toBeGreaterThan(10);
+      // each one starts again from a whole frame, and loses no tick
+      expect(beto.some((f) => f.full)).toBe(true);
+      expect(cleo[0].full).toBe(true);
+      for (const frames of [beto, cleo]) expect(frames.slice(1).filter((f, i) => f.tick !== frames[i].tick! + 1)).toEqual([]);
+      // the same frame, read once
+      const seqAt = new Map(beto.map((f) => [f.tick, f.seq]));
+      expect(cleo.filter((f) => seqAt.get(f.tick) !== f.seq)).toEqual([]);
+      expect(list.filter((p) => p.t === 'status' && p.port === port(CLEO)).at(-1)).toMatchObject({ viewers: 2 });
+
+      // Beto stops: Cleo goes on alone
+      await say(BETO, { t: 'unwatch' });
+      await heard();
+      await wait(400);
+      list = await heard();
+      expect(framesOf(list, BETO)).toHaveLength(0);
+      expect(framesOf(list, CLEO).length).toBeGreaterThan(10);
+
+      // and when she stops there is nothing left to read
+      await say(CLEO, { t: 'unwatch' });
+      await heard();
+      await wait(300);
+      expect((await heard()).filter((p) => p.t === 'frame')).toHaveLength(0);
+    } finally {
+      await game.call('spy', { on: false });
+    }
+  }, 30000);
 
   it('says when everything it watched has been removed', async () => {
     const { bp } = telltale();

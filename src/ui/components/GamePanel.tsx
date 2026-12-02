@@ -18,6 +18,8 @@ interface Props {
   onCancelFollow: () => void;
   onLoad: (capture: ReceivedCapture, watch: boolean) => void;
   onStop: () => void;
+  /** Ask for the circuit another player is watching, to watch it here too. */
+  onJoin: () => void;
   onSpeed: (speed: number) => void;
   onPause: () => void;
   onResume: () => void;
@@ -77,7 +79,7 @@ const Rate: React.FC<NonNullable<Props['rate']>> = ({ every, missed, numbered })
   );
 };
 
-export const GamePanel: React.FC<Props> = ({ bridge, watching, tick, rate, pauseOnBreakpoint, setPauseOnBreakpoint, following, onFollow, onCancelFollow, onSendBoard, onLoad, onStop, onSpeed, onPause, onResume }) => {
+export const GamePanel: React.FC<Props> = ({ bridge, watching, tick, rate, pauseOnBreakpoint, setPauseOnBreakpoint, following, onFollow, onCancelFollow, onSendBoard, onLoad, onStop, onJoin, onSpeed, onPause, onResume }) => {
   const { available, paused, canResume, status, capture, gamePort } = bridge;
   // whether the game hears the app: an old mod does not while paused
   const online = bridge.online && (!paused || canResume);
@@ -198,10 +200,32 @@ export const GamePanel: React.FC<Props> = ({ bridge, watching, tick, rate, pause
               </Button>
             </div>
             {rate && <Rate {...rate} />}
-            <p className="text-zinc-500">The board, inspector, logic analyzer and Trains tab show the game. Editing the board ends the live view.</p>
+            <p className="text-zinc-500">
+              The board, inspector, logic analyzer and Trains tab show the game. Editing the board ends the live view
+              {status?.joined && (status.viewers ?? 0) > 1 ? ' here; the others keep watching.' : '.'}
+            </p>
           </>
         ) : (
           <p className="text-zinc-500">Follow the board, or load a selection with “watch live”, to see the game's signals and trains here.</p>
+        )}
+        {status?.owner !== undefined && (
+          <div className="rounded border border-zinc-700 bg-zinc-900 p-2 space-y-1.5" data-testid="shared-watch">
+            {status.joined ? (
+              <p>
+                Shared watch · started by <b>{status.owner}</b> · {status.viewers} watching
+              </p>
+            ) : (
+              <>
+                <p>
+                  <b>{status.owner}</b> is watching a circuit in this game ({status.viewers} watching).
+                </p>
+                <Button primary disabled={!online} onClick={onJoin}>
+                  Join and watch it too
+                </Button>
+                <p className="text-zinc-500">Their circuit replaces the board (Ctrl+Z brings it back).</p>
+              </>
+            )}
+          </div>
         )}
         <div className="flex items-center gap-1">
           <span className="text-zinc-500 w-16">Speed</span>

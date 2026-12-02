@@ -64,7 +64,8 @@ export function useGameBridge(enabled: boolean, handlers: BridgeHandlers): GameB
       } else if (m.t === 'capture' && 'follow' in m) latest.current.onFollow(m);
       else if (m.t === 'capture') {
         const received = { ...m, seq: ++seq.current };
-        setCapture(received);
+        // a circuit asked for with Join is loaded at once, so there is nothing to offer
+        if (!m.shared) setCapture(received);
         latest.current.onCapture(received);
       } else latest.current.onNotice(m);
     };

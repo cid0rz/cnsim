@@ -75,8 +75,9 @@ end
 
 --- The best way the blueprint lies on a surface (within `area`, if given):
 --- { score, of, matrix, dx, dy }, or nil. At least half of its telling entities must stand there,
---- built or as ghosts. Among equally good places the one nearest to `near` wins.
-function follow.find(surface, listed, area, near)
+--- built or as ghosts. Among equally good places the one nearest to `near` wins. Only entities of
+--- `force` are looked at (every force's, if it is nil): another team's circuits are not followed.
+function follow.find(surface, listed, area, near, force)
   local telling = {}
   for _, e in pairs(listed) do
     if TELLING[kind(e.name)] then telling[#telling + 1] = e end
@@ -98,8 +99,8 @@ function follow.find(surface, listed, area, near)
     by_name[name] = by_name[name] or {}
     table.insert(by_name[name], p)
   end
-  for _, entity in pairs(surface.find_entities_filtered({ name = names, area = area })) do index(entity, entity.name) end
-  for _, ghost in pairs(surface.find_entities_filtered({ ghost_name = names, area = area })) do index(ghost, ghost.ghost_name) end
+  for _, entity in pairs(surface.find_entities_filtered({ name = names, area = area, force = force })) do index(entity, entity.name) end
+  for _, ghost in pairs(surface.find_entities_filtered({ ghost_name = names, area = area, force = force })) do index(ghost, ghost.ghost_name) end
 
   -- start from entities of the names that stand there least often; try several, one may be missing
   local anchors = {}

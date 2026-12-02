@@ -214,7 +214,8 @@ panel: <b>Side panel:</b> Inspector, Test bench, Challenges, Game, and Trains wh
 <tr><td>Slow, pause, step, resume</td><td>Buttons in the app, <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>P</kbd> / <kbd>O</kbd>, <code>/cnsim-step 10</code></td></tr>
 </tbody>
 </table>
-<p>While following, the board shows the game's signals, the analyzer plots them, the inspector reads them and the Trains tab lists the game's trains. Your names, probes and tests stay. A red <b>LIVE</b> badge shows the game's tick; editing the board ends the live view.</p>
+<p>While following, the board shows the game's signals, the analyzer plots them, the inspector reads them and the Trains tab lists the game's trains. Your names, probes and tests stay. A red <b>LIVE</b> badge shows the game's tick.</p>
+<p>The live view is a window onto the game, not an editor of it: you build and change things <b>in the game</b>, and the app shows the result. Ghosts that get built, entities that are removed, and wires added or taken away appear by themselves, and constant combinators and chests show what they hold. A combinator's <em>settings</em> changed in game are not sent: send or select the circuit again to see them. Editing the board in the app ends the live view (the game is told), and Ctrl+Z brings the board back as it was.</p>
 {{shot live-following | Following the demo: the tick is the game's, the probes plot the game, the trains are where the game has them}}
 {{video clip-live | Clip: the live view while the headless game runs (the trains move along real rails)}}
 {{shot live-trains | The game's trains, with state, cargo and next stop}}
@@ -222,6 +223,15 @@ panel: <b>Side panel:</b> Inspector, Test bench, Challenges, Game, and Trains wh
 <h3>No pulse is missed</h3>
 <p>The mod reports <b>every tick</b>, sending only what changed. The Game tab says so, and says if any tick was lost, so a pulse that lasts one tick can be relied on to show. A breakpoint on a probe pauses the game; the pause arrives a few ticks late, but the pulse stays in the analyzer.</p>
 {{shot live-paused | Paused from the app}}
+<h3>Several players, one watch</h3>
+<p>In multiplayer, each player runs the app next to their own game (each Factorio started with its own <code>--enable-lua-udp</code> port) and everyone needs the mod. There is a single watch, and the circuit is read once whoever watches it: anyone can start it, and everybody else on the same team sees <b>“Beto is watching a circuit in this game”</b> in the Game tab with a <b>Join</b> button. Joining loads the same circuit into your board (Ctrl+Z brings yours back) and shows the same frames, each sent by your own game to your own app.</p>
+<ul>
+<li>The watch lasts while somebody watches. If the one who started it stops, it goes on for the others; it ends when the last one stops or leaves, or when an app has been silent for half a minute.</li>
+<li>Nobody can take a watch away from the others. Only an admin, or a player who is alone with it, can replace it with another circuit; the others are told.</li>
+<li>Following only looks at the entities of your own team, and only your own team can join.</li>
+<li>Selections and blueprints you send from the game go to <b>your</b> app, and pausing, resuming and the speed stay with admins.</li>
+</ul>
+<p>The game hands every packet an app sends it to all players through the server, so a board you send to be followed is seen by everyone's game (the mod ignores it, but it is in their traffic). What the game sends back to an app goes no further than that player's computer. Tested against a stand-in for the game and a headless game with other players' apps simulated; a real game with several players connected is untested.</p>
 <div class="warn">
 <p>Circuits of more than 1500 wired entities are reported every few ticks, and the app says so. Wires changed in game while watching can take about two seconds to appear.</p>
 <p>Tested against a headless game. Not yet confirmed by a real player: sending to the cursor, following that starts by itself after placing, pausing hotkeys and the speed buttons.</p>

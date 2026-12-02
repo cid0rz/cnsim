@@ -50,7 +50,10 @@ Hotkeys can be changed under Settings → Controls.
 - Ghosts in a selection are drawn washed out in blue and carry no signals; they switch to live values as soon as they are built. Removed entities show in red.
 - Constant combinators and chests show what they hold in the game, even if you change them after selecting. Their settings on the board stay as loaded, and wires or other settings changed in game need a new selection.
 - If the app is closed while the game is in slow motion, the game returns to normal speed by itself.
-- In multiplayer only admins can slow, pause or resume the game, judged by who sends the request; a blueprint from the app goes to its sender's cursor. If several players run the app, selections and live frames go to whichever app was heard last. These rules are tested against a stand-in for the game; real multiplayer is untested.
+- In multiplayer only admins can slow, pause or resume the game, judged by who sends the request; a blueprint from the app goes to its sender's cursor.
+- **Several players, one watch.** Each player runs the app next to their own game, started with its own `--enable-lua-udp` port. There is one watch: anyone can start it, and anyone on the same team can **join** it from the Game tab, which loads the same circuit and shows the same frames. The circuit is read once, whoever watches; each player's own game sends the frame to their own app. It goes on while somebody watches, ends when the last one stops or leaves, and only an admin (or someone watching alone) can replace it with another circuit. Selections and held blueprints go to their own player's app. Following a circuit looks at the player's own team's entities only.
+- The game passes every packet it receives through the multiplayer server to all players, so a board an app sends to be followed reaches every player's game (the mod ignores it, but it is in their traffic). Frames are sent only by the receiving player's game and travel no further than their computer.
+- The several-player rules are tested against a stand-in for the game and against the real game with other players' apps simulated; a real game with several connected players is untested.
 - Factorio treats a game with any mod as modded, which affects achievements.
 - The game listens on a local UDP port, so another program on your computer could send it the same few requests (a blueprint for your cursor, watch, speed, pause). The mod never runs code it receives. The app's relay answers only a browser on this computer, showing the app.
 
@@ -75,7 +78,7 @@ The folder `cnsim-bridge/` is the release: it holds no test commands and none of
 2. Package it, naming the file after that version:
 
    ```bash
-   cd factorio-mod && zip -r ../cnsim-bridge_0.6.0.zip cnsim-bridge
+   cd factorio-mod && zip -r ../cnsim-bridge_0.7.0.zip cnsim-bridge
    ```
 
 3. Upload it at <https://mods.factorio.com>, choosing the MIT licence and saying in the description that it needs the CNSim app and the launch option above.

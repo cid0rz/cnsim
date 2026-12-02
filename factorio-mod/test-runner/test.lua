@@ -17,6 +17,9 @@
 --   result                                 the recorded samples
 --   capture {area}                         what a player's area selection sends to the live bridge
 --   peek                                   the loaded circuit as it is right now
+--   spy    {on}                            keep what the bridge sends instead of sending it (several apps)
+--   deliver {player, port, message}        a request as if the app next to `player`'s game sent it
+--   spied                                  what was kept since the last call, as a list of messages
 
 local common = require("common")
 local live = require("live")
@@ -275,7 +278,7 @@ end
 
 --- Stands in for the player of a follow request: waits for a blueprint, then reports a build.
 function ops.await(args)
-  live.await(follow.listed(args.bp), nil, { source_port = args.port, player_index = 0 })
+  live.await(follow.listed(args.bp), nil, { source_port = args.port, player_index = 0 }, args.bp)
   return { ok = true }
 end
 
@@ -287,6 +290,39 @@ end
 function ops.capture(args)
   live.capture(game.surfaces[args.surface or SURFACE], game.forces[FORCE], args.area, nil)
   return { ok = true }
+end
+
+local spy = nil
+local deliveries = 0
+
+--- Stands in for the bridge's UDP socket, so that apps of other players can be told apart.
+function ops.spy(args)
+  spy = args.on and {} or nil
+  live.sink = args.on and function(port, data, only) spy[#spy + 1] = { port = port, only = only, data = data } end or nil
+  return { ok = true }
+end
+
+--- A request from the app next to a player's game (0: the server's own).
+function ops.deliver(args)
+  deliveries = deliveries + 1
+  local payload = "CNS1 " .. (900000 + deliveries) .. " 1 1 " .. helpers.table_to_json(args.message)
+  live.receive({ payload = payload, source_port = args.port, player_index = args.player })
+  return { ok = true }
+end
+
+function ops.spied()
+  local out = {}
+  for _, packet in ipairs(spy or {}) do
+    local parts, body = string.match(packet.data, "^CNS1 %d+ %d+ (%d+) (.*)$")
+    local m = tonumber(parts) == 1 and helpers.json_to_table(body) or {}
+    out[#out + 1] = {
+      port = packet.port, only = packet.only, t = m.t, re = m.re, message = m.message, capture = m.capture, id = m.id,
+      shared = m.shared, owner = m.owner, joined = m.joined, viewers = m.viewers, watching = m.watching, waiting = m.waiting,
+      seq = m.seq, full = m.full, tick = m.tick, bp = m.bp and #m.bp or nil
+    }
+  end
+  spy = spy and {} or nil
+  return { packets = out }
 end
 
 local function on_tick()

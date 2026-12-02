@@ -3,10 +3,15 @@
 --
 -- Packets, both ways:  "CNS1 <message id> <part> <parts> <bytes of a JSON message>"
 --
--- From the app:   hello, blueprint {bp}, follow {bp, place}, watch {capture, every}, refresh,
+-- From the app:   hello, blueprint {bp}, follow {bp, place}, watch {capture, every}, join, refresh,
 --                 unwatch, speed {speed}, pause, resume
--- To the app:     status, capture {id?, bp?, follow?},
+-- To the app:     status, capture {id?, bp?, follow?, shared?},
 --                 frame {capture, seq, tick, every, full, nets, entities, trains?}, done, error
+--
+-- Several players can each run the app next to their own game. Every app is a "viewer", known by the
+-- player whose game instance it talks to (0: the server's own). There is one watch, which any viewer
+-- can start and any other can join: the frame is built once, and each subscriber's own game sends it
+-- to that subscriber's app. The watch lasts while somebody is subscribed.
 --
 -- No ticks run while paused, so on_tick cannot read UDP then. Clearing a surface still raises an
 -- event on the next update, so the mod keeps clearing a tiny surface of its own and reads there.
@@ -21,9 +26,21 @@ local PART = 32000 -- bytes of JSON per outgoing packet
 local MAX_PARTS = 2000
 local LISTENER = "cnsim-listener" -- the surface cleared over and over while paused
 
+local VERSION = 2 -- of what is kept in the save; older saves start afresh
+local MAX_SHARED = 2 * 1024 * 1024 -- longest blueprint kept so that others can join a watch
+
 local function state()
-  storage.live = storage.live or { sent = 0, captures = 0, incoming = {} }
-  return storage.live
+  local s = storage.live
+  if not s or s.version ~= VERSION then
+    s = { version = VERSION, sent = 0, captures = 0, incoming = {}, viewers = {}, selected = {}, waiting = {} }
+    storage.live = s
+  end
+  return s
+end
+
+--- Which app a packet came from: the player whose game instance received it (0: the server's own).
+local function key_of(event)
+  return (event and event.player_index) or 0
 end
 
 --- The player at whose game instance a packet from an app arrived; nil for the server's own (0).
@@ -36,30 +53,75 @@ local function notify(player, text)
   if player and player.valid then player.print({ "", "[CNSim] ", text }) end
 end
 
---- Sends to the app that asked (`to`, its packet), else to the app that said hello last.
-local function send(message, to)
+--- Where packets leave: the game, unless a test wants to see them.
+local function udp(port, packet, only)
+  if live.sink then return live.sink(port, packet, only) end
+  helpers.send_udp(port, packet, only)
+end
+
+local function sorted_keys(list)
+  local keys = {}
+  for key in pairs(list) do keys[#keys + 1] = key end
+  table.sort(keys)
+  return keys
+end
+
+--- The viewers that are subscribed to the watch.
+local function subscribers(watch)
+  local s, list = state(), {}
+  for _, key in ipairs(sorted_keys(watch.subs)) do
+    if s.viewers[key] then list[#list + 1] = s.viewers[key] end
+  end
+  return list
+end
+
+--- Sends to the viewer that asked (`to`: its packet or its record), else to every viewer; `list` names
+--- the receivers instead. In multiplayer only the game instance next to an app may send to it.
+local function send(message, to, list)
   local s = state()
-  local port = to and to.source_port or s.port
-  if not port then return false end
+  if to and to.source_port then
+    list = { { port = to.source_port, key = to.player_index or 0 } }
+  elseif to then
+    list = { to }
+  elseif not list then
+    list = {}
+    for _, key in ipairs(sorted_keys(s.viewers)) do list[#list + 1] = s.viewers[key] end
+  end
+  if #list == 0 then return false end
   local text = helpers.table_to_json(message)
   s.sent = s.sent + 1
   local parts = math.max(1, math.ceil(#text / PART))
-  -- in multiplayer only the instance next to the app may send
-  local only = nil
-  if game.is_multiplayer() then
-    only = s.player
-    if to then only = to.player_index end
-  end
-  for i = 1, parts do
-    local packet = "CNS1 " .. s.sent .. " " .. i .. " " .. parts .. " " .. text:sub((i - 1) * PART + 1, i * PART)
-    helpers.send_udp(port, packet, only)
+  for _, viewer in ipairs(list) do
+    local only = game.is_multiplayer() and viewer.key or nil
+    for i = 1, parts do
+      udp(viewer.port, "CNS1 " .. s.sent .. " " .. i .. " " .. parts .. " " .. text:sub((i - 1) * PART + 1, i * PART), only)
+    end
   end
   return true
 end
 
-local function status()
+--- The app that serves a player: the one at their own game, else (alone, or for an admin) the
+--- server's. With no player (the tests), the app heard last.
+local function viewer_for(player)
   local s = state()
-  send({
+  if not player then return s.last and s.viewers[s.last] or nil end
+  return s.viewers[player.index] or ((not game.is_multiplayer() or player.admin) and s.viewers[0]) or nil
+end
+
+local function name_of(key)
+  local player = key and key > 0 and game.get_player(key)
+  return player and player.name or "the host"
+end
+
+local function count_watchers(watch)
+  return #subscribers(watch)
+end
+
+local function status_for(key)
+  local s = state()
+  local watch = s.watch
+  local selected = s.selected[key]
+  local message = {
     t = "status",
     mod = script.active_mods["cnsim-bridge"],
     game = script.active_mods.base,
@@ -67,27 +129,76 @@ local function status()
     speed = game.speed,
     paused = game.tick_paused,
     players = #game.connected_players,
-    capture = s.capture and s.capture.id,
-    watching = s.watch and s.watch.capture,
-    waiting = s.pending ~= nil
-  })
+    capture = selected and selected.id,
+    watching = watch and watch.cap.id,
+    waiting = s.waiting[key] ~= nil
+  }
+  if watch then
+    message.owner, message.joined, message.viewers = name_of(watch.owner), watch.subs[key] == true, count_watchers(watch)
+  end
+  return message
+end
+
+--- Tells one app (`to`) how things stand, or every app, each with what concerns it.
+local function status(to)
+  local s = state()
+  if to then return send(status_for(key_of(to)), to) end
+  for _, key in ipairs(sorted_keys(s.viewers)) do send(status_for(key), s.viewers[key]) end
+end
+
+--- A viewer is gone (or has gone quiet): it no longer watches or waits for anything.
+local function leave(key)
+  local s = state()
+  s.waiting[key], s.selected[key] = nil, nil
+  local watch = s.watch
+  if not (watch and watch.subs[key]) then return end
+  watch.subs[key] = nil
+  if watch.owner == key then watch.owner = sorted_keys(watch.subs)[1] end
+  if not next(watch.subs) then s.watch = nil end
+end
+
+--- Whether a player's team may watch what `watch` shows (the server's own app may always).
+local function same_team(key, watch)
+  local player = key > 0 and game.get_player(key)
+  return not (watch.force and player and player.force.name ~= watch.force)
+end
+
+--- Ends the watch for everybody and says why, but to `except`.
+local function end_watch(why, except)
+  local s = state()
+  local watch = s.watch
+  if not watch then return end
+  s.watch = nil
+  local list = {}
+  for _, viewer in ipairs(subscribers(watch)) do
+    if viewer.key ~= except then list[#list + 1] = viewer end
+  end
+  send({ t = "done", re = "watch-ended", message = why }, nil, list)
 end
 
 -- ---------------------------------------------------------------------------------------------
 -- what the game sends
 -- ---------------------------------------------------------------------------------------------
 
---- Keeps the entities of a capture, to be watched. Returns its id.
-local function remember(entities, frame)
+--- Keeps the entities of a capture a viewer made, to be watched. `bp` is kept so that others can
+--- join a watch of it. Returns its id.
+local function remember(key, entities, frame, bp, force)
   local s = state()
   s.captures = s.captures + 1
-  s.capture = { id = s.captures, entities = entities, frame = frame }
-  s.watch = nil
+  s.selected[key] = {
+    id = s.captures,
+    entities = entities,
+    frame = frame,
+    bp = bp and #bp <= MAX_SHARED and bp or nil,
+    force = force
+  }
   return s.captures
 end
 
 --- Blueprints an area and remembers its entities so that they can be watched.
 function live.capture(surface, force, area, player)
+  local viewer = viewer_for(player)
+  if not viewer then return notify(player, "The app is not connected: open its Game tab, then select again.") end
   local text, mapping, listed = common.export_area(surface, force, area)
   if not text then return notify(player, "Nothing to send in that area.") end
   local entities, anchor = {}, nil
@@ -102,59 +213,59 @@ function live.capture(surface, force, area, player)
     end
   end
   table.sort(entities, function(a, b) return a.n < b.n end)
-  local id = remember(entities, anchor and follow.frame_of(entities, nil, anchor))
-  if send({ t = "capture", id = id, bp = text, count = #listed }) then
-    notify(player, "Sent " .. #listed .. " entities to the app.")
-  else
-    notify(player, "The app is not connected: open its Game tab, then select again.")
-  end
+  local id = remember(viewer.key, entities, anchor and follow.frame_of(entities, nil, anchor), text, force and force.name)
+  send({ t = "capture", id = id, bp = text, count = #listed }, viewer)
+  notify(player, "Sent " .. #listed .. " entities to the app.")
 end
 
 --- Captures a blueprint of the app where `place` says it lies, and tells the app to follow it.
-local function found(surface, listed, place, player, to)
+local function found(surface, listed, place, player, to, bp)
   local entities = follow.items(surface, listed, place)
-  local id = remember(entities, follow.frame_of(entities, place.matrix))
-  state().pending = nil
+  local id = remember(key_of(to), entities, follow.frame_of(entities, place.matrix), bp, player and player.force.name)
+  state().waiting[key_of(to)] = nil
   send({ t = "capture", id = id, follow = true, count = place.score, of = place.of }, to)
   notify(player, "The app is now following this circuit.")
 end
 
 --- Waits for a blueprint of the app to be built; `to` is where the app's packet came from.
-function live.await(listed, player_index, to)
-  state().pending = {
+function live.await(listed, player_index, to, bp)
+  state().waiting[key_of(to)] = {
     listed = listed,
+    bp = bp,
     reach = follow.reach(listed),
     player = player_index,
     to = to and { source_port = to.source_port, player_index = to.player_index }
   }
 end
 
---- Something was built: look for the awaited blueprint around there a moment later, when all of it
---- has been placed.
+--- Something was built: look for the awaited blueprints around there a moment later, when all of
+--- each has been placed.
 function live.placed(player_index, surface, position)
-  local pending = storage.live and storage.live.pending
-  if not pending or (pending.player and pending.player ~= player_index) then return end
-  local reach = pending.reach * 2
-  local area = pending.area
-  if not area or pending.surface ~= surface then
-    area = { { position.x - reach, position.y - reach }, { position.x + reach, position.y + reach } }
-  else
-    area = {
-      { math.min(area[1][1], position.x - reach), math.min(area[1][2], position.y - reach) },
-      { math.max(area[2][1], position.x + reach), math.max(area[2][2], position.y + reach) }
-    }
+  local s = storage.live
+  if not s or not s.waiting then return end
+  for _, pending in pairs(s.waiting) do
+    if not (pending.player and pending.player ~= player_index) then
+      local reach = pending.reach * 2
+      local area = pending.area
+      if not area or pending.surface ~= surface then
+        area = { { position.x - reach, position.y - reach }, { position.x + reach, position.y + reach } }
+      else
+        area = {
+          { math.min(area[1][1], position.x - reach), math.min(area[1][2], position.y - reach) },
+          { math.max(area[2][1], position.x + reach), math.max(area[2][2], position.y + reach) }
+        }
+      end
+      pending.surface, pending.area, pending.near, pending.due = surface, area, { x = position.x, y = position.y }, game.tick + 5
+    end
   end
-  pending.surface, pending.area, pending.near, pending.due = surface, area, { x = position.x, y = position.y }, game.tick + 5
 end
 
-local function look_for_awaited()
-  local pending = storage.live.pending
+local function look_for_awaited(pending)
   pending.due = nil
   if not pending.surface.valid then return end
-  local place = follow.find(pending.surface, pending.listed, pending.area, pending.near)
-  if place then
-    found(pending.surface, pending.listed, place, pending.player and game.get_player(pending.player), pending.to)
-  end
+  local player = pending.player and game.get_player(pending.player)
+  local place = follow.find(pending.surface, pending.listed, pending.area, pending.near, player and player.force)
+  if place then found(pending.surface, pending.listed, place, player, pending.to, pending.bp) end
 end
 
 local function send_held(player)
@@ -165,24 +276,32 @@ local function send_held(player)
     text = player.cursor_record.export_record()
   end
   if not text then return notify(player, "Hold a blueprint (or blueprint book) first.") end
-  if send({ t = "capture", bp = text }) then
+  local viewer = viewer_for(player)
+  if viewer and send({ t = "capture", bp = text }, viewer) then
     notify(player, "Sent the held blueprint to the app.")
   else
     notify(player, "The app is not connected: open its Game tab, then try again.")
   end
 end
 
+--- Reads the watched circuit once and sends the frame to everybody who watches it.
 local function send_frame()
   local s = state()
   local watch = s.watch
-  if not watch or not s.capture or s.capture.id ~= watch.capture then return end
-  local frame = watcher.frame(watch, s.capture)
-  if not frame then
+  if not watch then return end
+  local list = subscribers(watch)
+  -- nobody is left to look: stop reading the circuit
+  if #list == 0 then
     s.watch = nil
-    send({ t = "error", re = "watch", message = "the watched entities no longer exist" })
     return
   end
-  send(frame)
+  local frame = watcher.frame(watch, watch.cap)
+  if not frame then
+    s.watch = nil
+    send({ t = "error", re = "watch", message = "the watched entities no longer exist" }, nil, list)
+    return
+  end
+  send(frame, nil, list)
 end
 
 -- ---------------------------------------------------------------------------------------------
@@ -275,9 +394,7 @@ end
 local requests = {}
 
 function requests.hello(_, event)
-  local s = state()
-  s.port, s.player, s.last_hello = event.source_port, event.player_index, game.tick
-  status()
+  status(event)
 end
 
 function requests.blueprint(message, event)
@@ -296,12 +413,12 @@ function requests.follow(message, event)
     -- into the cursor, then wait for it to be built
     if not player then return send({ t = "error", re = "follow", message = "no player is in the game" }, event) end
     if not give(player, message.bp) then return send({ t = "error", re = "follow", message = "the game rejected the blueprint" }, event) end
-    live.await(listed, player.index, event)
+    live.await(listed, player.index, event, message.bp)
     notify(player, "Place the blueprint: the app follows it as soon as it is there.")
     return status()
   end
   -- find it where it already is: on the player's surface, else anywhere
-  state().pending = nil
+  state().waiting[key_of(event)] = nil
   local surfaces = {}
   if player then surfaces[1] = player.surface end
   for _, surface in pairs(game.surfaces) do
@@ -309,30 +426,75 @@ function requests.follow(message, event)
   end
   for _, surface in ipairs(surfaces) do
     local near = player and surface == player.surface and player.position or nil
-    local place = follow.find(surface, listed, nil, near)
-    if place then return found(surface, listed, place, player, event) end
+    local place = follow.find(surface, listed, nil, near, player and player.force)
+    if place then return found(surface, listed, place, player, event, message.bp) end
   end
   send({ t = "error", re = "follow", message = "this circuit is not built anywhere (at least half of its combinators must be there)" }, event)
 end
 
+--- Whether `key` may take the watch away from those who have it: alone with it, or an admin.
+local function may_replace(key, event, watch)
+  for _, viewer in ipairs(subscribers(watch)) do
+    if viewer.key ~= key then return may_control(event) end
+  end
+  return true
+end
+
 function requests.watch(message, event)
   local s = state()
-  if not s.capture or s.capture.id ~= message.capture then
+  local key = key_of(event)
+  local watch = s.watch
+  if watch and watch.cap.id == message.capture then
+    -- somebody else's watch: join it, if the circuit is of the player's team
+    if not same_team(key, watch) then
+      return send({ t = "error", re = "watch", message = "that circuit belongs to another team" }, event)
+    end
+    watch.subs[key], watch.full = true, true
+    return status()
+  end
+  local capture = s.selected[key]
+  if not capture or capture.id ~= message.capture then
     return send({ t = "error", re = "watch", message = "that selection is gone: select the area in the game again" }, event)
   end
+  if watch and not may_replace(key, event, watch) then
+    return send({ t = "error", re = "watch", message = name_of(watch.owner) .. " is watching another circuit: join it, or wait until they stop" }, event)
+  end
+  end_watch("the circuit was replaced by another one", key)
   -- frames start with the next tick, so that each one shows a different state
-  s.watch = watcher.start(s.capture, message.every)
+  watch = watcher.start(capture, message.every)
+  watch.cap, watch.owner, watch.subs, watch.force = capture, key, { [key] = true }, capture.force
+  s.watch = watch
+  status()
+end
+
+--- Asks for the circuit somebody is watching, so that the app can show it and then watch too.
+function requests.join(_, event)
+  local watch = state().watch
+  local key = key_of(event)
+  local function refuse(text) return send({ t = "error", re = "join", message = text }, event) end
+  if not watch then return refuse("nobody is watching a circuit") end
+  if not same_team(key, watch) then return refuse("that circuit belongs to another team") end
+  if not watch.cap.bp then return refuse("that circuit is too large to share") end
+  send({ t = "capture", id = watch.cap.id, bp = watch.cap.bp, shared = true, owner = name_of(watch.owner), count = #watch.cap.entities }, event)
 end
 
 --- The app missed a frame: the next one carries everything again.
-function requests.refresh()
+function requests.refresh(_, event)
   local watch = state().watch
-  if watch then watch.full = true end
+  if watch and watch.subs[key_of(event)] then watch.full = true end
 end
 
-function requests.unwatch()
+--- An app stops watching (or waiting): the others keep going.
+function requests.unwatch(_, event)
   local s = state()
-  s.watch, s.pending = nil, nil
+  local key = key_of(event)
+  s.waiting[key] = nil
+  local watch = s.watch
+  if watch and watch.subs[key] then
+    watch.subs[key] = nil
+    if watch.owner == key then watch.owner = sorted_keys(watch.subs)[1] end
+    if not next(watch.subs) then s.watch = nil end
+  end
   status()
 end
 
@@ -379,6 +541,14 @@ local function receive(event)
   local decoded, message = pcall(helpers.json_to_table, table.concat(pending.data))
   local request = decoded and type(message) == "table" and requests[message.t]
   if not request then return end
+  -- whatever an app says shows that it is there, and where to answer it
+  local viewer = s.viewers[key_of(event)]
+  if viewer then
+    viewer.port, viewer.tick = event.source_port, game.tick
+  else
+    s.viewers[key_of(event)] = { key = key_of(event), port = event.source_port, tick = game.tick }
+  end
+  s.last, s.last_hello = key_of(event), game.tick
   local ok, problem = pcall(request, message, event)
   if not ok then send({ t = "error", re = message.t, message = tostring(problem) }, event) end
 end
@@ -392,6 +562,10 @@ function live.on_tick()
   pcall(helpers.recv_udp)
   local s = storage.live
   if not s then return end
+  if s.version ~= VERSION then
+    storage.live = nil -- kept by an older version of the mod
+    return
+  end
   if s.countdown then
     s.countdown = s.countdown - 1
     if s.countdown <= 0 then
@@ -403,11 +577,13 @@ function live.on_tick()
     send_frame() -- every stepped tick is reported
     return
   end
-  if s.pending and s.pending.due and game.tick >= s.pending.due then
-    local ok, problem = pcall(look_for_awaited)
-    if not ok then
-      send({ t = "error", re = "follow", message = tostring(problem) }, s.pending and s.pending.to)
-      s.pending = nil
+  for key, pending in pairs(s.waiting) do
+    if pending.due and game.tick >= pending.due then
+      local ok, problem = pcall(look_for_awaited, pending)
+      if not ok then
+        send({ t = "error", re = "follow", message = tostring(problem) }, pending.to)
+        s.waiting[key] = nil
+      end
     end
   end
   if s.watch and game.tick % s.watch.every == 0 then send_frame() end
@@ -419,10 +595,28 @@ function live.on_tick()
     for key, pending in pairs(s.incoming) do
       if game.tick - pending.tick > 600 then s.incoming[key] = nil end
     end
+    -- an app that has been silent for half a minute is gone: it no longer watches
+    local limit = math.ceil(1800 * game.speed) + 10
+    for key, viewer in pairs(s.viewers) do
+      if game.tick - viewer.tick > limit then
+        s.viewers[key] = nil
+        leave(key)
+      end
+    end
   end
 end
 
+live.receive = receive -- the tests deliver packets as if they came from another player's app
 script.on_event(defines.events.on_udp_packet_received, receive)
+
+-- a player who leaves takes their app with them
+script.on_event(defines.events.on_player_left_game, function(event)
+  local s = storage.live
+  if not (s and s.version == VERSION) then return end
+  s.viewers[event.player_index] = nil
+  leave(event.player_index)
+  status()
+end)
 script.on_event(defines.events.on_surface_cleared, on_listener_cleared)
 
 local function on_selected(event)
@@ -435,12 +629,12 @@ script.on_event(defines.events.on_player_alt_selected_area, on_selected)
 
 -- a blueprint the app waits for may have been placed: as ghosts or, in the map editor, built
 script.on_event(defines.events.on_pre_build, function(event)
-  if not (storage.live and storage.live.pending) then return end
+  if not (storage.live and storage.live.waiting and next(storage.live.waiting)) then return end
   local player = game.get_player(event.player_index)
   live.placed(event.player_index, player.surface, event.position)
 end)
 script.on_event(defines.events.on_built_entity, function(event)
-  if not (storage.live and storage.live.pending) then return end
+  if not (storage.live and storage.live.waiting and next(storage.live.waiting)) then return end
   live.placed(event.player_index, event.entity.surface, event.entity.position)
 end)
 
