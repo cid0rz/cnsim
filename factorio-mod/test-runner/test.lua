@@ -110,7 +110,13 @@ function build_data()
   for name, p in pairs(prototypes.item) do
     if (p.type == "module" or p.fuel_value > 0) and not is_ours(name) then counted[#counted + 1] = name end
   end
-  return { entities = placing(prototypes.entity), tiles = placing(prototypes.tile), wagon = wagon, counted = counted }
+  local entities = placing(prototypes.entity)
+  local sizes = {}
+  for name in pairs(entities) do
+    local p = prototypes.entity[name]
+    sizes[name] = { p.tile_width, p.tile_height }
+  end
+  return { sizes = sizes, entities = entities, tiles = placing(prototypes.tile), wagon = wagon, counted = counted }
 end
 
 -- What the game itself says a blueprint takes to build.

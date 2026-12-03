@@ -2,7 +2,14 @@ import React, { useState } from 'react';
 import { Contents, contentsCsv, stacksFor } from '../../../core/blueprint/workbench/contents.js';
 import { Button, field, Item, itemLabel, td, th } from './shared.js';
 
-export const ContentsTab: React.FC<{ contents: Contents; onCopy: (text: string, what: string) => void }> = ({ contents, onCopy }) => {
+interface Props {
+  contents: Contents;
+  onCopy: (text: string, what: string) => void;
+  /** Shows where a row's items go in the layout. */
+  onShow: (key: string) => void;
+}
+
+export const ContentsTab: React.FC<Props> = ({ contents, onCopy, onShow }) => {
   const [query, setQuery] = useState('');
   const q = query.trim().toLowerCase();
   const rows = contents.rows.filter((r) => !q || r.item.includes(q) || itemLabel(r.item).toLowerCase().includes(q));
@@ -26,6 +33,7 @@ export const ContentsTab: React.FC<{ contents: Contents; onCopy: (text: string, 
             <th className={`${th} text-right`}>Count</th>
             <th className={`${th} text-right`}>Stacks</th>
             <th className={th}>Needed for</th>
+            <th className={th} />
           </tr>
         </thead>
         <tbody>
@@ -39,6 +47,11 @@ export const ContentsTab: React.FC<{ contents: Contents; onCopy: (text: string, 
               <td className={`${td} text-zinc-400`}>
                 {[r.from.entity && `${r.from.entity} built`, r.from.tile && `${r.from.tile} as tiles`, r.from.inside && `${r.from.inside} as modules or fuel`, r.from.stored && `${r.from.stored} as contents`].filter(Boolean).join(', ')}
                 {Object.keys(r.used).some((name) => name !== r.item) && <span className="text-zinc-500"> · {Object.keys(r.used).slice(0, 4).join(', ')}</span>}
+              </td>
+              <td className={`${td} text-right`}>
+                <button type="button" onClick={() => onShow(r.key)} className="text-sky-300 hover:underline">
+                  Show
+                </button>
               </td>
             </tr>
           ))}

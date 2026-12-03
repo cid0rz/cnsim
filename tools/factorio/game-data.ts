@@ -13,7 +13,7 @@ export interface Prototypes {
   /** "type:name" of the signals the game does not offer in its menus. */
   hidden: string[] | Record<string, never>;
   /** Per entity and tile: [the item that places it, how many]; and cargo wagon slots per quality. */
-  build: { entities: Record<string, [string, number]>; tiles: Record<string, [string, number]>; wagon: Record<string, number>; counted: string[] };
+  build: { entities: Record<string, [string, number]>; tiles: Record<string, [string, number]>; wagon: Record<string, number>; counted: string[]; sizes: Record<string, [number, number]> };
 }
 
 const placing = (table: Record<string, [string, number]>) =>
@@ -32,6 +32,14 @@ export function buildDataSource(info: GameInfo, p: Prototypes): string {
 /** Entity name: [the item that places it, how many of that item]. */
 export const ENTITY_ITEMS: Record<string, [string, number]> = {
 ${placing(p.build.entities)}
+};
+
+/** Entity name: [width, height] in tiles, facing north. */
+export const ENTITY_SIZES: Record<string, [number, number]> = {
+${Object.keys(p.build.sizes)
+  .sort()
+  .map((n) => `  '${n}': [${p.build.sizes[n][0]}, ${p.build.sizes[n][1]}]`)
+  .join(',\n')}
 };
 
 /** Tile name: [the item that places it, how many of that item]. */

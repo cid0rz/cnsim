@@ -8,6 +8,7 @@ What changed in the app, newest first. The Factorio mod has its own, in
 
 ### Added
 - **Blueprint workbench** (toolbar): opens a blueprint or book from text, a file, the board, a selection or the game, lists what it takes to build, and makes an order: a constant combinator with the amounts, with copies, exclusions, stock to subtract and the wagons and trains it fills.
+- The workbench edits blueprints: replace entities, tiles, modules, recipes, signals or quality everywhere, remove parts, change names, descriptions and icons, rearrange books, edit the JSON, and see the layout with each item's places. Undo and redo.
 
 ## 0.8.0 - 2026-12-02
 

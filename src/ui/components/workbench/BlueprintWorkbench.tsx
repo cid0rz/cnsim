@@ -1,10 +1,16 @@
-import React, { useMemo, useRef, useState } from 'react';
-import { X } from 'lucide-react';
-import { documentString, DocumentNode, listNodes, openDocument, Path } from '../../../core/blueprint/workbench/document.js';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Redo2, Undo2, X } from 'lucide-react';
+import { documentString, DocumentNode, listNodes, nodeString, openDocument, Path } from '../../../core/blueprint/workbench/document.js';
 import { contentsOf } from '../../../core/blueprint/workbench/contents.js';
 import { NO_ORDER_CHANGES, OrderOptions } from '../../../core/blueprint/workbench/order.js';
 import type { BlueprintRoot } from '../../../core/blueprint/decoder.js';
+import { moveInBook, removeFromBook, replaceNode, setDetails } from '../../../core/blueprint/workbench/edit.js';
+import { layoutOf, usersOf } from '../../../core/blueprint/workbench/layout.js';
 import { ContentsTab } from './ContentsTab.js';
+import { DetailsTab } from './DetailsTab.js';
+import { LayoutPreview } from './LayoutPreview.js';
+import { ReplaceTab } from './ReplaceTab.js';
+import { TextTab } from './TextTab.js';
 import { OrderTab } from './OrderTab.js';
 import { Button, field } from './shared.js';
 
@@ -21,14 +27,25 @@ export interface WorkbenchProps {
   onSendToGame?: (blueprint: string) => void;
 }
 
-type Tab = 'contents' | 'order';
+type Tab = 'contents' | 'order' | 'layout' | 'replace' | 'details' | 'text';
 const TABS: [Tab, string][] = [
   ['contents', 'Contents'],
-  ['order', 'Order']
+  ['order', 'Order'],
+  ['layout', 'Layout'],
+  ['replace', 'Replace'],
+  ['details', 'Details'],
+  ['text', 'Text']
 ];
+/** Edits that can be undone. */
+const HISTORY = 50;
 
 export const BlueprintWorkbench: React.FC<WorkbenchProps> = ({ isOpen, onClose, boardString, selectionString, gameString, onPlace, onOpenOnBoard, onSendToGame }) => {
-  const [root, setRoot] = useState<BlueprintRoot | null>(null);
+  const [history, setHistory] = useState<{ past: BlueprintRoot[]; root: BlueprintRoot | null; future: BlueprintRoot[] }>({ past: [], root: null, future: [] });
+  const root = history.root;
+  /** A part list row being shown in the layout. */
+  const [shown, setShown] = useState<string | null>(null);
+  /** Counts documents opened, so the layout fits each one when it appears. */
+  const [opened, setOpened] = useState(0);
   const [path, setPath] = useState<Path>([]);
   const [tab, setTab] = useState<Tab>('contents');
   const [text, setText] = useState('');
@@ -45,7 +62,9 @@ export const BlueprintWorkbench: React.FC<WorkbenchProps> = ({ isOpen, onClose, 
     if (!source?.trim()) return setMessage({ text: `There is nothing to open: ${what} is empty.`, bad: true });
     try {
       const next = openDocument(source);
-      setRoot(next);
+      setHistory({ past: [], root: next, future: [] });
+      setShown(null);
+      setOpened((n) => n + 1);
       // the first blueprint, so that a book opens on something to look at
       setPath(listNodes(next).find((n) => n.kind === 'blueprint')?.path ?? []);
       setOptions(NO_ORDER_CHANGES);
@@ -62,7 +81,57 @@ export const BlueprintWorkbench: React.FC<WorkbenchProps> = ({ isOpen, onClose, 
     );
   };
 
+  const edit = (next: BlueprintRoot, done?: string) => {
+    setHistory((h) => ({ past: h.root ? [...h.past, h.root].slice(-HISTORY) : h.past, root: next, future: [] }));
+    setMessage(done ? { text: done } : null);
+  };
+  const editNode = (data: unknown, done?: string) => root && node && edit(replaceNode(root, node.path, data), done);
+  const undo = () => setHistory((h) => (h.past.length ? { past: h.past.slice(0, -1), root: h.past[h.past.length - 1], future: [h.root!, ...h.future] } : h));
+  const redo = () => setHistory((h) => (h.future.length ? { past: [...h.past, h.root!], root: h.future[0], future: h.future.slice(1) } : h));
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement;
+      if (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || !(e.ctrlKey || e.metaKey)) return;
+      const key = e.key.toLowerCase();
+      if (key !== 'z' && key !== 'y') return;
+      e.preventDefault();
+      if (key === 'y' || e.shiftKey) redo();
+      else undo();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOpen]);
+
+  const layout = useMemo(() => (node?.kind === 'blueprint' && (tab === 'layout' || shown) ? layoutOf(node.data) : null), [node?.data, tab, shown]);
+  const marks = useMemo(() => (shown && node?.kind === 'blueprint' ? usersOf(node.data, shown) : null), [node?.data, shown]);
+  const highlight = useMemo(() => new Set(marks?.entities), [marks]);
+  const highlightTiles = useMemo(() => new Set(marks?.tiles), [marks]);
+
   if (!isOpen) return null;
+
+  const bookEntry =
+    root && node && node.path.length
+      ? (() => {
+          const siblings = nodes.filter((n) => n.path.length === node.path.length && n.path.slice(0, -1).join() === node.path.slice(0, -1).join());
+          const at = node.path[node.path.length - 1];
+          return {
+            first: at === 0,
+            last: at === siblings.length - 1,
+            onMove: (delta: -1 | 1) => {
+              const moved = moveInBook(root, node.path, delta);
+              edit(moved.root);
+              setPath(moved.path);
+            },
+            onRemove: () => {
+              edit(removeFromBook(root, node.path), `Removed “${node.label}” from the book (Undo brings it back).`);
+              setPath(node.path.slice(0, -1));
+            },
+            onExtract: () => open(nodeString(node), 'the entry')
+          };
+        })()
+      : undefined;
 
   return (
     <div role="dialog" aria-label="Blueprint workbench" className="fixed inset-0 z-40 bg-zinc-900 text-zinc-100 text-xs flex flex-col">
@@ -70,7 +139,7 @@ export const BlueprintWorkbench: React.FC<WorkbenchProps> = ({ isOpen, onClose, 
         <span className="font-semibold text-sm text-amber-400 whitespace-nowrap">Blueprint workbench</span>
         <span className="w-px h-5 bg-zinc-700 mx-1" />
         <span className="text-zinc-500">Open</span>
-        <Button onClick={() => setRoot(null)}>Paste</Button>
+        <Button onClick={() => setHistory({ past: [], root: null, future: [] })}>Paste</Button>
         <Button onClick={() => fileRef.current?.click()}>File</Button>
         <Button onClick={() => open(boardString(), 'the board')}>Board</Button>
         <Button onClick={() => open(selectionString(), 'the selection')}>Selection</Button>
@@ -93,6 +162,12 @@ export const BlueprintWorkbench: React.FC<WorkbenchProps> = ({ isOpen, onClose, 
         <div className="flex-1" />
         {root && (
           <>
+            <Button disabled={!history.past.length} onClick={undo} title="Undo (Ctrl+Z)" aria-label="Undo">
+              <Undo2 className="w-4 h-4" />
+            </Button>
+            <Button disabled={!history.future.length} onClick={redo} title="Redo (Ctrl+Shift+Z)" aria-label="Redo">
+              <Redo2 className="w-4 h-4" />
+            </Button>
             <Button onClick={() => copy(documentString(root), 'The whole blueprint string')}>Copy string</Button>
             <Button disabled={!node || node.kind !== 'blueprint' || !node.data.entities?.length} onClick={() => node && onOpenOnBoard(documentString({ blueprint: node.data }))} title="Replaces the board with this blueprint (Ctrl+Z brings it back)">
               Open on board
@@ -139,6 +214,8 @@ export const BlueprintWorkbench: React.FC<WorkbenchProps> = ({ isOpen, onClose, 
                   onClick={() => {
                     setPath(n.path);
                     setOptions(NO_ORDER_CHANGES);
+                    setShown(null);
+                    setOpened((c) => c + 1);
                   }}
                   style={{ paddingLeft: 12 + n.path.length * 12 }}
                   className={`block w-full text-left truncate pr-2 py-1 ${n === node ? 'bg-zinc-800 text-amber-300' : 'hover:bg-zinc-800/60'} ${n.kind === 'blueprint' ? '' : 'text-zinc-400 font-semibold'}`}
@@ -163,7 +240,7 @@ export const BlueprintWorkbench: React.FC<WorkbenchProps> = ({ isOpen, onClose, 
               <div className="flex-1" />
               <span className="truncate text-zinc-500">{node?.label}</span>
             </div>
-            <div className="flex-1 overflow-auto p-3 space-y-2">
+            <div className={`flex-1 min-h-0 p-3 flex flex-col gap-2 ${tab === 'layout' ? '' : 'overflow-auto [&>*]:shrink-0'}`}>
               {contents && contents.unknown.length > 0 && (
                 <p className="rounded border border-amber-700/60 bg-amber-950/30 px-3 py-2 text-amber-300">
                   Not counted, because no item of this game version is known to place them (a mod, or a newer or older game):{' '}
@@ -171,8 +248,31 @@ export const BlueprintWorkbench: React.FC<WorkbenchProps> = ({ isOpen, onClose, 
                 </p>
               )}
               {contents?.legacy && <p className="text-amber-400">This is a 1.1 blueprint: the game may count it differently once it converts it.</p>}
-              {!contents && <p className="text-zinc-500">Pick a blueprint in the book to see what it takes.</p>}
-              {contents && tab === 'contents' && <ContentsTab contents={contents} onCopy={copy} />}
+              {!contents && tab !== 'details' && tab !== 'text' && <p className="text-zinc-500">Pick a blueprint in the book to see what it takes.</p>}
+              {contents && tab === 'contents' && (
+                <ContentsTab
+                  contents={contents}
+                  onCopy={copy}
+                  onShow={(key) => {
+                    setShown(key);
+                    setTab('layout');
+                  }}
+                />
+              )}
+              {contents && tab === 'layout' && layout && (
+                <>
+                  {shown && (
+                    <p className="flex items-center gap-2 text-amber-300">
+                      Showing where {shown} goes: {highlight.size} entities{contents.rows.find((r) => r.key === shown)?.from.tile ? ' and its tiles' : ''}.
+                      <Button onClick={() => setShown(null)}>Show all</Button>
+                    </p>
+                  )}
+                  <LayoutPreview layout={layout} wires={node!.data.wires} highlight={highlight} highlightTiles={highlightTiles} fitKey={String(opened)} />
+                </>
+              )}
+              {contents && tab === 'replace' && <ReplaceTab key={node!.path.join()} bp={node!.data} onChange={editNode} />}
+              {node && tab === 'details' && <DetailsTab data={node.data} onDetails={(details) => editNode(setDetails(node.data, details))} book={bookEntry} />}
+              {node && tab === 'text' && <TextTab data={node.data} isBook={node.kind === 'blueprint_book'} onApply={(data) => editNode(data, 'The changes are in.')} />}
               {contents && tab === 'order' && (
                 <OrderTab
                   contents={contents}

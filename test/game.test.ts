@@ -10,6 +10,7 @@ import { railDispatcherTests } from './rail-dispatcher.game.js';
 import { railDispatcher2Tests } from './rail-dispatcher-2.game.js';
 import { compareWithGame } from '../tools/factorio/compare.js';
 import { GAME_CIRCUITS } from '../tools/factorio/circuits.js';
+import { keepEntities, problemsIn, replaceName, strip } from '../src/core/blueprint/workbench/edit.js';
 import { Contents, contentsOf, partKey } from '../src/core/blueprint/workbench/contents.js';
 import { BLUEPRINT_VERSION_2_0 } from '../src/core/blueprint/serialize.js';
 import { decodeBlueprintString, encodeBlueprintString } from '../src/core/blueprint/decoder.js';
@@ -94,6 +95,20 @@ describe.skipIf(!enabled)('simulator against the real game', () => {
         const inGame = Object.fromEntries((cost as { name: string; quality?: string; count: number }[]).map((c) => [partKey(c.name, c.quality), c.count]));
         const counted = contentsOf(decodeBlueprintString(s.blueprint).blueprint!);
         expect(built(counted), s.title).toEqual(inGame);
+      }
+    }, 60000);
+
+    it('takes the blueprints the workbench edits', async () => {
+      for (const s of SHOWCASES) {
+        const source = decodeBlueprintString(s.blueprint).blueprint!;
+        let bp: any = replaceName(source, 'entity', 'fast-inserter', 'bulk-inserter').bp;
+        bp = replaceName(bp, 'quality', 'normal', 'rare').bp;
+        bp = keepEntities(strip(strip(bp, 'modules'), 'descriptions'), (e) => e.name !== 'display-panel' && e.name !== 'cargo-wagon');
+        expect(problemsIn(bp)).toEqual([]);
+        const { cost, error } = await game.call('cost', { bp: encodeBlueprintString({ blueprint: bp }) });
+        expect(error, s.title).toBeUndefined();
+        const inGame = Object.fromEntries((cost as { name: string; quality?: string; count: number }[]).map((c) => [partKey(c.name, c.quality), c.count]));
+        expect(built(contentsOf(bp)), s.title).toEqual(inGame);
       }
     }, 60000);
 
