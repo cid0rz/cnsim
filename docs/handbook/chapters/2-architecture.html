@@ -62,6 +62,7 @@
 <ul>
 <li><code>blueprint/decoder.ts</code>: version byte, base64, zlib (pako), JSON, and blueprint books.</li>
 <li><code>blueprint/serialize.ts</code>: JSON to entities for 2.0 and 1.1, and back to 2.0. Unknown settings are carried along and written out again.</li>
+<li><code>blueprint/workbench/</code>: the workbench's functions on blueprint JSON (counting, ordering, editing, arranging, ingredients, comparing), without the board. <code>npm run game-test</code> checks the counts against the game's <code>cost_to_build</code> and rotation against where the game puts the ghosts.</li>
 <li><code>board.ts</code>: a saved board is blueprint JSON plus CNSim's own fields (<code>cnsim_bench</code>, <code>cnsim_probes</code>, <code>cnsim_trains</code> and the name). The same text is the autosave, a named save, a file and, compressed, a share link (<code>share.ts</code>). It is first loaded into a throwaway world, so a damaged file cannot harm the board on screen.</li>
 </ul>
 

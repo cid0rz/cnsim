@@ -10,12 +10,13 @@ import { railDispatcherTests } from './rail-dispatcher.game.js';
 import { railDispatcher2Tests } from './rail-dispatcher-2.game.js';
 import { compareWithGame } from '../tools/factorio/compare.js';
 import { GAME_CIRCUITS } from '../tools/factorio/circuits.js';
+import { rotateEntities, tileBlueprint } from '../src/core/blueprint/workbench/arrange.js';
 import { keepEntities, problemsIn, replaceName, strip } from '../src/core/blueprint/workbench/edit.js';
 import { Contents, contentsOf, partKey } from '../src/core/blueprint/workbench/contents.js';
 import { BLUEPRINT_VERSION_2_0 } from '../src/core/blueprint/serialize.js';
 import { decodeBlueprintString, encodeBlueprintString } from '../src/core/blueprint/decoder.js';
 import { SHOWCASES } from '../src/minigame/showcase/showcases.js';
-import { buildDataSource, gameDataSource, GameInfo, Prototypes } from '../tools/factorio/game-data.js';
+import { buildDataSource, gameDataSource, recipeDataSource, GameInfo, Prototypes } from '../tools/factorio/game-data.js';
 import { compareReach } from '../tools/factorio/reach.js';
 import { GameLink } from '../tools/factorio/link.js';
 
@@ -58,6 +59,7 @@ describe.skipIf(!enabled)('simulator against the real game', () => {
     it.runIf(process.env.GAME_WRITE_DATA === '1')('regenerates src/core/types/game-data.ts', () => {
       fs.writeFileSync('src/core/types/game-data.ts', gameDataSource(info, prototypes));
       fs.writeFileSync('src/core/types/build-data.ts', buildDataSource(info, prototypes));
+      fs.writeFileSync('src/core/types/recipe-data.ts', recipeDataSource(info, prototypes));
     });
 
     /** CNSim's counts without what is only stored inside: what the game calls the cost to build. */
@@ -109,6 +111,59 @@ describe.skipIf(!enabled)('simulator against the real game', () => {
         expect(error, s.title).toBeUndefined();
         const inGame = Object.fromEntries((cost as { name: string; quality?: string; count: number }[]).map((c) => [partKey(c.name, c.quality), c.count]));
         expect(built(contentsOf(bp)), s.title).toEqual(inGame);
+      }
+    }, 60000);
+
+    /** The ghosts of a blueprint built in the game, from their own top left corner. */
+    const ghostsOf = async (bp: unknown, direction = 0) => {
+      const { ghosts, error } = await game.call('build_ghosts', { bp: encodeBlueprintString({ blueprint: bp as any }), direction });
+      expect(error).toBeUndefined();
+      const list = ghosts as { name: string; x: number; y: number; direction: number }[];
+      const x0 = Math.min(...list.map((g) => g.x));
+      const y0 = Math.min(...list.map((g) => g.y));
+      return list.map((g) => `${g.name} ${g.x - x0},${g.y - y0} ${g.direction}`).sort();
+    };
+
+    it('turns a blueprint as the game does', async () => {
+      const bp = {
+        item: 'blueprint',
+        version: BLUEPRINT_VERSION_2_0,
+        entities: [
+          { entity_number: 1, name: 'assembling-machine-1', position: { x: 1.5, y: 1.5 } },
+          { entity_number: 2, name: 'inserter', position: { x: 3.5, y: 1.5 }, direction: 4 },
+          { entity_number: 3, name: 'arithmetic-combinator', position: { x: 4.5, y: 1 } },
+          { entity_number: 4, name: 'splitter', position: { x: 7, y: 0.5 } },
+          { entity_number: 5, name: 'transport-belt', position: { x: 0.5, y: 4.5 }, direction: 12 },
+          { entity_number: 6, name: 'steel-chest', position: { x: 2.5, y: 4.5 } },
+          { entity_number: 7, name: 'pumpjack', position: { x: 10.5, y: 4.5 }, direction: 8 }
+        ]
+      };
+      const turned = rotateEntities(bp, new Set(bp.entities.map((e) => e.entity_number)));
+      expect(await ghostsOf(turned)).toEqual(await ghostsOf(bp, 4));
+    }, 60000);
+
+    it('turns rails, signals, stops and trains as the game does', async () => {
+      // the showcases' railways are laid by the game's own rules
+      for (const sh of SHOWCASES) {
+        const source = decodeBlueprintString(sh.blueprint).blueprint!;
+        const turned = rotateEntities(source, new Set(source.entities!.map((e) => e.entity_number)));
+        const ours = await ghostsOf(turned);
+        const theirs = await ghostsOf(source, 4);
+        expect(ours.length, sh.title).toBe(theirs.length);
+        expect(ours.filter((g) => !theirs.includes(g)).slice(0, 12), sh.title).toEqual([]);
+      }
+    }, 120000);
+
+    it('takes a tiled blueprint', async () => {
+      for (const s of SHOWCASES) {
+        const source = decodeBlueprintString(s.blueprint).blueprint!;
+        const tiled = tileBlueprint(source, 2, 2, 4, 4);
+        expect(problemsIn(tiled)).toEqual([]);
+        const { cost, error } = await game.call('cost', { bp: encodeBlueprintString({ blueprint: tiled }) });
+        expect(error, s.title).toBeUndefined();
+        const inGame = Object.fromEntries((cost as { name: string; quality?: string; count: number }[]).map((c) => [partKey(c.name, c.quality), c.count]));
+        const once = built(contentsOf(source));
+        expect(inGame, s.title).toEqual(Object.fromEntries(Object.entries(once).map(([k, n]) => [k, n * 4])));
       }
     }, 60000);
 

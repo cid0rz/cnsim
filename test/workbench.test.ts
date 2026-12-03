@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { documentString, findNode, listNodes, nodeString, openDocument } from '../src/core/blueprint/workbench/document.js';
+import { documentString, findNode, listNodes, openDocument } from '../src/core/blueprint/workbench/document.js';
 import { contentsCsv, contentsOf, stacksFor, trainPlan } from '../src/core/blueprint/workbench/contents.js';
 import { NO_ORDER_CHANGES, orderLines, orderString } from '../src/core/blueprint/workbench/order.js';
 import { BLUEPRINT_VERSION_2_0 } from '../src/core/blueprint/serialize.js';
@@ -34,7 +34,7 @@ describe('blueprint workbench: documents', () => {
     const root = openDocument(encodeBlueprintString(book));
     expect(listNodes(root).map((n) => [n.path.join('.'), n.label])).toEqual([['', 'Book'], ['0', 'Parts'], ['1', 'Inner'], ['1.0', 'Deep']]);
     expect(openDocument(documentString(root))).toEqual(book);
-    expect(openDocument(nodeString(findNode(root, [0])!))).toEqual({ blueprint: bp });
+    expect(findNode(root, [0])!.data).toEqual(bp);
   });
   it('refuses text that is no blueprint', () => {
     expect(() => openDocument('{"hello": 1}')).toThrow(/not a blueprint/);

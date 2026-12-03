@@ -27,16 +27,30 @@ export interface PreviewProps {
   highlightTiles?: Set<string>;
   /** Changing it fits the whole blueprint in view again. */
   fitKey?: string;
-  onHover?: (box: Box | undefined) => void;
+  /** Outline colours per entity number, for telling blueprints apart. */
+  tint?: Map<number, string>;
+  /** With these the entities can be selected and dragged. */
+  selected?: Set<number>;
+  onSelect?: (selected: Set<number>) => void;
+  onMove?: (dx: number, dy: number) => void;
+  /** Tiles a move steps by. */
+  grid?: number;
 }
 
-export const LayoutPreview: React.FC<PreviewProps> = ({ layout, wires, highlight, highlightTiles, fitKey, onHover }) => {
+type Drag =
+  | { kind: 'pan'; x: number; y: number; view: View; moved: boolean }
+  | { kind: 'box'; from: { x: number; y: number }; to: { x: number; y: number }; add: boolean }
+  | { kind: 'move'; from: { x: number; y: number }; dx: number; dy: number };
+
+export const LayoutPreview: React.FC<PreviewProps> = ({ layout, wires, highlight, highlightTiles, fitKey, tint, selected, onSelect, onMove, grid = 1 }) => {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
   const [view, setView] = useState<View>({ x: 0, y: 0, zoom: 16 });
   const [hover, setHover] = useState<Box>();
   const [loaded, setLoaded] = useState(0);
-  const drag = useRef<{ x: number; y: number; view: View } | null>(null);
+  const drag = useRef<Drag | null>(null);
+  /** The drag as drawn: a selection rectangle or how far the selection is being moved. */
+  const [dragging, setDragging] = useState<Drag | null>(null);
 
   const byNumber = useMemo(() => new Map(layout.boxes.map((b) => [b.n, b])), [layout]);
 
@@ -101,6 +115,31 @@ export const LayoutPreview: React.FC<PreviewProps> = ({ layout, wires, highlight
         ctx.lineWidth = 2;
         ctx.strokeRect(sx(b.x0), sy(b.y0), Math.max(2, w), Math.max(2, h));
       }
+      const colour = tint?.get(b.n);
+      if (colour) {
+        ctx.strokeStyle = colour;
+        ctx.lineWidth = 2;
+        ctx.strokeRect(sx(b.x0), sy(b.y0), Math.max(2, w), Math.max(2, h));
+      }
+    }
+    if (selected?.size) {
+      const dx = dragging?.kind === 'move' ? dragging.dx : 0;
+      const dy = dragging?.kind === 'move' ? dragging.dy : 0;
+      ctx.strokeStyle = '#38bdf8';
+      ctx.fillStyle = '#38bdf833';
+      ctx.lineWidth = 1.5;
+      for (const b of layout.boxes) {
+        if (!selected.has(b.n)) continue;
+        const rect = [sx(b.x0 + dx), sy(b.y0 + dy), Math.max(2, (b.x1 - b.x0) * zoom), Math.max(2, (b.y1 - b.y0) * zoom)] as const;
+        ctx.fillRect(...rect);
+        ctx.strokeRect(...rect);
+      }
+    }
+    if (dragging?.kind === 'box') {
+      ctx.strokeStyle = '#38bdf8';
+      ctx.setLineDash([4, 3]);
+      ctx.strokeRect(sx(dragging.from.x), sy(dragging.from.y), (dragging.to.x - dragging.from.x) * zoom, (dragging.to.y - dragging.from.y) * zoom);
+      ctx.setLineDash([]);
     }
     if (zoom >= 6) {
       ctx.lineWidth = 1;
@@ -128,7 +167,7 @@ export const LayoutPreview: React.FC<PreviewProps> = ({ layout, wires, highlight
       const timer = setTimeout(() => setLoaded((n) => n + 1), 150);
       return () => clearTimeout(timer);
     }
-  }, [layout, wires, highlight, highlightTiles, view, size, hover, loaded, byNumber]);
+  }, [layout, wires, highlight, highlightTiles, view, size, hover, loaded, byNumber, tint, selected, dragging]);
 
   const point = (e: { clientX: number; clientY: number }) => {
     const r = canvas.current!.getBoundingClientRect();
@@ -154,9 +193,49 @@ export const LayoutPreview: React.FC<PreviewProps> = ({ layout, wires, highlight
   }, []);
 
   const hovered = (box: Box | undefined) => {
-    if (box === hover) return;
-    setHover(box);
-    onHover?.(box);
+    if (box !== hover) setHover(box);
+  };
+  const begin = (e: React.PointerEvent) => {
+    const p = world(e);
+    const box = boxAt(layout, p.x, p.y);
+    const pan: Drag = { kind: 'pan', x: e.clientX, y: e.clientY, view, moved: false };
+    if (!onSelect || e.button !== 0) return pan;
+    if (e.shiftKey) return { kind: 'box', from: p, to: p, add: e.ctrlKey || e.metaKey } as Drag;
+    if (!box) return pan;
+    if (e.ctrlKey || e.metaKey) {
+      const next = new Set(selected);
+      if (!next.delete(box.n)) next.add(box.n);
+      onSelect(next);
+      return null;
+    }
+    if (!selected?.has(box.n)) onSelect(new Set([box.n]));
+    return onMove ? ({ kind: 'move', from: p, dx: 0, dy: 0 } as Drag) : null;
+  };
+  const move = (e: React.PointerEvent) => {
+    const d = drag.current;
+    const p = world(e);
+    if (!d) return hovered(boxAt(layout, p.x, p.y));
+    if (d.kind === 'pan') {
+      d.moved ||= Math.abs(e.clientX - d.x) + Math.abs(e.clientY - d.y) > 3;
+      return setView({ ...d.view, x: d.view.x - (e.clientX - d.x) / d.view.zoom, y: d.view.y - (e.clientY - d.y) / d.view.zoom });
+    }
+    const step = (v: number) => Math.round(v / grid) * grid || 0;
+    drag.current = d.kind === 'box' ? { ...d, to: p } : { ...d, dx: step(p.x - d.from.x), dy: step(p.y - d.from.y) };
+    setDragging(drag.current);
+  };
+  const end = () => {
+    const d = drag.current;
+    drag.current = null;
+    setDragging(null);
+    if (!d) return;
+    if (d.kind === 'pan' && !d.moved && selected?.size) onSelect?.(new Set());
+    if (d.kind === 'move') onMove?.(d.dx, d.dy);
+    if (d.kind === 'box') {
+      const [x0, x1] = [d.from.x, d.to.x].sort((a, b) => a - b);
+      const [y0, y1] = [d.from.y, d.to.y].sort((a, b) => a - b);
+      const inside = layout.boxes.filter((b) => b.x0 < x1 && b.x1 > x0 && b.y0 < y1 && b.y1 > y0).map((b) => b.n);
+      onSelect?.(new Set([...(d.add ? (selected ?? []) : []), ...inside]));
+    }
   };
 
   return (
@@ -167,22 +246,18 @@ export const LayoutPreview: React.FC<PreviewProps> = ({ layout, wires, highlight
         className="absolute inset-0 w-full h-full cursor-grab active:cursor-grabbing touch-none"
         onPointerDown={(e) => {
           e.currentTarget.setPointerCapture(e.pointerId);
-          drag.current = { x: e.clientX, y: e.clientY, view };
+          drag.current = begin(e);
         }}
-        onPointerMove={(e) => {
-          const d = drag.current;
-          if (d) return setView({ ...d.view, x: d.view.x - (e.clientX - d.x) / d.view.zoom, y: d.view.y - (e.clientY - d.y) / d.view.zoom });
-          const p = world(e);
-          hovered(boxAt(layout, p.x, p.y));
-        }}
-        onPointerUp={() => (drag.current = null)}
+        onPointerMove={move}
+        onPointerUp={end}
+        onPointerCancel={end}
         onPointerLeave={() => hovered(undefined)}
       />
       <div className="absolute top-2 right-2">
         <Button onClick={fit}>Fit</Button>
       </div>
       <div className="absolute bottom-2 left-2 rounded bg-zinc-950/80 px-2 py-1 text-zinc-300 pointer-events-none">
-        {hover ? `${labelOf(hover.name)} at ${(hover.x0 + hover.x1) / 2}, ${(hover.y0 + hover.y1) / 2}` : 'Drag to move, scroll to zoom'}
+        {hover ? `${labelOf(hover.name)} at ${(hover.x0 + hover.x1) / 2}, ${(hover.y0 + hover.y1) / 2}` : onSelect ? 'Click or Shift+drag to select · drag a selection to move it · drag elsewhere to pan · scroll to zoom' : 'Drag to move, scroll to zoom'}
       </div>
     </div>
   );

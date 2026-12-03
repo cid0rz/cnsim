@@ -129,6 +129,28 @@ panel: <b>Side panel:</b> Inspector, Test bench, Challenges, Game, and Trains wh
 {{shot boards 500 | Named boards and files}}
 <div class="note">An autosave that cannot be read is copied among the saves before anything replaces it. If the app fails, it offers to download the board or set it aside. Closing the page during a recording asks first.</div>
 
+<h2>The blueprint workbench</h2>
+<p><b>Workbench</b> in the toolbar opens a full-screen view for a whole blueprint or book, from pasted text, a file, the board, the selection or the last capture from the game. It works on the blueprint's JSON, not on the board: tiles, icons, book structure and anything CNSim does not know are kept. Nothing touches the board unless you use <b>Place on board</b> or <b>Open on board</b>.</p>
+<h3>Contents and orders</h3>
+<table>
+<tr><th>Tab</th><th>What it does</th></tr>
+<tr><td>Contents</td><td>The items building takes, by quality, with stacks, CSV copy and <b>Show</b> (where they go). Entities, tiles, modules and fuel are counted as the game's own cost to build counts them. Other requested contents (chests, ammunition…), which the game leaves out, are listed too and marked.</td></tr>
+<tr><td>Order</td><td>A constant combinator with the amounts, for a factory circuit to read: copies, exclusions, stock to subtract, additions by hand, and the wagon slots, wagons and trains it fills. Copy it, place it on the board or send it to your cursor in the game.</td></tr>
+<tr><td>Ingredients</td><td>Totals down to plates or ores by the game's recipes, with the crafts of every intermediate. Any item can be switched between brought in and crafted. Fluids are always brought in; productivity and quality are not counted.</td></tr>
+</table>
+<h3>Editing</h3>
+<table>
+<tr><th>Tab</th><th>What it does</th></tr>
+<tr><td>Layout</td><td>A map of the blueprint. Click, <kbd>Ctrl</kbd>+click or <kbd>Shift</kbd>+drag to select; drag or arrow keys move; <kbd>R</kbd> turns; <kbd>Del</kbd> removes; a selection of one kind can be replaced. Rails, stops and trains move in 2-tile steps. Overlaps are counted.</td></tr>
+<tr><td>Replace</td><td>Entities, tiles, modules and contents, recipes, signals or quality, everywhere; remove modules, tiles, descriptions, wires or every entity of a kind.</td></tr>
+<tr><td>Repeat</td><td>A grid of copies with gaps. Wires stay within each copy.</td></tr>
+<tr><td>Compare</td><td>Against another blueprint: item differences, and what was added, removed or set up differently on the map.</td></tr>
+<tr><td>Details</td><td>Name, description, icons; reorder, extract or remove book entries.</td></tr>
+<tr><td>Text</td><td>The entry's JSON. A mistake is reported with its line and changes nothing.</td></tr>
+</table>
+<p><b>Undo</b> and <b>Redo</b> cover every edit; <b>Copy string</b> gives the result.</p>
+<div class="note">The workbench does not check everything the game checks when you build: an edit can leave a rail broken or a wire too long. Overlaps are only pointed out for the selection.</div>
+
 <h2>Running time</h2>
 <p>Factorio runs 60 ticks a second, and so does CNSim at 1×. The speed list goes from 1 to 3000 ticks a second. A board too large for the speed asked runs as fast as it can, and the speed reached is written beside the list.</p>
 <ul>

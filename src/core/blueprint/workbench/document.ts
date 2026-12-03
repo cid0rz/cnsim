@@ -63,8 +63,3 @@ export const documentString = (root: BlueprintRoot): string => encodeBlueprintSt
 
 const samePath = (a: Path, b: Path) => a.length === b.length && a.every((v, i) => v === b[i]);
 export const findNode = (root: BlueprintRoot, path: Path): DocumentNode | undefined => listNodes(root).find((n) => samePath(n.path, path));
-
-/** The string of one node alone: a blueprint out of its book. */
-export function nodeString(node: DocumentNode): string {
-  return encodeBlueprintString({ [node.kind]: node.data });
-}

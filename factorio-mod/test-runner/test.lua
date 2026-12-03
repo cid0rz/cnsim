@@ -119,6 +119,52 @@ function build_data()
   return { sizes = sizes, entities = entities, tiles = placing(prototypes.tile), wagon = wagon, counted = counted }
 end
 
+-- Crafting recipes a player sees, without recycling.
+local function recipe_data()
+  local found = {}
+  for name, p in pairs(prototypes.recipe) do
+    local ok, category = pcall(function() return p.category end)
+    if not ok then category = p.categories[1] end
+    if not (p.hidden or p.parameter or is_ours(name) or tostring(category):find("recycling")) then
+      local ingredients, products = {}, {}
+      for _, i in pairs(p.ingredients) do ingredients[#ingredients + 1] = { i.name, i.amount, i.type == "fluid" } end
+      for _, o in pairs(p.products) do
+        if o.type ~= "research-progress" then
+          local amount = o.amount or (o.amount_min + o.amount_max) / 2
+          products[#products + 1] = { o.name, amount * (o.probability or o.independent_probability or 1) + (o.extra_count_fraction or 0), o.type == "fluid" }
+        end
+      end
+      if #products > 0 then found[name] = { ingredients = ingredients, products = products } end
+    end
+  end
+  return found
+end
+
+-- Where the game puts the ghosts of a blueprint built facing a direction, relative to the click.
+function ops.build_ghosts(args)
+  local surface = test_surface()
+  for _, ghost in pairs(surface.find_entities_filtered({ type = "entity-ghost" })) do ghost.destroy() end
+  local inventory = game.create_inventory(1)
+  local stack = inventory[1]
+  if stack.import_stack(args.bp) < 0 or not stack.is_blueprint then
+    inventory.destroy()
+    return { error = "the game rejected the blueprint" }
+  end
+  local built = stack.build_blueprint({
+    surface = surface, force = FORCE, position = { 0, 0 }, direction = args.direction or 0,
+    build_mode = defines.build_mode.forced, skip_fog_of_war = false
+  })
+  local ghosts = {}
+  for _, g in pairs(built) do
+    if g.valid and g.type == "entity-ghost" then
+      ghosts[#ghosts + 1] = { name = g.ghost_name, x = g.position.x, y = g.position.y, direction = g.direction }
+    end
+    if g.valid then g.destroy() end
+  end
+  inventory.destroy()
+  return { ghosts = ghosts }
+end
+
 -- What the game itself says a blueprint takes to build.
 function ops.cost(args)
   local inventory = game.create_inventory(1)
@@ -175,7 +221,7 @@ function ops.prototypes()
       entities[name] = entity
     end
   end
-  return { items = items, entities = entities, signals = signals, hidden = hidden, build = build_data() }
+  return { items = items, entities = entities, signals = signals, hidden = hidden, build = build_data(), recipes = recipe_data() }
 end
 
 function ops.reach(args)
