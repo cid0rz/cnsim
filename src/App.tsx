@@ -12,6 +12,7 @@ import { WaveformOscilloscope, TRACE_COLORS } from './debugger/waveform-oscillos
 import { EntityConfigModal } from './ui/components/EntityConfigModal.js';
 import { EntityInspector } from './ui/components/EntityInspector.js';
 import { BlueprintModal } from './ui/components/BlueprintModal.js';
+import { BlueprintWorkbench } from './ui/components/workbench/BlueprintWorkbench.js';
 import { MinigamePanel } from './ui/components/MinigamePanel.js';
 import { GamePanel } from './ui/components/GamePanel.js';
 import { ChallengeBanner } from './ui/components/ChallengeBanner.js';
@@ -34,7 +35,7 @@ import { TestRunBar } from './ui/components/TestRunBar.js';
 import { SignalID, signalKey } from './core/types/signal.js';
 import { Direction } from './core/entities/base-entity.js';
 import {
-  Play, Pause, StepForward, StepBack, RotateCcw, FileCode, MousePointer2, Scissors, Undo2, Redo2, Eye, EyeOff, HelpCircle, Trash2, FastForward, Spline, PanelRightClose, PanelRightOpen, Save
+  Play, Pause, StepForward, StepBack, RotateCcw, FileCode, Package, MousePointer2, Scissors, Undo2, Redo2, Eye, EyeOff, HelpCircle, Trash2, FastForward, Spline, PanelRightClose, PanelRightOpen, Save
 } from 'lucide-react';
 
 const SPEEDS = [1, 5, 15, 30, 60, 120, 300, 600, 3000];
@@ -124,6 +125,7 @@ export const App: React.FC = () => {
   const [watching, setWatchingState] = useState<number | null>(null);
   const [pauseOnBreakpoint, setPauseOnBreakpoint] = useState(true);
   const [bpOpen, setBpOpen] = useState<null | 'import' | 'export' | 'examples'>(null);
+  const [workbenchOpen, setWorkbenchOpen] = useState(false);
   const [toast, setToast] = useState<{ text: string; kind: 'info' | 'warn' | 'bp' } | null>(null);
   const [focusReq, setFocusReq] = useState(0);
   const [helpOpen, setHelpOpen] = useState(false);
@@ -672,7 +674,7 @@ export const App: React.FC = () => {
     setFollowing(null);
     askGame({ t: 'unwatch' });
   };
-  const loadCapture = (capture: ReceivedCapture, watch: boolean) => {
+  const loadCapture = (capture: Pick<ReceivedCapture, 'bp' | 'id'>, watch: boolean) => {
     stopWatching();
     if (sentRef.current) cancelFollow();
     pushBoardUndo();
@@ -719,7 +721,7 @@ export const App: React.FC = () => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 's') {
         e.preventDefault(); // not the browser's "save page"
-        if (editingId !== null || bpOpen || boardsOpen) return;
+        if (editingId !== null || bpOpen || boardsOpen || workbenchOpen) return;
         const known = boardName !== undefined && listSaves(store).some((s) => s.name === boardName);
         const problem = known ? saveBoard(boardName) : undefined;
         if (!known) setBoardsOpen(true);
@@ -728,7 +730,7 @@ export const App: React.FC = () => {
       }
       const t = e.target as HTMLElement;
       if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
-      if (editingId !== null || bpOpen || boardsOpen) return;
+      if (editingId !== null || bpOpen || boardsOpen || workbenchOpen) return;
       const k = e.key;
       if ((e.ctrlKey || e.metaKey) && k.toLowerCase() === 'z') {
         e.preventDefault();
@@ -790,7 +792,7 @@ export const App: React.FC = () => {
     const onPaste = (e: ClipboardEvent) => {
       const t = e.target as HTMLElement;
       if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
-      if (editingId !== null || bpOpen || boardsOpen) return;
+      if (editingId !== null || bpOpen || boardsOpen || workbenchOpen) return;
       const text = e.clipboardData?.getData('text') ?? '';
       let fromText: Clip | null = null;
       try {
@@ -893,6 +895,13 @@ export const App: React.FC = () => {
         </button>
         <button onClick={() => setBpOpen('import')} className="flex items-center gap-1.5 px-3 py-1.5 rounded text-xs bg-zinc-800 hover:bg-zinc-700 border border-zinc-700">
           <FileCode className="w-3.5 h-3.5 text-amber-400" /> Blueprint
+        </button>
+        <button
+          onClick={() => setWorkbenchOpen(true)}
+          title="Blueprint workbench: what a blueprint takes to build, and orders for it"
+          className="flex items-center gap-1.5 px-3 py-1.5 rounded text-xs bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 shrink-0"
+        >
+          <Package className="w-3.5 h-3.5 text-amber-400 shrink-0" /> <span className="hidden xl:inline">Workbench</span>
         </button>
         <button
           onClick={() => {
@@ -1165,6 +1174,32 @@ export const App: React.FC = () => {
       </div>
 
       <EntityConfigModal world={world} entity={editing} onClose={closeEditor} onUpdate={changed} />
+      <BlueprintWorkbench
+        isOpen={workbenchOpen}
+        onClose={() => setWorkbenchOpen(false)}
+        boardString={() => (world.entities.size ? world.exportBlueprint(boardName ?? 'CNSim circuit') : null)}
+        selectionString={() => {
+          const c = copySelection(world, selection);
+          return c ? clipToString(c) : null;
+        }}
+        gameString={bridge.capture?.bp}
+        onPlace={(text) => {
+          setWorkbenchOpen(false);
+          startPaste(clipFromText(text));
+        }}
+        onOpenOnBoard={(text) => {
+          setWorkbenchOpen(false);
+          loadCapture({ bp: text }, false);
+        }}
+        onSendToGame={
+          bridge.online
+            ? (text) => {
+                setWorkbenchOpen(false);
+                askGame({ t: 'blueprint', bp: text });
+              }
+            : undefined
+        }
+      />
       <BlueprintModal
         world={world}
         isOpen={bpOpen !== null}

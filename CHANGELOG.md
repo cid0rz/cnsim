@@ -4,6 +4,11 @@ What changed in the app, newest first. The Factorio mod has its own, in
 [factorio-mod/cnsim-bridge/changelog.txt](factorio-mod/cnsim-bridge/changelog.txt). How the numbers are chosen:
 [RELEASING.md](RELEASING.md).
 
+## Unreleased
+
+### Added
+- **Blueprint workbench** (toolbar): opens a blueprint or book from text, a file, the board, a selection or the game, lists what it takes to build, and makes an order: a constant combinator with the amounts, with copies, exclusions, stock to subtract and the wagons and trains it fills.
+
 ## 0.8.0 - 2026-12-02
 
 The first version made for others to download.

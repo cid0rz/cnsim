@@ -89,6 +89,45 @@ local function ordering(p)
   return { p.group.order, p.group.name, p.subgroup.order, p.subgroup.name, p.order }
 end
 
+-- What building takes: the item that places each entity and tile, and the room in a cargo wagon.
+function build_data()
+  local function placing(list)
+    local found = {}
+    for name, p in pairs(list) do
+      local first = p.items_to_place_this and p.items_to_place_this[1]
+      if first and not is_ours(name) and not is_ours(first.name) then found[name] = { first.name, first.count } end
+    end
+    return found
+  end
+  local wagon = {}
+  for quality in pairs(prototypes.quality) do
+    if quality ~= "quality-unknown" then
+      wagon[quality] = prototypes.entity["cargo-wagon"].get_inventory_size(defines.inventory.cargo_wagon, quality)
+    end
+  end
+  -- the game's "cost to build" counts modules and fuels wherever a blueprint puts them
+  local counted = {}
+  for name, p in pairs(prototypes.item) do
+    if (p.type == "module" or p.fuel_value > 0) and not is_ours(name) then counted[#counted + 1] = name end
+  end
+  return { entities = placing(prototypes.entity), tiles = placing(prototypes.tile), wagon = wagon, counted = counted }
+end
+
+-- What the game itself says a blueprint takes to build.
+function ops.cost(args)
+  local inventory = game.create_inventory(1)
+  local stack = inventory[1]
+  local code = stack.import_stack(args.bp)
+  local result
+  if code < 0 or not stack.is_blueprint then
+    result = { error = "the game rejected the blueprint" }
+  else
+    result = { cost = stack.cost_to_build }
+  end
+  inventory.destroy()
+  return result
+end
+
 function ops.prototypes()
   local sources = {
     item = prototypes.item,
@@ -130,7 +169,7 @@ function ops.prototypes()
       entities[name] = entity
     end
   end
-  return { items = items, entities = entities, signals = signals, hidden = hidden }
+  return { items = items, entities = entities, signals = signals, hidden = hidden, build = build_data() }
 end
 
 function ops.reach(args)

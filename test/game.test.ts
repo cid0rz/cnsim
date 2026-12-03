@@ -10,7 +10,11 @@ import { railDispatcherTests } from './rail-dispatcher.game.js';
 import { railDispatcher2Tests } from './rail-dispatcher-2.game.js';
 import { compareWithGame } from '../tools/factorio/compare.js';
 import { GAME_CIRCUITS } from '../tools/factorio/circuits.js';
-import { gameDataSource, GameInfo, Prototypes } from '../tools/factorio/game-data.js';
+import { Contents, contentsOf, partKey } from '../src/core/blueprint/workbench/contents.js';
+import { BLUEPRINT_VERSION_2_0 } from '../src/core/blueprint/serialize.js';
+import { decodeBlueprintString, encodeBlueprintString } from '../src/core/blueprint/decoder.js';
+import { SHOWCASES } from '../src/minigame/showcase/showcases.js';
+import { buildDataSource, gameDataSource, GameInfo, Prototypes } from '../tools/factorio/game-data.js';
 import { compareReach } from '../tools/factorio/reach.js';
 import { GameLink } from '../tools/factorio/link.js';
 
@@ -52,7 +56,46 @@ describe.skipIf(!enabled)('simulator against the real game', () => {
   describe('game data', () => {
     it.runIf(process.env.GAME_WRITE_DATA === '1')('regenerates src/core/types/game-data.ts', () => {
       fs.writeFileSync('src/core/types/game-data.ts', gameDataSource(info, prototypes));
+      fs.writeFileSync('src/core/types/build-data.ts', buildDataSource(info, prototypes));
     });
+
+    /** CNSim's counts without what is only stored inside: what the game calls the cost to build. */
+    const built = (c: Contents) => Object.fromEntries(c.rows.filter((r) => r.count > r.from.stored).map((r) => [r.key, r.count - r.from.stored]));
+
+    it('what a blueprint takes to build', async () => {
+      const bp = {
+        item: 'blueprint',
+        version: BLUEPRINT_VERSION_2_0,
+        entities: [
+          { entity_number: 1, name: 'assembling-machine-3', position: { x: 0.5, y: 0.5 }, recipe: 'iron-gear-wheel', recipe_quality: 'normal', items: [{ id: { name: 'speed-module', quality: 'rare' }, items: { in_inventory: [{ inventory: 4, stack: 0 }, { inventory: 4, stack: 1 }] } }] },
+          { entity_number: 2, name: 'curved-rail-a', position: { x: 21, y: 1 } },
+          { entity_number: 3, name: 'half-diagonal-rail', position: { x: 31, y: 1 } },
+          { entity_number: 4, name: 'inserter', position: { x: 4.5, y: 0.5 }, quality: 'uncommon' },
+          { entity_number: 5, name: 'straight-rail', position: { x: 41, y: 1 } },
+          { entity_number: 7, name: 'wooden-chest', position: { x: 8.5, y: 0.5 }, items: [{ id: { name: 'iron-plate' }, items: { in_inventory: [{ inventory: 1, stack: 0, count: 30 }] } }] },
+          { entity_number: 8, name: 'gun-turret', position: { x: 11, y: 1 }, items: [{ id: { name: 'firearm-magazine' }, items: { in_inventory: [{ inventory: 1, stack: 0, count: 5 }] } }] },
+          { entity_number: 9, name: 'stone-furnace', position: { x: 14, y: 1 }, items: [{ id: { name: 'coal' }, items: { in_inventory: [{ inventory: 1, stack: 0, count: 4 }] } }] },
+          { entity_number: 6, name: 'locomotive', position: { x: 41, y: 1 }, orientation: 0, items: [{ id: { name: 'nuclear-fuel' }, items: { in_inventory: [{ inventory: 1, stack: 0, count: 1 }] } }] }
+        ],
+        tiles: [{ name: 'stone-path', position: { x: 0, y: 5 } }, { name: 'refined-hazard-concrete-left', position: { x: 1, y: 5 } }, { name: 'landfill', position: { x: 2, y: 5 } }]
+      };
+      const { cost, error } = await game.call('cost', { bp: encodeBlueprintString({ blueprint: bp }) });
+      expect(error).toBeUndefined();
+      const inGame = Object.fromEntries((cost as { name: string; quality?: string; count: number }[]).map((c) => [partKey(c.name, c.quality), c.count]));
+      const counted = contentsOf(bp);
+      expect(counted.unknown).toEqual([]);
+      expect(built(counted)).toEqual(inGame);
+    });
+
+    it('counts the showcase blueprints as the game does', async () => {
+      for (const s of SHOWCASES) {
+        const { cost, error } = await game.call('cost', { bp: s.blueprint });
+        expect(error).toBeUndefined();
+        const inGame = Object.fromEntries((cost as { name: string; quality?: string; count: number }[]).map((c) => [partKey(c.name, c.quality), c.count]));
+        const counted = contentsOf(decodeBlueprintString(s.blueprint).blueprint!);
+        expect(built(counted), s.title).toEqual(inGame);
+      }
+    }, 60000);
 
     it('entity sizes and circuit connectors', () => {
       const problems: string[] = [];

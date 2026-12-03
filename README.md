@@ -88,6 +88,7 @@ The app does not contain the game's art. Where Factorio is installed it reads th
 - **Display:** separate red and green pins on every terminal; labels and badges are drawn above the wires; wire display modes (W): all, dimmed, or focus on the selected/hovered entity.
 - **Space Age:** quality on any signal (pick it in the signal picker), all selector quality modes, and the expansion's items, signals and entities.
 - **Blueprints:** imports Factorio 2.0 and 1.1 strings (including blueprint books) and exports 2.0 strings. Entities the simulator doesn't model (inserters, belts, train stops, machines, rails…) are placed as placeholders with the right footprint, wire pins (only where the real entity has a circuit connector) and their blueprint settings, and are re-exported unchanged.
+- **Blueprint workbench:** a full-screen view for any blueprint or book, kept whole and apart from the board. It lists the items needed (entities, tiles, modules and fuel, requested contents), counted like the game's own build cost, and turns them into an order combinator with wagon and train figures.
 - **Factorio icons (optional):** read straight from your installed game, or from a folder you choose; without them the UI shows text badges. See [Icons](#icons).
 - **Live link to your game:** send the board into Factorio and follow it there, bring circuits back, watch signals and trains tick by tick on the board, slow down, pause and step. In multiplayer, several players can watch the same circuit, each in their own app. Needs the included mod: see [factorio-mod/README.md](factorio-mod/README.md).
 - **Checked against the game:** `npm run game-test` runs the simulator and Factorio side by side and compares them tick by tick.
@@ -165,7 +166,7 @@ It also exercises the live bridge end to end against that headless game. It uses
 npm run game-test -- -t clock                    # only matching cases
 GAME_BLUEPRINT=my-circuit.txt npm run game-test  # also compare your own blueprint (GAME_TICKS=600 for longer)
 npm run showcase                                 # rewrite and rerun the rail dispatcher blueprints
-npm run game-data                                # regenerate item stats, wire reach and signal order after a game update
+npm run game-data                                # regenerate item stats, wire reach, signal order and build costs after a game update
 ```
 
 The shipped tables (`src/core/types/game-data.ts`) were generated **with Space Age**, which changes a few base items and the signal order. On an install without it, run `npm run game-data` first; quality cases are then skipped.
@@ -187,6 +188,7 @@ src/core/                      pure, headless engine (no DOM)
   geometry.ts                  footprints, directions, terminal positions
   blueprint/decoder.ts         string ⇄ JSON (pako), blueprint books
   blueprint/serialize.ts       JSON ⇄ entities (1.1 + 2.0 import, 2.0 export)
+  blueprint/workbench/*        whole blueprints: books, item counts, orders
   engine/simulation-world.ts   tick pipeline, history/time travel, breakpoints
   engine/test-bench.ts         stimuli, checks, the headless test runner and stepped runs
   pacer.ts                     real-time speed, a frame at a time
