@@ -6,10 +6,9 @@ import { NO_ORDER_CHANGES, OrderOptions } from '../../../core/blueprint/workbenc
 import type { BlueprintRoot } from '../../../core/blueprint/decoder.js';
 import { moveInBook, removeFromBook, replaceNode, setDetails } from '../../../core/blueprint/workbench/edit.js';
 import { layoutOf, usersOf } from '../../../core/blueprint/workbench/layout.js';
-import { ContentsTab } from './ContentsTab.js';
+import { ContentsPanel } from './ContentsPanel.js';
 import { DetailsTab } from './DetailsTab.js';
 import { CompareTab } from './CompareTab.js';
-import { IngredientsTab } from './IngredientsTab.js';
 import { LayoutTab } from './LayoutTab.js';
 import { TileTab } from './TileTab.js';
 import { ReplaceTab } from './ReplaceTab.js';
@@ -30,12 +29,10 @@ export interface WorkbenchProps {
   onSendToGame?: (blueprint: string) => void;
 }
 
-type Tab = 'contents' | 'order' | 'ingredients' | 'layout' | 'replace' | 'tile' | 'compare' | 'details' | 'text';
+type Tab = 'layout' | 'order' | 'replace' | 'tile' | 'compare' | 'details' | 'text';
 const TABS: [Tab, string][] = [
-  ['contents', 'Contents'],
-  ['order', 'Order'],
-  ['ingredients', 'Ingredients'],
   ['layout', 'Layout'],
+  ['order', 'Order'],
   ['replace', 'Replace'],
   ['tile', 'Repeat'],
   ['compare', 'Compare'],
@@ -53,7 +50,7 @@ export const BlueprintWorkbench: React.FC<WorkbenchProps> = ({ isOpen, onClose, 
   /** Counts documents opened, so the layout fits each one when it appears. */
   const [opened, setOpened] = useState(0);
   const [path, setPath] = useState<Path>([]);
-  const [tab, setTab] = useState<Tab>('contents');
+  const [tab, setTab] = useState<Tab>('layout');
   const [text, setText] = useState('');
   const [message, setMessage] = useState<{ text: string; bad?: boolean } | null>(null);
   const [options, setOptions] = useState<OrderOptions>(NO_ORDER_CHANGES);
@@ -74,6 +71,7 @@ export const BlueprintWorkbench: React.FC<WorkbenchProps> = ({ isOpen, onClose, 
       // the first blueprint, so that a book opens on something to look at
       setPath(listNodes(next).find((n) => n.kind === 'blueprint')?.path ?? []);
       setOptions(NO_ORDER_CHANGES);
+      setTab('layout');
       setText('');
       setMessage(null);
     } catch (e) {
@@ -117,7 +115,7 @@ export const BlueprintWorkbench: React.FC<WorkbenchProps> = ({ isOpen, onClose, 
     return () => window.removeEventListener('keydown', onKey);
   }, [isOpen]);
 
-  const layout = useMemo(() => (node?.kind === 'blueprint' && (tab === 'layout' || shown) ? layoutOf(node.data) : null), [node?.data, tab, shown]);
+  const layout = useMemo(() => (node?.kind === 'blueprint' ? layoutOf(node.data) : null), [node?.data]);
   const marks = useMemo(() => (shown && node?.kind === 'blueprint' ? usersOf(node.data, shown) : null), [node?.data, shown]);
   const highlight = useMemo(() => new Set(marks?.entities), [marks]);
   const highlightTiles = useMemo(() => new Set(marks?.tiles), [marks]);
@@ -254,24 +252,7 @@ export const BlueprintWorkbench: React.FC<WorkbenchProps> = ({ isOpen, onClose, 
               <span className="truncate text-zinc-500">{node?.label}</span>
             </div>
             <div className={`flex-1 min-h-0 p-3 flex flex-col gap-2 ${['layout', 'tile', 'compare'].includes(tab) ? '' : 'overflow-auto [&>*]:shrink-0'}`}>
-              {contents && contents.unknown.length > 0 && (
-                <p className="rounded border border-amber-700/60 bg-amber-950/30 px-3 py-2 text-amber-300">
-                  Not counted, because no item of this game version is known to place them (a mod, or a newer or older game):{' '}
-                  {contents.unknown.map((u) => `${u.name} ×${u.count}`).join(', ')}.
-                </p>
-              )}
-              {contents?.legacy && <p className="text-amber-400">This is a 1.1 blueprint: the game may count it differently once it converts it.</p>}
               {!contents && tab !== 'details' && tab !== 'text' && <p className="text-zinc-500">Pick a blueprint in the book to see what it takes.</p>}
-              {contents && tab === 'contents' && (
-                <ContentsTab
-                  contents={contents}
-                  onCopy={copy}
-                  onShow={(key) => {
-                    setShown(key);
-                    setTab('layout');
-                  }}
-                />
-              )}
               {contents && tab === 'layout' && layout && (
                 <>
                   {shown && (
@@ -291,9 +272,8 @@ export const BlueprintWorkbench: React.FC<WorkbenchProps> = ({ isOpen, onClose, 
                   />
                 </>
               )}
-              {contents && tab === 'ingredients' && <IngredientsTab key={node!.path.join()} contents={contents} copies={options.copies} label={node!.label} onCopy={copy} />}
               {contents && tab === 'tile' && <TileTab key={node!.path.join()} bp={node!.data} onChange={editNode} />}
-              {contents && tab === 'compare' && <CompareTab key={node!.path.join()} node={node!} others={nodes.filter((n) => n.kind === 'blueprint' && n !== node)} />}
+              {contents && tab === 'compare' && <CompareTab key={node!.path.join()} node={node!} others={nodes.filter((n) => n.kind === 'blueprint' && n !== node)} onChange={editNode} />}
               {contents && tab === 'replace' && <ReplaceTab key={node!.path.join()} bp={node!.data} onChange={editNode} />}
               {node && tab === 'details' && <DetailsTab data={node.data} onDetails={(details) => editNode(setDetails(node.data, details))} book={bookEntry} />}
               {node && tab === 'text' && <TextTab data={node.data} isBook={node.kind === 'blueprint_book'} onApply={(data) => editNode(data, 'The changes are in.')} />}
@@ -312,6 +292,18 @@ export const BlueprintWorkbench: React.FC<WorkbenchProps> = ({ isOpen, onClose, 
               )}
             </div>
           </div>
+          {contents && layout && (
+            <ContentsPanel
+              contents={contents}
+              layout={layout}
+              shown={shown}
+              onShow={(key) => {
+                setShown(key);
+                if (key) setTab('layout');
+              }}
+              onCopy={copy}
+            />
+          )}
         </div>
       )}
     </div>

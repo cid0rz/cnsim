@@ -51,7 +51,9 @@ function readProbes(raw: unknown, world: SimulationWorld): Probe[] {
       (p.mode === 'network' || p.mode === 'output' || (p.mode === 'status' && typeof p.status === 'string')) &&
       (p.signal === undefined || typeof p.signal?.name === 'string') &&
       (p.names === undefined || (isObject(p.names) && Object.values(p.names).every((n) => typeof n === 'string'))) &&
-      !!world.getEntity(p.entityId as number)
+      !!world.getEntity(p.entityId as number) &&
+      (p.heights === undefined || (isObject(p.heights) && Object.values(p.heights).every((h) => Number.isFinite(h)))) &&
+      (p.under === undefined || typeof p.under === 'string')
   );
 }
 

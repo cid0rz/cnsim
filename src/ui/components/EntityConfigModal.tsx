@@ -1,4 +1,5 @@
 import React, { useEffect, useReducer, useRef, useState } from 'react';
+import { DescriptionFields } from './DescriptionFields.js';
 import { GenericEntity } from '../../core/entities/passive.js';
 import { stationLabel } from '../../core/trains/schedule.js';
 import { catalogEntry, enableBehavior, controlsFor, canRead, readLabel, isWireable, wireSelection } from '../../core/entity-catalog.js';
@@ -96,17 +97,12 @@ export const EntityConfigModal: React.FC<Props> = ({ world, entity, onClose, onU
           className="px-4 py-2.5 border-b border-zinc-700 flex items-center gap-3 bg-zinc-800/70 rounded-t-lg cursor-move touch-none select-none"
         >
           <h3 className="font-semibold text-sm flex-1">{prettyName(entity)}</h3>
-          <input
-            value={entity.customName ?? ''}
-            placeholder="label (optional)"
-            onChange={(e) => edit(() => (entity.customName = e.target.value || undefined))}
-            className="bg-zinc-900 border border-zinc-700 rounded px-2 py-1 text-xs w-48 outline-none focus:border-amber-500"
-          />
           <button onClick={onClose} className="p-1 rounded hover:bg-zinc-700 text-zinc-400 hover:text-zinc-100">
             <X className="w-4 h-4" />
           </button>
         </div>
         <div className="p-4 overflow-y-auto space-y-4 text-xs">
+          <DescriptionFields key={entity.id} entity={entity} onEdit={edit} />
           {entity instanceof ConstantCombinator && <ConstantConfig c={entity} edit={edit} />}
           {entity instanceof ArithmeticCombinator && <ArithmeticConfig c={entity} edit={edit} />}
           {entity instanceof DeciderCombinator && <DeciderConfig c={entity} edit={edit} />}

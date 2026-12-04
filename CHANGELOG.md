@@ -9,7 +9,20 @@ What changed in the app, newest first. The Factorio mod has its own, in
 ### Added
 - **Blueprint workbench** (toolbar): opens a blueprint or book from text, a file, the board, a selection or the game, lists what it takes to build, and makes an order: a constant combinator with the amounts, with copies, exclusions, stock to subtract and the wagons and trains it fills.
 - The workbench edits blueprints: replace entities, tiles, modules, recipes, signals or quality everywhere, remove parts, change names, descriptions and icons, rearrange books, edit the JSON, and see the layout with each item's places. Undo and redo.
-- In the workbench's layout, entities can be selected, moved, turned, removed and replaced. New tabs break the items down into ingredients, compare two blueprints and repeat one in a grid.
+- The workbench's layout is a board like the main one: wires shown by colour, select, move, rotate, add, wire and configure entities, and click a wire for its network. The contents list sits beside every tab.
+- The workbench's order can send ingredients instead of ready items, down to plates or ores or item by item. It compares two blueprints side by side or as text changes that can be edited and applied, and repeats one in a grid.
+- An entity's description can be edited, not only its label, in the inspector and the settings window.
+- Each trace of the logic analyzer can be made taller by dragging its lower edge.
+- Click a wire to see its network and what it joins; right-click a pin to inspect it, plot it, inject a stimulus or add a check.
+
+### Changed
+- New probes take the colour least in use.
+- A signal keeps its line once it has appeared, in the analyzer's whole-pin probes and under the pins in the inspector, where each list folds and scrolls.
+- A trace made from another goes just below it, and a breakpoint's value is always within the trace's scale.
+- Rails, stops and trains dragged on the board move in steps of 2 tiles, as in the game.
+
+### Fixed
+- Rotating a 2×1 entity (a combinator) keeps it on the tile grid, and four turns bring it back.
 
 ## 0.8.0 - 2026-12-02
 

@@ -18,6 +18,14 @@ interface Channel extends Span {
 /** A flat channel still needs some height. */
 const open = ({ min, max }: Span): Span => ({ min, max: min === max ? min + 1 : max });
 
+/**
+ * The span with a value in it: a breakpoint's, so that its line is where it belongs even before the
+ * trace has reached it. It is not remembered: changing the value moves the scale back.
+ */
+export function including({ min, max }: Span, value: number | undefined): Span {
+  return value === undefined ? { min, max } : { min: Math.min(min, value), max: Math.max(max, value) };
+}
+
 export class SpanMemory {
   private channels = new Map<string, Channel>();
 

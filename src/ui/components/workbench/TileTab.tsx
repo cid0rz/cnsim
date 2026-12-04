@@ -1,8 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { tileBlueprint, tileStep } from '../../../core/blueprint/workbench/arrange.js';
-import { layoutOf } from '../../../core/blueprint/workbench/layout.js';
 import { NumberInput } from '../SignalPicker.js';
-import { LayoutPreview } from './LayoutPreview.js';
+import { BlueprintBoard } from './BlueprintBoard.js';
 import { Button } from './shared.js';
 
 interface Props {
@@ -16,7 +15,7 @@ export const TileTab: React.FC<Props> = ({ bp, onChange }) => {
   const preview = useMemo(() => {
     try {
       const tiled = tileBlueprint(bp, grid.columns, grid.rows, grid.gapX, grid.gapY);
-      return { tiled, layout: layoutOf(tiled) };
+      return { tiled };
     } catch (e) {
       return { error: (e as Error).message };
     }
@@ -49,7 +48,7 @@ export const TileTab: React.FC<Props> = ({ bp, onChange }) => {
           Make the grid
         </Button>
       </div>
-      {preview.error ? <p className="text-red-400">{preview.error}</p> : <LayoutPreview layout={preview.layout!} wires={preview.tiled.wires} fitKey={`${grid.columns}x${grid.rows}:${grid.gapX},${grid.gapY}`} />}
+      {preview.error ? <p className="text-red-400">{preview.error}</p> : <BlueprintBoard bp={preview.tiled} fitKey={`${grid.columns}x${grid.rows}:${grid.gapX},${grid.gapY}`} />}
     </div>
   );
 };

@@ -64,6 +64,19 @@ export interface StatusValue {
   color?: string;
 }
 
+/** The lines of an entity's description under its label. */
+export function descriptionBody(e: Pick<BaseEntity, 'customName' | 'notes'>): string {
+  const at = e.notes?.indexOf('\n') ?? -1;
+  return at >= 0 && e.notes!.slice(0, at) === (e.customName ?? '') ? e.notes!.slice(at + 1) : '';
+}
+
+/** The label is the first line of the game's description, the body the rest. */
+export function setDescription(e: Pick<BaseEntity, 'customName' | 'notes'>, label: string, body: string): void {
+  const first = label.replace(/\n/g, ' ');
+  e.customName = first || undefined;
+  e.notes = body ? `${first}\n${body}` : undefined;
+}
+
 export abstract class BaseEntity {
   public customName?: string;
   /** The whole description when it has more lines than the name: an explanation of the entity. */

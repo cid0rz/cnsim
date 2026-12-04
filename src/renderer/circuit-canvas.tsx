@@ -8,7 +8,7 @@ import { StorageChest } from '../core/entities/storage-chest.js';
 import { createEntity } from '../core/entities/factory.js';
 import { WireColor } from '../core/graph/connector.js';
 import { WireConnection } from '../core/graph/wire-network.js';
-import { bounds, footprintFor, snapCenter, pins, pinPosition, dirVector, terminals, Pin } from '../core/geometry.js';
+import { bounds, footprintFor, snapCenter, pins, pinPosition, dirVector, terminals, gridOf, Pin } from '../core/geometry.js';
 import { isActiveAt, checkValue } from '../core/engine/test-bench.js';
 import { canReach, wireSpan } from '../core/wire-reach.js';
 import { Probe, BenchFocus, FOCUS_COLORS } from '../core/probes.js';
@@ -95,6 +95,26 @@ interface CircuitCanvasProps {
   onPickPin?: (entityId: number, connectorId: number) => void;
   /** The test item under the pointer: its entity, pin and wires are marked. */
   pointed?: BenchFocus | null;
+  /** A pin was right-clicked with the select tool, at this point of the window. */
+  onPinMenu?: (entityId: number, connectorId: number, x: number, y: number) => void;
+  /** A wire was clicked: without this, clicking one does what clicking beside it does. */
+  onSelectWire?: (wireId: string) => void;
+  /** The wire picked: its whole network is highlighted. */
+  selectedWireId?: string | null;
+  /** Look and select, nothing can be changed. */
+  readOnly?: boolean;
+  /** A camera shared with other boards, so that they pan and zoom together. */
+  view?: React.MutableRefObject<{ x: number; y: number; zoom: number }>;
+  /** What a fit shows, in tiles, instead of the entities. */
+  fitBounds?: { x0: number; y0: number; x1: number; y1: number };
+  /** Floor tiles drawn under the entities, by their top left corner. */
+  tiles?: { name: string; x: number; y: number }[];
+  /** Tiles to bring out, by name. */
+  markedTiles?: Set<string>;
+  /** A colour framed around entities, by id. */
+  tint?: Map<number, string>;
+  /** A colour behind a wire, if it gets one. */
+  wireTint?: (wire: WireConnection) => string | undefined;
 }
 
 interface PinHit {
@@ -129,11 +149,11 @@ function flatTone(e: BaseEntity): string {
   return CATEGORY_TONE[catalogEntry(e.name)?.category ?? 'decor'].edge;
 }
 
-export function fitCamera(world: SimulationWorld, w: number, h: number) {
+export function fitCamera(world: SimulationWorld, w: number, h: number, area?: { x0: number; y0: number; x1: number; y1: number }) {
   const ents = Array.from(world.entities.values());
-  if (!ents.length) return { x: w / 2, y: h / 2, zoom: 48 };
-  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-  for (const e of ents) {
+  if (!ents.length && !area) return { x: w / 2, y: h / 2, zoom: 48 };
+  let { x0, y0, x1, y1 } = area ?? { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
+  for (const e of area ? [] : ents) {
     const b = bounds(e);
     x0 = Math.min(x0, b.x0); y0 = Math.min(y0, b.y0); x1 = Math.max(x1, b.x1); y1 = Math.max(y1, b.y1);
   }
@@ -148,14 +168,15 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
   const propsRef = useRef(props);
   propsRef.current = props;
 
-  const cam = useRef({ x: 200, y: 200, zoom: 48 });
+  const ownCam = useRef({ x: 200, y: 200, zoom: 48 });
+  const cam = props.view ?? ownCam;
   const size = useRef({ w: 800, h: 600 });
   const mouse = useRef({ x: -1000, y: -1000, inside: false });
   const hoverRef = useRef<Hover>(null);
   const wireStart = useRef<PinHit | null>(null);
   const drag = useRef<
-    | { type: 'pan'; sx: number; sy: number; cx: number; cy: number; button: number; moved: boolean }
-    | { type: 'move'; entity: BaseEntity; ox: number; oy: number; moved: boolean; started: boolean }
+    | { type: 'pan'; sx: number; sy: number; cx: number; cy: number; button: number; moved: boolean; wire?: string }
+    | { type: 'move'; entity: BaseEntity; ox: number; oy: number; moved: boolean; started: boolean; sx: number; sy: number; wire?: string }
     | { type: 'group'; ids: number[]; start: { x: number; y: number }; orig: Map<number, { x: number; y: number }>; dx: number; dy: number; started: boolean; moved: boolean }
     | { type: 'box'; x0: number; y0: number; x1: number; y1: number; additive: boolean }
     | { type: 'mini' }
@@ -175,7 +196,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
 
   // Fit to content when requested (initial load, blueprint import...)
   useEffect(() => {
-    cam.current = fitCamera(props.world, size.current.w, size.current.h);
+    cam.current = fitCamera(props.world, size.current.w, size.current.h, props.fitBounds);
     setZoomPct(Math.round((cam.current.zoom / 48) * 100));
   }, [props.focusRequest]);
 
@@ -203,7 +224,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
       c.height = Math.round(r.height * dpr);
       c.style.width = `${r.width}px`;
       c.style.height = `${r.height}px`;
-      if (first) cam.current = fitCamera(propsRef.current.world, r.width, r.height);
+      if (first) cam.current = fitCamera(propsRef.current.world, r.width, r.height, propsRef.current.fitBounds);
     });
     ro.observe(el);
     return () => ro.disconnect();
@@ -432,8 +453,30 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
     const visibleEnts = Array.from(world.entities.values()).filter((e) => !away.has(e.id) && inView(e));
     const visibleIds = new Set(visibleEnts.map((e) => e.id));
 
+    const { tiles, markedTiles, tint } = propsRef.current;
+    for (const t of tiles ?? []) {
+      if (t.x + 1 < tl.x || t.x > br.x || t.y + 1 < tl.y || t.y > br.y) continue;
+      const s = toScreen(t.x, t.y);
+      ctx.fillStyle = markedTiles?.has(t.name) ? '#7c5b16' : /concrete|path|brick/.test(t.name) ? '#34363b' : /landfill|soil/.test(t.name) ? '#33291d' : '#263238';
+      ctx.fillRect(s.x, s.y, z + 0.5, z + 0.5);
+    }
+
     // 1. entity bodies
     for (const e of visibleEnts) drawEntity(ctx, e, e.id === selectedId || selSet.has(e.id), altMode);
+    if (tint?.size) {
+      ctx.lineWidth = 2.5;
+      for (const e of visibleEnts) {
+        const color = tint.get(e.id);
+        if (!color) continue;
+        const b = bounds(e);
+        const from = toScreen(b.x0, b.y0);
+        const W = Math.max(4, (b.x1 - b.x0) * z), H = Math.max(4, (b.y1 - b.y0) * z);
+        ctx.fillStyle = `${color}40`;
+        ctx.strokeStyle = color;
+        ctx.fillRect(from.x, from.y, W, H);
+        ctx.strokeRect(from.x - 1, from.y - 1, W + 2, H + 2);
+      }
+    }
     drawTrains(ctx);
 
     // 2. wires
@@ -447,6 +490,9 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
     const focusId = hv?.type === 'entity' ? hv.entity.id : hv?.type === 'pin' ? hv.hit.entity.id : selectedId;
     const { pointed } = propsRef.current;
     const pointedNet = pointed && pointed.mode !== 'lamp' ? world.wireGraph.getNetworkForNode(pointed.entityId, pointed.connectorId) : undefined;
+    const picked = propsRef.current.selectedWireId;
+    const pickedWire = picked ? world.getAllWires().find((w) => w.id === picked) : undefined;
+    const pickedNet = pickedWire ? world.wireGraph.getNetworkForNode(pickedWire.fromEntityId, pickedWire.fromConnectorId) : undefined;
     const tooLong: { x1: number; y1: number; x2: number; y2: number }[] = [];
     for (const wire of world.getAllWires()) {
       if (!visibleIds.has(wire.fromEntityId) && !visibleIds.has(wire.toEntityId)) continue;
@@ -454,7 +500,18 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
       if (!ep) continue;
       const net = world.wireGraph.getNetworkForNode(wire.fromEntityId, wire.fromConnectorId);
       const active = !!net && Object.keys(net.signals).length > 0;
-      const highlight = (hv?.type === 'wire' && hv.wire.id === wire.id) || (!!hoveredNet && net === hoveredNet) || (!!pointedNet && net === pointedNet);
+      const highlight = (hv?.type === 'wire' && hv.wire.id === wire.id) || (!!hoveredNet && net === hoveredNet) || (!!pointedNet && net === pointedNet) || (!!pickedNet && net === pickedNet);
+      const marked = propsRef.current.wireTint?.(wire);
+      if (marked) {
+        const c = curve(ep.x1, ep.y1, ep.x2, ep.y2);
+        const a = toScreen(ep.x1, ep.y1), b = toScreen(ep.x2, ep.y2), m = toScreen(c.cx, c.cy);
+        ctx.strokeStyle = `${marked}99`;
+        ctx.lineWidth = Math.max(5, z * 0.16);
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.quadraticCurveTo(m.x, m.y, b.x, b.y);
+        ctx.stroke();
+      }
       const cut = tool.mode === 'cutter' && hv?.type === 'wire' && hv.wire.id === wire.id;
       const touchesFocus = focusId !== null && (wire.fromEntityId === focusId || wire.toEntityId === focusId);
       let alpha = 1;
@@ -1394,6 +1451,11 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
     }
     const hit = hitTest(p.x, p.y);
 
+    if (propsRef.current.readOnly) {
+      drag.current = { type: 'pan', sx: p.x, sy: p.y, cx: cam.current.x, cy: cam.current.y, button: ev.button, moved: false };
+      return;
+    }
+
     if (ev.button === 0 && ev.shiftKey && tool.mode === 'select' && !hit) {
       const m0 = toWorld(p.x, p.y);
       drag.current = { type: 'box', x0: m0.x, y0: m0.y, x1: m0.x, y1: m0.y, additive: ev.ctrlKey || ev.metaKey };
@@ -1505,15 +1567,17 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
         : { type: 'group', ids: Array.from(orig.keys()), start: m, orig, dx: 0, dy: 0, started: false, moved: false };
       return;
     }
+    // a click on a wire picks the wire; a drag there still moves what lies under it
+    const wire = hit?.type === 'wire' && propsRef.current.onSelectWire ? hit.wire.id : undefined;
     if (ent) {
-      onSelect(ent.id);
+      if (!wire) onSelect(ent.id);
       const m = toWorld(p.x, p.y);
-      drag.current = ent.locked
+      drag.current = ent.locked && !wire
         ? { type: 'locked', sx: p.x, sy: p.y }
-        : { type: 'move', entity: ent, ox: m.x - ent.position.x, oy: m.y - ent.position.y, moved: false, started: false };
+        : { type: 'move', entity: ent, ox: m.x - ent.position.x, oy: m.y - ent.position.y, moved: false, started: false, sx: p.x, sy: p.y, wire };
     } else {
-      onSelect(null);
-      drag.current = { type: 'pan', sx: p.x, sy: p.y, cx: cam.current.x, cy: cam.current.y, button: 0, moved: false };
+      if (!wire) onSelect(null);
+      drag.current = { type: 'pan', sx: p.x, sy: p.y, cx: cam.current.x, cy: cam.current.y, button: 0, moved: false, wire };
     }
   };
 
@@ -1547,10 +1611,12 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
     }
     if (d?.type === 'group') {
       const m = toWorld(p.x, p.y);
-      const dx = Math.round(m.x - d.start.x), dy = Math.round(m.y - d.start.y);
-      if (dx === d.dx && dy === d.dy) return;
       const world = propsRef.current.world;
       const ents = d.ids.map((id) => world.getEntity(id)!).filter(Boolean);
+      // rails move in steps of two tiles
+      const grid = gridOf(ents.map((e) => e.name));
+      const dx = Math.round((m.x - d.start.x) / grid) * grid || 0, dy = Math.round((m.y - d.start.y) / grid) * grid || 0;
+      if (dx === d.dx && dy === d.dy) return;
       // test the target offset relative to the original positions
       const moved = ents.map((e) => ({ e, o: d.orig.get(e.id)! }));
       const saved = moved.map(({ e }) => e.position);
@@ -1569,9 +1635,22 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
       return;
     }
     if (d?.type === 'move') {
+      // a trembling click on a wire is still a click
+      if (d.wire && !d.started && Math.hypot(p.x - d.sx, p.y - d.sy) <= 4) return;
       const m = toWorld(p.x, p.y);
       const e = d.entity;
+      if (e.locked) {
+        drag.current = null;
+        propsRef.current.onLocked?.();
+        return;
+      }
+      if (d.wire && !d.started) propsRef.current.onSelect(e.id);
       const pos = snapCenter(m.x - d.ox, m.y - d.oy, footprintFor(e.name, e.direction));
+      const grid = gridOf([e.name]);
+      if (grid > 1) {
+        pos.x = e.position.x + Math.round((pos.x - e.position.x) / grid) * grid;
+        pos.y = e.position.y + Math.round((pos.y - e.position.y) / grid) * grid;
+      }
       if ((pos.x !== e.position.x || pos.y !== e.position.y) && !overlaps(e.name, e.direction, pos.x, pos.y, e.id)) {
         if (!d.started) {
           propsRef.current.onBeforeChange();
@@ -1593,6 +1672,10 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
     const d = drag.current;
     drag.current = null;
     const { world, onBeforeChange, onChange, tool } = propsRef.current;
+    if (d && (d.type === 'move' || d.type === 'pan') && d.wire && !d.moved) {
+      propsRef.current.onSelectWire?.(d.wire);
+      return;
+    }
     if (d?.type === 'move' && d.moved) {
       world.revision++;
       onChange();
@@ -1625,6 +1708,11 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
         return;
       }
       const hit = hitTest(p.x, p.y);
+      if (hit?.type === 'pin' && tool.mode === 'select' && !propsRef.current.readOnly) {
+        propsRef.current.onPinMenu?.(hit.hit.entity.id, hit.hit.pin.connectorId, ev.clientX, ev.clientY);
+        return;
+      }
+      if (propsRef.current.readOnly) return;
       if (hit?.type === 'wire') {
         onBeforeChange();
         world.removeWire(hit.wire.id);
@@ -1656,6 +1744,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
   };
 
   const onDoubleClick = (ev: React.MouseEvent) => {
+    if (propsRef.current.readOnly) return;
     const p = pointer(ev);
     const hit = hitTest(p.x, p.y);
     if (hit?.type === 'train') {
@@ -1677,7 +1766,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
   }, [props.tool, props.clip]);
 
   const cursor =
-    props.tool.mode === 'place' || props.tool.mode === 'paste' ? 'copy' : props.tool.mode === 'wire' || props.tool.mode === 'pick' ? 'crosshair' : props.tool.mode === 'cutter' ? 'not-allowed' : hover?.type === 'train' ? 'pointer' : hover?.type === 'entity' || (hover?.type === 'wire' && overEntity) ? 'move' : 'default';
+    props.tool.mode === 'place' || props.tool.mode === 'paste' ? 'copy' : props.tool.mode === 'wire' || props.tool.mode === 'pick' ? 'crosshair' : props.tool.mode === 'cutter' ? 'not-allowed' : hover?.type === 'train' ? 'pointer' : hover?.type === 'entity' ? (props.readOnly ? 'default' : 'move') : hover?.type === 'wire' && props.onSelectWire ? 'pointer' : hover?.type === 'wire' && overEntity ? 'move' : 'default';
 
   return (
     <div ref={containerRef} className="relative w-full h-full overflow-hidden" onContextMenu={(e) => e.preventDefault()}>
@@ -1696,7 +1785,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
         onWheel={onWheel}
         onDoubleClick={onDoubleClick}
       />
-      {hover && !drag.current && <HoverTip hover={hover} world={props.world} x={tipPos.x} y={tipPos.y} w={size.current.w} />}
+      {hover && !drag.current && <HoverTip readOnly={props.readOnly} hover={hover} world={props.world} x={tipPos.x} y={tipPos.y} w={size.current.w} />}
       <div className="absolute bottom-2 right-2 text-[10px] text-zinc-500 font-mono pointer-events-none">{zoomPct}%</div>
     </div>
   );
@@ -1731,7 +1820,7 @@ const SignalList: React.FC<{ signals: SignalMap; max?: number }> = ({ signals, m
   );
 };
 
-const HoverTip: React.FC<{ hover: NonNullable<Hover>; world: SimulationWorld; x: number; y: number; w: number }> = ({ hover, world, x, y, w }) => {
+const HoverTip: React.FC<{ hover: NonNullable<Hover>; world: SimulationWorld; x: number; y: number; w: number; readOnly?: boolean }> = ({ hover, world, x, y, w, readOnly }) => {
   let title = '';
   const nets: { label: string; color: WireColor; signals: SignalMap | null; id?: number }[] = [];
   if (hover.type === 'pin') {
@@ -1764,7 +1853,7 @@ const HoverTip: React.FC<{ hover: NonNullable<Hover>; world: SimulationWorld; x:
       <div className="absolute pointer-events-none z-20 bg-zinc-900/95 border border-zinc-700 rounded px-2 py-1 text-[11px] text-zinc-200 shadow-xl max-w-xs" style={{ left: Math.min(x + 14, w - 260), top: y + 14 }}>
         <div className="font-semibold">{title}</div>
         {summary && <div className="font-mono text-zinc-400">{summary}</div>}
-        <div className="text-zinc-500 text-[10px] mt-0.5">double-click to configure{e.locked ? ' · locked fixture' : ' · right-click to remove'}</div>
+        {!readOnly && <div className="text-zinc-500 text-[10px] mt-0.5">double-click to configure{e.locked ? ' · locked fixture' : ' · right-click to remove'}</div>}
       </div>
     );
   }

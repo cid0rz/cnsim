@@ -1,14 +1,18 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { SimulationWorld } from './core/engine/simulation-world.js';
 import { CircuitCanvas, Tool, WireView } from './renderer/circuit-canvas.js';
-import { Probe, channelOf, BenchFocus } from './core/probes.js';
+import { Probe, channelOf, BenchFocus, freeColor, insertProbe } from './core/probes.js';
 import { openBoard, packBoard, boardInfo, hasContent } from './core/board.js';
 import { BOARD_KEY, browserStore, keepCopy, putSave, listSaves, startBoard, Startup } from './core/board-store.js';
 import { BoardsModal } from './ui/components/BoardsModal.js';
 import { NoticeList } from './ui/components/NoticeList.js';
 import { TestBenchPanel, addStimulus, addCheck, applyPick } from './ui/components/TestBenchPanel.js';
 import { pinPosition } from './core/geometry.js';
-import { WaveformOscilloscope, TRACE_COLORS } from './debugger/waveform-oscilloscope.js';
+import { WaveformOscilloscope } from './debugger/waveform-oscilloscope.js';
+import { PinMenu } from './ui/components/PinMenu.js';
+import { WireInspector } from './ui/components/WireInspector.js';
+import { prettyName } from './renderer/circuit-canvas.js';
+import { pins } from './core/geometry.js';
 import { EntityConfigModal } from './ui/components/EntityConfigModal.js';
 import { EntityInspector } from './ui/components/EntityInspector.js';
 import { BlueprintModal } from './ui/components/BlueprintModal.js';
@@ -70,14 +74,19 @@ export const App: React.FC = () => {
   const [placeDir, setPlaceDir] = useState<Direction>(4);
   const [selectedId, setSelectedIdRaw] = useState<number | null>(null);
   const [selection, setSelection] = useState<number[]>([]);
+  /** The wire whose network the Inspector shows, in place of an entity. */
+  const [wireId, setWireId] = useState<string | null>(null);
+  const [pinMenu, setPinMenu] = useState<{ entityId: number; connectorId: number; x: number; y: number } | null>(null);
   const [clip, setClip] = useState<Clip | null>(null);
   const setSelectedId = (id: number | null) => {
     setLiveTrain(null);
+    setWireId(null);
     setSelectedIdRaw(id);
     setSelection(id === null ? [] : [id]);
   };
   const selectMany = (ids: number[]) => {
     setLiveTrain(null);
+    setWireId(null);
     setSelection(ids);
     setSelectedIdRaw(ids.length === 1 ? ids[0] : null);
     if (ids.length === 1) setSideTab('inspect');
@@ -179,6 +188,7 @@ export const App: React.FC = () => {
   const restore = (e: UndoEntry) => {
     const existed = new Set(world.entities.keys());
     world.deserialize(e.s, e.tick);
+    setWireId(null); // wires are numbered anew
     if (selectedId !== null && !world.getEntity(selectedId)) setSelectedId(null);
     setSelection((sel) => sel.filter((id) => world.getEntity(id)));
     const present = (p: Probe) => !!world.getEntity(p.entityId);
@@ -391,7 +401,7 @@ export const App: React.FC = () => {
     if (e?.locked) return lockedNotice();
     if (!e || !e.rotatable) return;
     pushUndo();
-    e.direction = (e.direction + (ccw ? 12 : 4)) % 16;
+    rotateGroup([e], ccw);
     changed();
   };
   const remove = (id: number) => {
@@ -454,8 +464,9 @@ export const App: React.FC = () => {
     const key = (s?: SignalID) => (s ? signalKey(s) : '');
     setProbes((ps) => {
       if (ps.some((p) => p.entityId === entityId && p.connectorId === connectorId && p.mode === mode && p.status === status && key(p.signal) === key(signal))) return ps;
-      const color = TRACE_COLORS[ps.length % TRACE_COLORS.length];
-      return [...ps, { id: `p${Date.now()}${Math.random()}`, entityId, connectorId, signal, mode, status, color }];
+      // one that no trace shown has, as long as the palette lasts
+      const color = freeColor(ps.flatMap((p) => traceColors.current.get(p.id) ?? [p.color]));
+      return insertProbe(ps, { id: `p${Date.now()}${Math.random()}`, entityId, connectorId, signal, mode, status, color });
     });
     setScopeOpen(true);
   };
@@ -490,6 +501,37 @@ export const App: React.FC = () => {
       world.touch();
     }
     rerender();
+  };
+  const wire = wireId === null ? undefined : world.getAllWires().find((w) => w.id === wireId);
+  const openWire = (id: string) => {
+    setSelectedId(null);
+    setWireId(id);
+    setSideTab('inspect');
+    foldPanel(true);
+  };
+  const pinMenuItems = () => {
+    const { entityId, connectorId } = pinMenu!;
+    const e = world.getEntity(entityId);
+    if (!e) return null;
+    const pin = pins(e).find((p) => p.connectorId === connectorId);
+    if (!pin) return null;
+    const at = stepped ? world.currentTick : undefined;
+    return {
+      title: `${prettyName(e)} · ${pin.kind === 'io' ? '' : `${pin.kind} `}${pin.color} pin`,
+      items: [
+        {
+          label: 'Show in the Inspector',
+          run: () => {
+            setSelectedId(entityId);
+            openTab('inspect');
+          }
+        },
+        { label: 'Add to the logic analyzer', run: () => addProbe(entityId, connectorId, undefined, 'network') },
+        { label: '⚡ Inject a test stimulus', run: () => benchEdit(() => addStimulus(world, entityId, connectorId, at ?? 0)) },
+        { label: '✓ Make a test check', run: () => benchEdit(() => addCheck(world, entityId, connectorId, 'network', at)) },
+        ...(e.kind === 'lamp' ? [{ label: '✓ Check that the lamp is lit', run: () => benchEdit(() => addCheck(world, entityId, 1, 'lamp', at)) }] : [])
+      ]
+    };
   };
   /** A pin of the board was clicked while a stimulus or check waited for one. */
   const finishPick = (entityId: number, connectorId: number) => {
@@ -756,7 +798,7 @@ export const App: React.FC = () => {
       } else if (k === '.' || k === 'ArrowRight') step(e.shiftKey ? 10 : 1);
       else if (k === ',' || k === 'ArrowLeft') stepBack();
       else if (k === 'Escape' || k === 'q' || k === 'Q') {
-        if (tool.mode === 'select' && selection.length) setSelectedId(null);
+        if (tool.mode === 'select' && (selection.length || wireId)) setSelectedId(null);
         setTool({ mode: 'select' });
       }
       else if (k === 'v' || k === 'V') setTool({ mode: 'select' });
@@ -996,6 +1038,9 @@ export const App: React.FC = () => {
               pointed={pointed}
               liveTrain={liveTrain}
               onSelectLiveTrain={selectLiveTrain}
+              onSelectWire={openWire}
+              selectedWireId={wireId}
+              onPinMenu={(entityId, connectorId, x, y) => setPinMenu({ entityId, connectorId, x, y })}
               onEdit={openEditor}
               onBeforeChange={pushUndo}
               onChange={changed}
@@ -1109,8 +1154,30 @@ export const App: React.FC = () => {
                 onPause={() => askGame({ t: 'pause' })}
                 onResume={() => askGame({ t: 'resume' })}
               />
+            ) : sideTab === 'inspect' && wire ? (
+              <WireInspector
+                world={world}
+                wire={wire}
+                shownId={selection.length === 1 && selectedId === null ? selection[0] : undefined}
+                onShow={(id) => {
+                  const e = world.getEntity(id);
+                  if (!e) return;
+                  // framed on the board while the panel stays on the wire
+                  setSelection([id]);
+                  centerAt(e.position.x, e.position.y);
+                }}
+                onInspect={(id) => setSelectedId(id)}
+                onClose={() => setSelectedId(null)}
+              />
             ) : sideTab === 'inspect' ? (
               <EntityInspector
+                onBeforeEdit={pushUndo}
+                onDescribe={(change) => {
+                  change();
+                  // words only: the circuit, and a live view of the game, stay as they are
+                  world.revision++;
+                  rerender();
+                }}
                 world={world}
                 entityId={selectedId}
                 liveTrain={liveTrain}
@@ -1174,6 +1241,10 @@ export const App: React.FC = () => {
       </div>
 
       <EntityConfigModal world={world} entity={editing} onClose={closeEditor} onUpdate={changed} />
+      {(() => {
+        const menu = pinMenu && pinMenuItems();
+        return menu && <PinMenu x={pinMenu.x} y={pinMenu.y} title={menu.title} items={menu.items} onClose={() => setPinMenu(null)} />;
+      })()}
       <BlueprintWorkbench
         isOpen={workbenchOpen}
         onClose={() => setWorkbenchOpen(false)}
@@ -1251,6 +1322,8 @@ const HelpOverlay: React.FC<{ onClose: () => void }> = ({ onClose }) => {
     ['3 – 0', 'Place combinators, lamp, display, chest, pole'],
     ['R / Shift+R', 'Rotate selection or placement'],
     ['E / Enter / double-click', 'Configure selected entity'],
+    ['Click a wire', 'See its whole network and what it joins'],
+    ['Right-click a pin', 'Inspect it, plot it, inject a stimulus or add a check'],
     ['Del / right-click', 'Remove entity (right-click a wire removes it)'],
     ['Tab', 'Toggle alt mode (settings & outputs on the board)'],
     ['W', 'Cycle wire display: all / dimmed / focus on selection'],

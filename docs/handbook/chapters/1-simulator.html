@@ -79,6 +79,8 @@ panel: <b>Side panel:</b> Inspector, Test bench, Challenges, Game, and Trains wh
 <tr><td><kbd>R</kbd> · <kbd>Shift</kbd>+<kbd>R</kbd></td><td>Rotate the selection or the part being placed, either way</td></tr>
 <tr><td><kbd>E</kbd> <kbd>Enter</kbd>, double-click</td><td>Settings of the selected entity</td></tr>
 <tr><td><kbd>Del</kbd>, right-click</td><td>Remove (right-click a wire to remove it)</td></tr>
+<tr><td>Click a wire</td><td>Its whole network in the side panel</td></tr>
+<tr><td>Right-click a pin</td><td>Inspect, plot, inject a stimulus or add a check</td></tr>
 <tr><td><kbd>Tab</kbd> · <kbd>W</kbd></td><td>Alt mode · cycle the wire display</td></tr>
 <tr><td><kbd>F</kbd> · <kbd>?</kbd></td><td>Fit the circuit in view · help</td></tr>
 <tr><td><kbd>Ctrl</kbd>+<kbd>Z</kbd> · <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> or <kbd>Ctrl</kbd>+<kbd>Y</kbd></td><td>Undo · redo</td></tr>
@@ -113,6 +115,8 @@ panel: <b>Side panel:</b> Inspector, Test bench, Challenges, Game, and Trains wh
 {{table entities}}
 <p>“Wire only” entities, such as belts or machines, can be wired and keep their blueprint settings, and their circuit conditions and stand-in readings work; their physical behaviour is not simulated.</p>
 {{table palette}}
+<h3>Labels and descriptions</h3>
+<p>Click an entity and write its <b>label</b> and <b>description</b> in the inspector, or in its settings window. Together they are the game's description of the entity: the label is its first line and is shown on the board.</p>
 <h3>Selections</h3>
 <p><kbd>Shift</kbd>+drag selects a box and <kbd>Ctrl</kbd>+click adds one entity. A selection moves, rotates, copies and deletes as one. Pasting offers a ghost to click into place as often as you like; the clipboard can also hold a Factorio blueprint string.</p>
 
@@ -130,21 +134,15 @@ panel: <b>Side panel:</b> Inspector, Test bench, Challenges, Game, and Trains wh
 <div class="note">An autosave that cannot be read is copied among the saves before anything replaces it. If the app fails, it offers to download the board or set it aside. Closing the page during a recording asks first.</div>
 
 <h2>The blueprint workbench</h2>
-<p><b>Workbench</b> in the toolbar opens a full-screen view for a whole blueprint or book, from pasted text, a file, the board, the selection or the last capture from the game. It works on the blueprint's JSON, not on the board: tiles, icons, book structure and anything CNSim does not know are kept. Nothing touches the board unless you use <b>Place on board</b> or <b>Open on board</b>.</p>
-<h3>Contents and orders</h3>
+<p><b>Workbench</b> in the toolbar opens a full-screen view for a whole blueprint or book, from pasted text, a file, the board, the selection or the last capture from the game. It works on the blueprint's JSON: tiles, icons, book structure and anything CNSim does not know are kept. Nothing touches your board unless you use <b>Place on board</b> or <b>Open on board</b>.</p>
+<p>The <b>Contents</b> panel at the side stays with every tab: the items building takes, by quality, the size of the blueprint, stacks and cargo wagons, and a CSV copy. Click an item to see on the layout where it goes. Entities, tiles, modules and fuel are counted as the game's own cost to build counts them. Other requested contents (chests, ammunition…), which the game leaves out, are listed too.</p>
 <table>
 <tr><th>Tab</th><th>What it does</th></tr>
-<tr><td>Contents</td><td>The items building takes, by quality, with stacks, CSV copy and <b>Show</b> (where they go). Entities, tiles, modules and fuel are counted as the game's own cost to build counts them. Other requested contents (chests, ammunition…), which the game leaves out, are listed too and marked.</td></tr>
-<tr><td>Order</td><td>A constant combinator with the amounts, for a factory circuit to read: copies, exclusions, stock to subtract, additions by hand, and the wagon slots, wagons and trains it fills. Copy it, place it on the board or send it to your cursor in the game.</td></tr>
-<tr><td>Ingredients</td><td>Totals down to plates or ores by the game's recipes, with the crafts of every intermediate. Any item can be switched between brought in and crafted. Fluids are always brought in; productivity and quality are not counted.</td></tr>
-</table>
-<h3>Editing</h3>
-<table>
-<tr><th>Tab</th><th>What it does</th></tr>
-<tr><td>Layout</td><td>A map of the blueprint. Click, <kbd>Ctrl</kbd>+click or <kbd>Shift</kbd>+drag to select; drag or arrow keys move; <kbd>R</kbd> turns; <kbd>Del</kbd> removes; a selection of one kind can be replaced. Rails, stops and trains move in 2-tile steps. Overlaps are counted.</td></tr>
+<tr><td>Layout</td><td>The blueprint on a board, with its red and green wires. Select, drag, rotate (<kbd>R</kbd>), delete, add entities, wire (<kbd>1</kbd> <kbd>2</kbd>), cut (<kbd>X</kbd>), double-click for settings and description, and click a wire for its whole network. A selection of one kind can be replaced, or opened as a blueprint of its own. Rails, stops and trains move in 2-tile steps. Overlaps are counted. Nothing is simulated here, and a 1.1 blueprint can only be rotated, moved and trimmed.</td></tr>
+<tr><td>Order</td><td>What to send: the items ready made, or the ingredients for crafting at the other end, down to plates or ores, item by item if you like. Stock you already have is taken off at every level. The result is a constant combinator with the amounts, with copies, exclusions, additions by hand and the wagons and trains it fills. Copy it, place it on the board or send it to your cursor in the game. Recipes are the game's, without productivity; fluids are listed apart.</td></tr>
 <tr><td>Replace</td><td>Entities, tiles, modules and contents, recipes, signals or quality, everywhere; remove modules, tiles, descriptions, wires or every entity of a kind.</td></tr>
 <tr><td>Repeat</td><td>A grid of copies with gaps. Wires stay within each copy.</td></tr>
-<tr><td>Compare</td><td>Against another blueprint: item differences, and what was added, removed or set up differently on the map.</td></tr>
+<tr><td>Compare</td><td>Against another blueprint. <b>Side by side</b> marks what was added (green), removed (red) and modified (amber), entities and wires. <b>Text changes</b> lists each difference as lines removed and added; a change can be edited and applied to this blueprint, one at a time or all together. Tiles, labels and schedules are not compared there.</td></tr>
 <tr><td>Details</td><td>Name, description, icons; reorder, extract or remove book entries.</td></tr>
 <tr><td>Text</td><td>The entry's JSON. A mistake is reported with its line and changes nothing.</td></tr>
 </table>
@@ -170,16 +168,19 @@ panel: <b>Side panel:</b> Inspector, Test bench, Challenges, Game, and Trains wh
 {{shot alt-off | Alt mode off}}
 </div>
 {{shot wires-focus | Focus mode: only the wires of the selected combinator}}
+<p><b>Click a wire</b> to see its network in the side panel: what it carries and every pin it joins. Clicking one of them brings it to the middle of the board. <b>Right-click a pin</b> for a menu: show its entity in the inspector, add the pin to the logic analyzer, inject a test stimulus or make a test check.</p>
+<p>A signal stays listed under its pin once it has appeared, at 0 while it is away, so the lines do not move under the pointer. Each list folds, scrolls when it is long, and <b>clear idle</b> drops the absent signals.</p>
 <h3>The logic analyzer</h3>
-<p>Plot buttons in the inspector add a probe. A probe can watch one signal on a wire, a whole pin (every signal it ever carries), an entity's own output, or a <b>status</b>: lamp on or off with its colour, an enable condition, a train limit, priority or stack size set by signal, or a display's message.</p>
+<p>Plot buttons in the inspector, or a pin's menu, add a probe. A probe can watch one signal on a wire, a whole pin (every signal it ever carries), an entity's own output, or a <b>status</b>: lamp on or off with its colour, an enable condition, a train limit, priority or stack size set by signal, or a display's message.</p>
 {{shot analyzer | Ten named probes of the 2.0 demo. The one-tick order shows as a spike.}}
 <ul>
 <li>The circle around a probed pin has the colour of its line, and <b>clicking a row</b> brings the probe to the middle of the board; the position written under an entity's name in the inspector does the same.</li>
+<li>A whole-pin probe keeps a trace for every signal it has seen. A trace made from another, as by its pause button, goes just below it.</li>
 <li><b>Rename</b> a trace by clicking its name; the name is kept with the board and heads its CSV column.</li>
 <li><b>Breakpoint:</b> the pause button on a probe stops the run when the value meets a condition.</li>
-<li><b>Scales</b> keep the widest range they have seen, so a trace does not jump when a large value leaves the window; <b>Fit scales</b> fits them again.</li>
+<li><b>Scales</b> keep the widest range they have seen, so a trace does not jump when a large value leaves the window; <b>Fit scales</b> fits them again. A breakpoint's value is always within the scale.</li>
 <li><b>Newest right / newest left</b> turns the time axis round: by default new values arrive at the right and older ones scroll away to the left; with the newest on the left they enter from the left and move right. It is remembered.</li>
-<li>The <b>window</b> list sets how many ticks are shown; drag the top edge for height; click the plot to rewind to that tick.</li>
+<li>The <b>window</b> list sets how many ticks are shown; drag the top edge for the panel's height, or a trace's lower edge to make that one taller (double-click it to undo); click the plot to rewind to that tick.</li>
 <li><b>Record</b> writes every probe tick by tick, in the order things happen, until <b>Stop &amp; save</b> downloads a CSV.</li>
 </ul>
 

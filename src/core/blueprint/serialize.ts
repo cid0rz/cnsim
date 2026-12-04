@@ -121,7 +121,7 @@ export function importBlueprint(bp: BlueprintData): ImportResult {
     const cb = bpe.control_behavior ?? {};
     if (bpe.player_description) {
       const description = String(bpe.player_description);
-      entity.customName = description.split('\n')[0];
+      entity.customName = description.split('\n')[0] || undefined;
       if (description.includes('\n')) entity.notes = description;
     }
     if (typeof bpe.quality === 'string' && bpe.quality !== 'normal') entity.quality = bpe.quality;
@@ -542,7 +542,8 @@ export function exportBlueprint(
     if (e.direction) bpe.direction = e.direction;
     exportEntityControl(e, bpe);
     // the explanation stays with the entity for as long as its first line is still the name
-    if (e.customName) bpe.player_description = e.notes?.split('\n')[0] === e.customName ? e.notes : e.customName;
+    const description = e.notes?.split('\n')[0] === (e.customName ?? '') ? e.notes : e.customName;
+    if (description) bpe.player_description = description;
     if (e.quality) bpe.quality = e.quality;
     if (opts.includeSimState) {
       const sim: any = {};

@@ -2,6 +2,7 @@
 import { blueprintMajorVersion } from '../serialize.js';
 import { MAX_ENTITIES, TooLargeError } from '../../unpack.js';
 import { renumber } from './edit.js';
+import { gridOf, quarterTurn } from '../../geometry.js';
 import { layoutOf } from './layout.js';
 
 type Json = any;
@@ -9,11 +10,9 @@ type Point = { x: number; y: number };
 
 const ON_RAIL_GRID = /(^|-)rail($|-)|train-stop|locomotive|wagon/;
 
-/** Rails and what stands on or beside them move in steps of 2 tiles, everything else of 1. */
-export const gridOf = (names: Iterable<string>): number => ([...names].some((n) => ON_RAIL_GRID.test(n)) ? 2 : 1);
+export { gridOf };
 
 const snap = (v: number, grid: number) => Math.round(v / grid) * grid || 0;
-const turnPoint = (p: Point, about: Point): Point => ({ x: about.x + about.y - p.y, y: about.y - about.x + p.x });
 const turnVector = (v: any): any => (Array.isArray(v) ? [-v[1] || 0, v[0]] : v && typeof v === 'object' ? { x: -v.y || 0, y: v.x } : v);
 
 export function moveEntities(bp: Json, chosen: Set<number>, dx: number, dy: number): Json {
@@ -28,12 +27,10 @@ export function moveEntities(bp: Json, chosen: Set<number>, dx: number, dy: numb
 export function rotateEntities(bp: Json, chosen: Set<number>): Json {
   const picked = (bp.entities ?? []).filter((e: Json) => chosen.has(e.entity_number));
   if (!picked.length) return bp;
-  const { x0, y0, x1, y1 } = layoutOf({ entities: picked, version: bp.version }).bounds;
-  const grid = gridOf(picked.map((e: Json) => e.name));
-  const about = { x: snap((x0 + x1) / 2, grid), y: snap((y0 + y1) / 2, grid) };
+  const turned = quarterTurn(layoutOf({ entities: picked, version: bp.version }).bounds, gridOf(picked.map((e: Json) => e.name)));
   const legacy = blueprintMajorVersion(bp) < 2;
   const turn = (e: Json) => {
-    const next: Json = { ...e, position: turnPoint(e.position, about) };
+    const next: Json = { ...e, position: turned(e.position) };
     const direction = ((e.direction ?? 0) + (legacy ? 2 : 4)) % (legacy ? 8 : 16);
     // trains point by orientation; the rest by direction
     if (typeof e.orientation === 'number') next.orientation = (e.orientation + 0.25) % 1;

@@ -6,13 +6,14 @@ import { SmallLamp } from '../../core/entities/small-lamp.js';
 import { DisplayPanel } from '../../core/entities/display-panel.js';
 import { ConstantCombinator } from '../../core/entities/constant-combinator.js';
 import { StorageChest } from '../../core/entities/storage-chest.js';
-import { SignalID, SignalMap, signalMapEntries } from '../../core/types/signal.js';
-import { signalDisplay } from '../../core/types/signal-catalog.js';
+import { SignalID } from '../../core/types/signal.js';
 import { TerminalKind, WireColor, connectorFor } from '../../core/graph/connector.js';
 import { terminals } from '../../core/geometry.js';
 import { prettyName } from '../../renderer/circuit-canvas.js';
 import { SignalIcon } from './SignalPicker.js';
+import { SignalList } from './SignalList.js';
 import { LiveTrainCard, TrainCard } from './TrainCard.js';
+import { DescriptionFields } from './DescriptionFields.js';
 import { ROLLING_STOCK } from '../../core/trains/train-system.js';
 import { Settings2, RotateCw, Trash2, LineChart, Lock, MousePointerClick } from 'lucide-react';
 
@@ -34,35 +35,14 @@ interface Props {
   onEdit: (id: number) => void;
   onRotate: (id: number) => void;
   onDelete: (id: number) => void;
+  /** Takes an undo step, before the description changes. */
+  onBeforeEdit: () => void;
+  onDescribe: (change: () => void) => void;
 }
 
 const WIRE = { red: '#e5484d', green: '#30a46c' };
 
-const SignalTable: React.FC<{ signals: SignalMap; onProbe?: (s: SignalID) => void; empty?: string }> = ({ signals, onProbe, empty }) => {
-  const entries = signalMapEntries(signals);
-  if (!entries.length) return <div className="px-2 py-1 text-[11px] text-zinc-600 italic">{empty ?? 'no signals'}</div>;
-  return (
-    <div>
-      {entries.map((e) => {
-        const d = signalDisplay(e.signal);
-        return (
-          <div key={e.key} className="group flex items-center gap-1.5 px-2 py-0.5 hover:bg-zinc-800/60 text-[11px]">
-            <SignalIcon signal={e.signal} size={16} />
-            <span className="flex-1 truncate text-zinc-300">{d.label}</span>
-            <span className={`font-mono tabular-nums ${e.count < 0 ? 'text-red-300' : 'text-zinc-100'}`}>{e.count.toLocaleString()}</span>
-            {onProbe && (
-              <button title="Add to logic analyzer" onClick={() => onProbe(e.signal)} className="opacity-0 group-hover:opacity-100 text-amber-400 hover:text-amber-300">
-                <LineChart className="w-3.5 h-3.5" />
-              </button>
-            )}
-          </div>
-        );
-      })}
-    </div>
-  );
-};
-
-export const EntityInspector: React.FC<Props> = ({ world, entityId, liveTrain, tick, onShow, onProbe, onProbeStatus, onEdit, onRotate, onDelete, onStimulus, onCheck }) => {
+export const EntityInspector: React.FC<Props> = ({ world, entityId, liveTrain, tick, onShow, onProbe, onProbeStatus, onEdit, onRotate, onDelete, onStimulus, onCheck, onBeforeEdit, onDescribe }) => {
   const entity: BaseEntity | undefined = entityId !== null ? world.getEntity(entityId) : undefined;
   const inGame = world.liveTrains?.find((t) => t.id === liveTrain);
   if (!entity && inGame) {
@@ -98,7 +78,6 @@ export const EntityInspector: React.FC<Props> = ({ world, entityId, liveTrain, t
         <div className="flex items-start gap-2">
           <div className="flex-1 min-w-0">
             <div className="font-semibold text-sm truncate">{prettyName(entity)}</div>
-            {entity.customName && <div className="text-[11px] text-amber-300 truncate">{entity.customName}</div>}
             <div className="text-[10px] text-zinc-500 font-mono">
               <button
                 onClick={() => onShow?.(entity.id)}
@@ -130,6 +109,9 @@ export const EntityInspector: React.FC<Props> = ({ world, entityId, liveTrain, t
             )}
           </div>
         </div>
+        <div className="mt-2">
+          <DescriptionFields key={entity.id} entity={entity} onBeforeEdit={onBeforeEdit} onEdit={onDescribe} />
+        </div>
         {entity.kind === 'generic' && !ROLLING_STOCK.has(entity.name) && (
           <div className="mt-2 text-[11px] bg-zinc-950 border border-zinc-800 rounded px-2 py-1 text-zinc-400">
             {catalogEntry(entity.name)?.cn
@@ -137,11 +119,6 @@ export const EntityInspector: React.FC<Props> = ({ world, entityId, liveTrain, t
               : catalogEntry(entity.name)
                 ? 'Decoration — no circuit connection.'
                 : <><span className="text-amber-400">Not simulated</span> — unknown entity kept as a wire junction.</>}
-          </div>
-        )}
-        {entity.notes && entity.notes.split('\n')[0] === entity.customName && (
-          <div className="mt-2 text-[11px] leading-relaxed bg-sky-950/60 border border-sky-900 rounded px-2 py-1 text-sky-100 whitespace-pre-line">
-            {entity.notes.split('\n').slice(1).join('\n')}
           </div>
         )}
         {entity.unbuilt && (
@@ -198,12 +175,30 @@ export const EntityInspector: React.FC<Props> = ({ world, entityId, liveTrain, t
       )}
       {entity instanceof CombinatorBase && (
         <Section title="Own output (on the wire now)" action={<PlotButton title="Plot this output in the logic analyzer" onClick={() => onProbe(entity.id, 3, undefined, 'output')} />}>
-          <SignalTable signals={entity.currentOutput()} empty="outputs nothing" onProbe={(s) => onProbe(entity.id, 3, s, 'output')} />
+          <SignalList
+            key={entity.id}
+            world={world}
+            entity={entity}
+            place="own output"
+            signals={entity.currentOutput()}
+            at={(s) => world.sampleOutput(s, entity.id, 3)}
+            empty="outputs nothing"
+            onProbe={(s) => onProbe(entity.id, 3, s, 'output')}
+          />
         </Section>
       )}
       {(entity instanceof ConstantCombinator || entity instanceof StorageChest) && (
         <Section title="Emitting" action={<PlotButton title="Plot this output in the logic analyzer" onClick={() => onProbe(entity.id, 1, undefined, 'output')} />}>
-          <SignalTable signals={entity.ownSignals()} empty="emits nothing" onProbe={(s) => onProbe(entity.id, 1, s, 'output')} />
+          <SignalList
+            key={entity.id}
+            world={world}
+            entity={entity}
+            place="emitting"
+            signals={entity.ownSignals()}
+            at={(s) => world.sampleOutput(s, entity.id, 1)}
+            empty="emits nothing"
+            onProbe={(s) => onProbe(entity.id, 1, s, 'output')}
+          />
         </Section>
       )}
 
@@ -231,7 +226,17 @@ export const EntityInspector: React.FC<Props> = ({ world, entityId, liveTrain, t
                     </button>
                   </span>
                 </div>
-                {net && <SignalTable signals={net.signals} onProbe={(s) => onProbe(entity.id, conn, s, 'network')} />}
+                {net && (
+                  <SignalList
+                    key={entity.id}
+                    world={world}
+                    entity={entity}
+                    place={`${color} pin ${conn}`}
+                    signals={net.signals}
+                    at={(s) => world.sampleNetwork(s, entity.id, conn)}
+                    onProbe={(s) => onProbe(entity.id, conn, s, 'network')}
+                  />
+                )}
               </div>
             );
           })}

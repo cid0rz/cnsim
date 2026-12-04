@@ -1,16 +1,17 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { SimulationWorld } from '../core/engine/simulation-world.js';
-import { probeRows, sampleRow, ProbeRow } from './probe-rows.js';
+import { probeRows, rowHeights, sampleRow, ProbeRow } from './probe-rows.js';
+import { SeenSignals } from './seen.js';
 import { signalDisplay } from '../core/types/signal-catalog.js';
 import { signalKey } from '../core/types/signal.js';
 import { COMPARATORS, Comparator } from '../core/math/conditions.js';
 import { prettyName } from '../renderer/circuit-canvas.js';
-import { Probe, BenchFocus, FOCUS_COLORS, TRACE_COLORS, channelOf, rename, tracesOf, traceColor } from '../core/probes.js';
+import { Probe, BenchFocus, FOCUS_COLORS, TRACE_COLORS, channelOf, rename, resize, insertProbe, tracesOf, rowColors } from '../core/probes.js';
 import { downloadText } from '../ui/download.js';
 import { SignalIcon, SignalPicker, NumberInput } from '../ui/components/SignalPicker.js';
 import { Activity, ChevronDown, ChevronUp, Trash2, OctagonPause, Ruler, Circle, Square, MoveVertical, Pencil, ArrowLeftRight } from 'lucide-react';
 import { Recording } from './recorder.js';
-import { Span, SpanMemory } from './spans.js';
+import { Span, SpanMemory, including } from './spans.js';
 
 export { TRACE_COLORS };
 
@@ -30,7 +31,7 @@ interface Props {
   onShowProbe?: (probe: Probe) => void;
 }
 
-/** Smallest and largest height of one trace; between them traces grow with the panel. */
+/** Smallest height of one trace, and the largest it grows to by itself with the panel. */
 const MIN_ROW = 46;
 const MAX_ROW = 400;
 const MIN_HEIGHT = 92;
@@ -204,7 +205,9 @@ export const WaveformOscilloscope: React.FC<Props> = ({ world, tick, probes, set
 
   const history = world.getHistory();
   const visible = history.slice(Math.max(0, history.length - windowTicks));
-  const rows = probeRows(world, probes, visible);
+  // a watched pin keeps a row for every signal it has carried
+  const seen = useRef(new SeenSignals()).current;
+  const rows = probeRows(world, probes, history, seen);
   const series = rows.map((r) => visible.map((s) => sampleRow(world, r, s)));
   /** What status traces say and show at each tick; undefined for signal traces. */
   const states = rows.map((r) => (r.probe.mode === 'status' ? visible.map((s) => world.sampleStatus(s, r.probe.entityId, r.probe.status!)) : undefined));
@@ -216,15 +219,30 @@ export const WaveformOscilloscope: React.FC<Props> = ({ world, tick, probes, set
   const channel = (r: ProbeRow) => `${r.id}|${r.signal ? signalKey(r.signal) : r.probe.status ?? ''}`;
   const isDigital = (r: ProbeRow) => r.probe.mode === 'status' && (aspectOf(r)?.digital ?? false);
   memory.keep(new Set(probes.map((p) => p.id)));
-  const spans: Span[] = rows.map((r) => (isDigital(r) ? { min: 0, max: 1 } : memory.update(channel(r), r.probe.id, history, (s) => sampleRow(world, r, s))));
+  const threshold = (r: ProbeRow) => (r.probe.breakpoint?.enabled ? r.probe.breakpoint.value : undefined);
+  const spans: Span[] = rows.map((r) =>
+    including(isDigital(r) ? { min: 0, max: 1 } : memory.update(channel(r), r.probe.id, history, (s) => sampleRow(world, r, s)), threshold(r))
+  );
   const fitScales = () => {
     for (const r of rows) memory.fit(channel(r), r.probe.id, history, windowTicks, (s) => sampleRow(world, r, s));
     setFits((n) => n + 1);
   };
-  const ROW = size.height === null ? MIN_ROW : Math.min(MAX_ROW, Math.max(MIN_ROW, Math.floor(size.height / Math.max(1, rows.length))));
-  const height = Math.max(ROW, rows.length * ROW);
+  /** The row being resized, and the height it has so far. */
+  const [dragged, setDragged] = useState<{ id: string; height: number } | null>(null);
+  const dragStart = useRef<{ y: number; height: number } | null>(null);
+  const channelName = (r: ProbeRow) => channelOf(r.probe.mode === 'status' ? undefined : r.signal);
+  const given = rows.map((r) => (dragged?.id === r.id ? dragged.height : r.probe.heights?.[channelName(r)]));
+  const heights = rowHeights(given, size.height, MIN_ROW, MAX_ROW);
+  const tops = heights.map((_, i) => heights.slice(0, i).reduce((a, b) => a + b, 0));
+  const total = heights.reduce((a, b) => a + b, 0);
+  const height = Math.max(MIN_ROW, total);
+  // fitting the traces stops at a modest height, unless some were made taller: then it follows them
+  const tallest = given.some((h) => h !== undefined) ? Math.max(224, Math.min(total, window.innerHeight - KEEP_ABOVE)) : 224;
   /** A watched pin's traces take successive colours, starting with its own. */
-  const colorOf = (r: ProbeRow) => traceColor(r.probe, r.index);
+  const hadColors = useRef(new Map<string, string>());
+  const colors = new Map(rowColors(rows, hadColors.current).map((c, i) => [rows[i].id, c]));
+  hadColors.current = colors;
+  const colorOf = (r: ProbeRow) => colors.get(r.id)!;
   // tell the board which colours each probe's traces have, for the circle around its pin
   if (traceColors) {
     traceColors.current.clear();
@@ -237,9 +255,9 @@ export const WaveformOscilloscope: React.FC<Props> = ({ world, tick, probes, set
     const body = bodyRef.current;
     const first = rows.findIndex((r) => marked?.has(r.id));
     if (!body || first < 0) return;
-    const top = first * ROW;
+    const top = tops[first];
     if (top < body.scrollTop) body.scrollTop = top;
-    else if (top + ROW > body.scrollTop + body.clientHeight) body.scrollTop = top + ROW - body.clientHeight;
+    else if (top + heights[first] > body.scrollTop + body.clientHeight) body.scrollTop = top + heights[first] - body.clientHeight;
   }, [markedKey, expanded]);
   const step = width / windowTicks;
   const x0 = width - visible.length * step; // left edge of data
@@ -299,7 +317,8 @@ export const WaveformOscilloscope: React.FC<Props> = ({ world, tick, probes, set
       const p = row.probe;
       const color = colorOf(row);
       const vals = series[idx];
-      const top = idx * ROW;
+      const top = tops[idx];
+      const ROW = heights[idx];
       if (pointed && marked?.has(row.id)) {
         ctx.fillStyle = `${FOCUS_COLORS[pointed.kind]}2e`;
         ctx.fillRect(0, top, width, ROW - 1);
@@ -362,7 +381,7 @@ export const WaveformOscilloscope: React.FC<Props> = ({ world, tick, probes, set
       });
       // breakpoint threshold
       if (p.breakpoint?.enabled) {
-        const y = yOf(Math.max(min, Math.min(max, p.breakpoint.value)));
+        const y = yOf(p.breakpoint.value);
         ctx.strokeStyle = '#ef4444';
         ctx.setLineDash([4, 3]);
         ctx.beginPath();
@@ -494,7 +513,7 @@ export const WaveformOscilloscope: React.FC<Props> = ({ world, tick, probes, set
         </button>
       </div>
       {expanded && (
-        <div ref={bodyRef} className={`flex overflow-y-auto ${size.height === null ? 'max-h-56' : ''}`} style={{ height: size.height ?? undefined }}>
+        <div ref={bodyRef} className="flex overflow-y-auto" style={{ height: size.height ?? undefined, maxHeight: size.height === null ? tallest : undefined }}>
           <div className="w-72 shrink-0 border-r border-zinc-800 bg-zinc-900/50">
             {probes.length === 0 && (
               <div className="p-3 text-[11px] text-zinc-500 leading-relaxed" style={{ height: MIN_ROW * 2 }}>
@@ -520,9 +539,9 @@ export const WaveformOscilloscope: React.FC<Props> = ({ world, tick, probes, set
                     if (!(e.target as HTMLElement).closest('input,button,select,textarea,label')) onShowProbe?.(p);
                   }}
                   title="Click to show it on the board"
-                  className="px-2 flex flex-col justify-center border-b border-zinc-800/80 cursor-pointer"
+                  className="relative px-2 flex flex-col justify-center border-b border-zinc-800/80 cursor-pointer"
                   style={{
-                    height: ROW,
+                    height: heights[idx],
                     ...(pointed && marked?.has(row.id) ? { background: `${FOCUS_COLORS[pointed.kind]}2e`, boxShadow: `inset 4px 0 0 ${FOCUS_COLORS[pointed.kind]}` } : {})
                   }}
                 >
@@ -585,7 +604,7 @@ export const WaveformOscilloscope: React.FC<Props> = ({ world, tick, probes, set
                           const first = aspect?.digital ? { comparator: '=' as Comparator, value: 1 } : { comparator: '≠' as Comparator, value: 0 };
                           const breakpoint = { ...first, ...p.breakpoint, enabled: !p.breakpoint?.enabled };
                           if (!wholePin) update(p.id, { breakpoint });
-                          else setProbes([...probes, { ...p, id: `${row.id}:break:${Date.now()}`, signal: row.signal, color: colorOf(row), breakpoint }]);
+                          else setProbes(insertProbe(probes, { ...p, id: `${row.id}:break:${Date.now()}`, signal: row.signal, color: colorOf(row), breakpoint, under: undefined, heights: undefined }, p.id));
                         }}
                         className={p.breakpoint?.enabled ? 'text-red-400' : 'text-zinc-600 hover:text-zinc-300'}
                       >
@@ -607,6 +626,34 @@ export const WaveformOscilloscope: React.FC<Props> = ({ world, tick, probes, set
                       </>
                     )}
                   </div>
+                  <div
+                    data-resize-row
+                    title="Drag to make this trace taller · double-click to share the height again"
+                    className="absolute left-0 right-0 -bottom-0.5 h-1.5 z-10 cursor-ns-resize touch-none hover:bg-amber-500/50"
+                    onClick={(e) => e.stopPropagation()}
+                    onPointerDown={(e) => {
+                      if (e.button !== 0) return;
+                      e.currentTarget.setPointerCapture(e.pointerId);
+                      dragStart.current = { y: e.clientY, height: heights[idx] };
+                    }}
+                    onPointerMove={(e) => {
+                      const s = dragStart.current;
+                      if (s) setDragged({ id: row.id, height: Math.max(MIN_ROW, s.height + e.clientY - s.y) });
+                    }}
+                    onPointerUp={() => {
+                      if (dragStart.current && dragged) update(p.id, resize(p, channelName(row), dragged.height));
+                      dragStart.current = null;
+                      setDragged(null);
+                    }}
+                    onPointerCancel={() => {
+                      dragStart.current = null;
+                      setDragged(null);
+                    }}
+                    onDoubleClick={(e) => {
+                      e.stopPropagation();
+                      update(p.id, resize(p, channelName(row), undefined));
+                    }}
+                  />
                 </div>
               );
             })}

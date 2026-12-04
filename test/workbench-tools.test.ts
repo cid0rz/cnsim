@@ -36,9 +36,8 @@ describe('blueprint workbench: arranging', () => {
     expect(overlapping(once, all)).toBe(0);
     let four: any = bp();
     for (let i = 0; i < 4; i++) four = rotateEntities(four, all);
-    // the middle is rounded to the grid, so the whole group may end up a tile aside
-    const shape = (b: any) => b.entities.map((e: any) => ({ ...e, position: { x: e.position.x - b.entities[0].position.x, y: e.position.y - b.entities[0].position.y } }));
-    expect(shape(four)).toEqual(shape(bp()));
+    // and back where it started, not just the same shape
+    expect(four.entities).toEqual(bp().entities);
   });
   it('turns trains by orientation and keeps rails on their grid', () => {
     const train = { version: BLUEPRINT_VERSION_2_0, entities: [{ entity_number: 1, name: 'locomotive', position: { x: 5, y: 1 }, orientation: 0.75 }, { entity_number: 2, name: 'straight-rail', position: { x: 11, y: 3 } }] };
@@ -78,7 +77,7 @@ describe('blueprint workbench: ingredients', () => {
   it('brings in fluids and what has no recipe, and ends on every item', () => {
     const pipes = breakdown([{ item: 'processing-unit', amount: 1 }], PLATE_LEVEL);
     expect(pipes.inputs.some((i) => i.fluid && i.item === 'sulfuric-acid')).toBe(true);
-    expect(breakdown([{ item: 'raw-fish', amount: 2 }], []).inputs).toEqual([{ item: 'raw-fish', amount: 2, fluid: false }]);
+    expect(breakdown([{ item: 'raw-fish', amount: 2 }], []).inputs).toEqual([{ item: 'raw-fish', amount: 2, needed: 2, fluid: false }]);
     const everything = Object.values(RECIPES).map(([, products]) => ({ item: products[0][0], amount: 1 }));
     expect(breakdown(everything, []).inputs.length).toBeGreaterThan(0);
     expect(recipeFor('iron-gear-wheel')).toBe('iron-gear-wheel');

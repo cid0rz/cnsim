@@ -16,8 +16,8 @@ export interface Step {
 }
 
 export interface Breakdown {
-  /** What has to come from outside, fluids marked. */
-  inputs: (Need & { fluid: boolean })[];
+  /** What has to come from outside, fluids marked: `needed` in all, `amount` of it beyond the stock. */
+  inputs: (Need & { fluid: boolean; needed: number })[];
   /** What is crafted, the ordered items first and their parts after them. */
   steps: Step[];
 }
@@ -48,10 +48,11 @@ export function recipeFor(item: string): string | undefined {
 
 /**
  * Totals down to what is `bought`. Each item is rounded up to whole crafts once, for all that need it.
- * Fluids are brought in. Productivity and quality are not counted.
+ * What is in `stock` is taken off first. Fluids are brought in. Productivity and quality are not counted.
  */
-export function breakdown(wanted: Need[], bought: Iterable<string>): Breakdown {
-  const stop = new Set(bought);
+export function breakdown(wanted: Need[], bought: Iterable<string> | ((item: string) => boolean), stock: (item: string) => number = () => 0): Breakdown {
+  const set = typeof bought === 'function' ? undefined : new Set(bought);
+  const stop = set ? (item: string) => set.has(item) : (bought as (item: string) => boolean);
   const recipes = new Map<string, string | undefined>();
   // items in the order they can be worked out: everything that needs one comes before it
   const order: string[] = [];
@@ -60,7 +61,7 @@ export function breakdown(wanted: Need[], bought: Iterable<string>): Breakdown {
   const visit = (item: string) => {
     if (state.has(item)) return;
     state.set(item, 'open');
-    const recipe = stop.has(item) || isFluid(item) ? undefined : recipeFor(item);
+    const recipe = stop(item) || isFluid(item) ? undefined : recipeFor(item);
     recipes.set(item, recipe);
     for (const [part] of recipe ? RECIPES[recipe][0] : []) {
       // a recipe that needs what it is making: bring that part in
@@ -86,14 +87,17 @@ export function breakdown(wanted: Need[], bought: Iterable<string>): Breakdown {
       add(outside, item, needed);
       continue;
     }
+    const missing = Math.max(0, needed - Math.max(0, stock(item)));
     const [ingredients] = RECIPES[recipe];
     const each = makes(RECIPES[recipe], item)![1];
-    const crafts = Math.ceil(needed / each - 1e-9);
+    const crafts = Math.ceil(missing / each - 1e-9) || 0;
     steps.push({ item, recipe, needed, crafts, made: crafts * each });
-    for (const [part, amount] of ingredients) add(cut.has(`${item}>${part}`) ? outside : demand, part, amount * crafts);
+    for (const [part, amount] of crafts ? ingredients : []) add(cut.has(`${item}>${part}`) ? outside : demand, part, amount * crafts);
   }
   return {
-    inputs: [...outside].map(([item, amount]) => ({ item, amount, fluid: isFluid(item) })).sort((a, b) => Number(a.fluid) - Number(b.fluid) || b.amount - a.amount),
+    inputs: [...outside]
+      .map(([item, needed]) => ({ item, needed, amount: Math.max(0, needed - (isFluid(item) ? 0 : Math.max(0, stock(item)))), fluid: isFluid(item) }))
+      .sort((a, b) => Number(a.fluid) - Number(b.fluid) || b.needed - a.needed),
     steps
   };
 }

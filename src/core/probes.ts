@@ -19,13 +19,17 @@ export interface Probe {
   breakpoint?: { enabled: boolean; comparator: Comparator; value: number };
   /** Names given to its traces, by channel (see `channelOf`): shown instead of the signal's. */
   names?: Record<string, string>;
+  /** Heights given to its traces, by channel; the others share the analyzer's height. */
+  heights?: Record<string, number>;
+  /** The probe it was made from or traces a signal of: its trace goes below that one's. */
+  under?: string;
 }
 
 /** The trace of a probe a name belongs to: one signal, or the status a status probe plots. */
 export const channelOf = (signal?: SignalID): string => (signal ? signalKey(signal) : 'status');
 
 /** The colours traces take, one after the other. */
-export const TRACE_COLORS = ['#38bdf8', '#fbbf24', '#f472b6', '#34d399', '#a78bfa', '#fb7185', '#22d3ee', '#facc15'];
+export const TRACE_COLORS = ['#38bdf8', '#fbbf24', '#f472b6', '#34d399', '#a78bfa', '#f4f4f5', '#fb923c', '#a3e635', '#818cf8', '#fb7185', '#22d3ee', '#facc15'];
 
 /**
  * The colour of a probe's `index`-th trace (a probe of a whole pin has one per signal). The first is
@@ -35,6 +39,54 @@ export const TRACE_COLORS = ['#38bdf8', '#fbbf24', '#f472b6', '#34d399', '#a78bf
 export function traceColor(probe: Pick<Probe, 'color'>, index: number): string {
   if (index === 0) return probe.color;
   return TRACE_COLORS[(Math.max(0, TRACE_COLORS.indexOf(probe.color)) + index) % TRACE_COLORS.length];
+}
+
+/** The palette colour used least among `used`; of those, the first in the palette. */
+export function freeColor(used: Iterable<string>): string {
+  const times = new Map<string, number>(TRACE_COLORS.map((c) => [c, 0]));
+  for (const c of used) if (times.has(c)) times.set(c, times.get(c)! + 1);
+  return TRACE_COLORS.reduce((best, c) => (times.get(c)! < times.get(best)! ? c : best));
+}
+
+/**
+ * One colour for each trace shown. A probe's first trace has the probe's own colour; the further
+ * traces of a pin keep clear of every colour already taken, as long as the palette lasts.
+ */
+export function rowColors(traces: { id?: string; probe: Pick<Probe, 'color'>; index: number }[], had?: ReadonlyMap<string, string>): string[] {
+  const kept = (t: { id?: string }) => (t.id === undefined ? undefined : had?.get(t.id));
+  // a trace shown before keeps its colour, whatever appeared around it
+  const used = traces.flatMap((t) => (t.index === 0 ? [t.probe.color] : kept(t) ?? []));
+  return traces.map((t) => {
+    if (t.index === 0) return t.probe.color;
+    const same = kept(t);
+    if (same) return same;
+    const usual = traceColor(t.probe, t.index);
+    const color = used.includes(usual) ? freeColor(used) : usual;
+    used.push(color);
+    return color;
+  });
+}
+
+/** The probe with a trace given a height; undefined goes back to sharing the analyzer's. */
+export function resize(probe: Probe, channel: string, height: number | undefined): Probe {
+  const heights = { ...probe.heights };
+  if (height === undefined) delete heights[channel];
+  else heights[channel] = Math.round(height);
+  return { ...probe, heights: Object.keys(heights).length ? heights : undefined };
+}
+
+/**
+ * Adds a probe to the list: after `source` and below its trace, when it was made from one or it
+ * traces a signal of a pin watched whole.
+ */
+export function insertProbe(probes: Probe[], added: Probe, source?: string): Probe[] {
+  const from =
+    source ??
+    (added.signal && probes.find((p) => !p.signal && p.mode === added.mode && p.mode !== 'status' && p.entityId === added.entityId && p.connectorId === added.connectorId)?.id);
+  let at = from ? probes.findIndex((p) => p.id === from) : -1;
+  if (at < 0) return [...probes, added];
+  while (probes[at + 1]?.under === from) at++;
+  return [...probes.slice(0, at + 1), { ...added, under: from as string }, ...probes.slice(at + 1)];
 }
 
 /** The probe with a trace renamed; an empty name goes back to the signal's own. */

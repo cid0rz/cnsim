@@ -64,6 +64,38 @@ export function snapCenter(x: number, y: number, f: Footprint): { x: number; y: 
   };
 }
 
+const ON_RAIL_GRID = /(^|-)rail($|-)|train-stop|locomotive|wagon/;
+
+/** Rails and what stands on or beside them move in steps of 2 tiles, everything else of 1. */
+export const gridOf = (names: Iterable<string>): number => ([...names].some((n) => ON_RAIL_GRID.test(n)) ? 2 : 1);
+
+/**
+ * Where each point of a group goes when the group turns a quarter about its middle, `b` being its
+ * bounds. The middle stays put. Where the grid does not allow that (a 2x1 combinator), the group
+ * shifts by half a tile, and the next turn shifts it back, so four turns return it.
+ */
+export function quarterTurn(b: { x0: number; y0: number; x1: number; y1: number }, grid: number, ccw = false): (p: { x: number; y: number }) => { x: number; y: number } {
+  const w = b.x1 - b.x0, h = b.y1 - b.y0;
+  let cx = (b.x0 + b.x1) / 2, cy = (b.y0 + b.y1) / 2;
+  let sx = 0, sy = 0;
+  if (grid > 1) {
+    // rails keep their grid when they turn about a whole tile whose coordinates are both odd or both even
+    const near = (v: number) => [Math.floor(v), Math.ceil(v)];
+    const found = near(cx)
+      .flatMap((x) => near(cy).flatMap((y) => ((x - y) % 2 === 0 ? [{ x, y }] : [{ x, y: y - 1 }, { x, y: y + 1 }])))
+      .sort((a, c) => Math.hypot(a.x - cx, a.y - cy) - Math.hypot(c.x - cx, c.y - cy))[0];
+    cx = found.x;
+    cy = found.y;
+  } else if (Math.abs(Math.round(w - h)) % 2 === 1) {
+    sx = w < h ? 0.5 : -0.5;
+    sy = -sx;
+  }
+  return (p) => {
+    const rx = p.x - cx, ry = p.y - cy;
+    return { x: cx + (ccw ? ry : -ry) + sx || 0, y: cy + (ccw ? -rx : rx) + sy || 0 };
+  };
+}
+
 export interface Terminal {
   kind: TerminalKind;
   x: number;

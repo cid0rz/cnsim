@@ -4,7 +4,7 @@ import { StorageChest } from '../entities/storage-chest.js';
 import { BlueprintData, exportBlueprint, importBlueprint } from '../blueprint/serialize.js';
 import { decodeBlueprintString, encodeBlueprintString, extractBlueprints } from '../blueprint/decoder.js';
 import { TooLargeError, checkParts } from '../unpack.js';
-import { bounds, footprintFor } from '../geometry.js';
+import { bounds, footprintFor, gridOf, quarterTurn } from '../geometry.js';
 import { normalizeSignal } from '../types/signal.js';
 
 /**
@@ -110,13 +110,9 @@ export function pasteClip(world: SimulationWorld, content: ClipContent, dx: numb
 export function rotateGroup(entities: BaseEntity[], ccw = false): void {
   const movable = entities.filter((e) => !e.locked);
   if (!movable.length) return;
-  const b = groupBounds(movable);
-  // keep the rotated bounds on the tile grid: odd-sized extents rotate about a half-tile centre
+  const turned = quarterTurn(groupBounds(movable), gridOf(movable.map((e) => e.name)), ccw);
   for (const e of movable) {
-    const rx = e.position.x - b.cx, ry = e.position.y - b.cy;
-    const nx = ccw ? ry : -ry;
-    const ny = ccw ? -rx : rx;
-    e.position = { x: b.cx + nx, y: b.cy + ny };
+    e.position = turned(e.position);
     const turns = ccw ? 12 : 4;
     if (e.rotatable || e.name.includes('rail') || e.isCombinator) e.direction = (e.direction + turns) % 16;
     // re-align entities whose footprint changed parity
