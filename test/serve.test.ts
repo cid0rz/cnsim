@@ -67,8 +67,10 @@ describe('the release server', () => {
       expect([200, 400, 404], url).toContain(reply.status);
       if (reply.status === 200) expect(reply.body, url).toContain('<title>CNSim</title>');
     }
-    expect(fileBelow('/a/app', '/../x')).toBe('/a/app/x');
-    expect(fileBelow('/a/app', '/%5c')).toBeUndefined();
+    // the server resolves its folder first, which on Windows gives it a drive letter and backslashes
+    const root = path.resolve('/a/app');
+    expect(fileBelow(root, '/../x')).toBe(path.join(root, 'x'));
+    expect(fileBelow(root, '/%5c')).toBeUndefined();
   });
 
   it('answers only a browser on this computer, addressed as this computer', async () => {

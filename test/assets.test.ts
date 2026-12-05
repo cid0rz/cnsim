@@ -66,7 +66,7 @@ describe('where the icons come from', () => {
     expect(resolveAssets(configured('none'), [game()]).kind).toBe('none');
     const wrong = resolveAssets(configured('/no/such/folder'), [game()]);
     expect(wrong.kind).toBe('none');
-    expect(wrong.note).toContain('/no/such/folder');
+    expect(wrong.note.replace(/\\/g, '/')).toContain('/no/such/folder');
   });
 
   it('says so when the configuration cannot be read, and carries on', () => {
