@@ -2,6 +2,8 @@ import React, { useEffect, useRef, useState } from 'react';
 
 export interface MenuItem {
   label: string;
+  /** The key or click that does the same. */
+  hint?: string;
   run: () => void;
 }
 
@@ -43,9 +45,10 @@ export const PinMenu: React.FC<{ x: number; y: number; title: string; items: Men
             onClose();
             item.run();
           }}
-          className="block w-full text-left px-3 py-1.5 hover:bg-zinc-700"
+          className="flex w-full items-center gap-4 text-left px-3 py-1.5 hover:bg-zinc-700"
         >
-          {item.label}
+          <span className="flex-1">{item.label}</span>
+          {item.hint && <span className="text-[10px] text-zinc-500">{item.hint}</span>}
         </button>
       ))}
     </div>

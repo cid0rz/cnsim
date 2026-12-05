@@ -73,15 +73,19 @@ panel: <b>Side panel:</b> Inspector, Test bench, Challenges, Game, and Trains wh
 <tr><td><kbd>Space</kbd></td><td>Run or pause</td></tr>
 <tr><td><kbd>.</kbd> <kbd>→</kbd> · with <kbd>Shift</kbd></td><td>Step 1 tick · 10 ticks</td></tr>
 <tr><td><kbd>,</kbd> <kbd>←</kbd></td><td>Step back</td></tr>
-<tr><td><kbd>V</kbd> <kbd>Esc</kbd> <kbd>Q</kbd></td><td>Select tool</td></tr>
-<tr><td><kbd>1</kbd> <kbd>2</kbd> <kbd>X</kbd></td><td>Red wire, green wire, wire cutter</td></tr>
+<tr><td><kbd>V</kbd> <kbd>Esc</kbd>, right-click</td><td>Select tool (put away what is in hand)</td></tr>
+<tr><td><kbd>Q</kbd></td><td>Pipette: take one like the entity under the pointer; otherwise empty the hand</td></tr>
+<tr><td>Click a pin</td><td>Take the wire of its colour in hand, from there</td></tr>
+<tr><td><kbd>1</kbd> <kbd>2</kbd> or <kbd>Alt</kbd>+<kbd>R</kbd> <kbd>Alt</kbd>+<kbd>G</kbd> · <kbd>X</kbd></td><td>Red wire, green wire · wire cutter</td></tr>
 <tr><td><kbd>3</kbd> to <kbd>0</kbd></td><td>Place a part from the toolbar</td></tr>
-<tr><td><kbd>R</kbd> · <kbd>Shift</kbd>+<kbd>R</kbd></td><td>Rotate the selection or the part being placed, either way</td></tr>
+<tr><td><kbd>R</kbd> · <kbd>Shift</kbd>+<kbd>R</kbd></td><td>Rotate what is under the pointer, the selection or the part being placed, either way</td></tr>
 <tr><td><kbd>E</kbd> <kbd>Enter</kbd>, double-click</td><td>Settings of the selected entity</td></tr>
-<tr><td><kbd>Del</kbd>, right-click</td><td>Remove (right-click a wire to remove it)</td></tr>
+<tr><td><kbd>Shift</kbd>+right-click · <kbd>Shift</kbd>+click</td><td>Copy · paste the settings of an entity</td></tr>
+<tr><td>Right-click an entity</td><td>Menu: configure, rotate, copy and paste, delete</td></tr>
+<tr><td><kbd>Del</kbd> · right-click a wire</td><td>Remove the selection · the wire</td></tr>
 <tr><td>Click a wire</td><td>Its whole network in the side panel</td></tr>
 <tr><td>Right-click a pin</td><td>Inspect, plot, inject a stimulus or add a check</td></tr>
-<tr><td><kbd>Tab</kbd> · <kbd>W</kbd></td><td>Alt mode · cycle the wire display</td></tr>
+<tr><td><kbd>Alt</kbd> or <kbd>Tab</kbd> · <kbd>W</kbd></td><td>Alt mode · cycle the wire display</td></tr>
 <tr><td><kbd>F</kbd> · <kbd>?</kbd></td><td>Fit the circuit in view · help</td></tr>
 <tr><td><kbd>Ctrl</kbd>+<kbd>Z</kbd> · <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> or <kbd>Ctrl</kbd>+<kbd>Y</kbd></td><td>Undo · redo</td></tr>
 <tr><td><kbd>Ctrl</kbd>+<kbd>C</kbd> <kbd>X</kbd> <kbd>V</kbd> <kbd>A</kbd></td><td>Copy, cut, paste (blueprint strings too), select all</td></tr>
@@ -108,7 +112,8 @@ panel: <b>Side panel:</b> Inspector, Test bench, Challenges, Game, and Trains wh
 <h3>Placing and wiring</h3>
 <ul>
 <li>Choose a part in the toolbar, or open the catalogue with “⋯” and search. <kbd>R</kbd> rotates before and after placing.</li>
-<li>Wire by clicking one terminal and then another, or by dragging between them. The same pair again removes the wire. The cutter removes one wire, or all of a terminal's.</li>
+<li>Click a terminal to take a wire in hand, then click the next one, or drag to it. The wire stays in hand and goes on from there until you right-click. The same pair again removes the wire. The cutter removes one wire, or all of a terminal's.</li>
+<li><kbd>Shift</kbd>+right-click copies an entity's settings and <kbd>Shift</kbd>+click pastes them onto another of its sort, as in the game; drag with <kbd>Shift</kbd> held to paste onto several. Place, facing and wires stay.</li>
 <li>A wire cannot be longer than the game allows: 9 tiles for most entities, more between poles and with quality. Moving things or importing can leave a wire <b>too long</b>; it is marked on the board and warned about when you export.</li>
 </ul>
 {{shot palette 360 | The catalogue, grouped, with each entity's size and whether it is simulated or only wired}}
@@ -274,11 +279,20 @@ panel: <b>Side panel:</b> Inspector, Test bench, Challenges, Game, and Trains wh
 {{table examples}}
 <h3>Challenges</h3>
 <p>Each level places locked fixtures and states a goal. A badge over the board names the active level, hints can be revealed one at a time, tests run on a copy of your board, and a reference solution is available.</p>
+<p><b>Step</b> shows a test on the board itself, tick by tick: the fixtures change as the test sets them, the wires and the analyzer follow, and each verdict appears as it is reached. The bar over the board can run to the next check, go back, or play; clicking a line of a report jumps to that moment. Changing your circuit meanwhile runs the test again up to the same tick.</p>
 <div class="pair">
 {{shot challenges | The list of levels}}
 {{shot challenge-level | A level loaded, with its locked output pole}}
 </div>
 {{table levels}}
+<h3>Your own challenges</h3>
+<p>A challenge is a set of test bench cases with the solution taken away.</p>
+<ol>
+<li>Build a circuit that does the job, and write the <a href="#the-test-bench">test cases</a> that prove it.</li>
+<li>Press <b>Make a challenge from these tests…</b> in the test bench, or <b>New challenge</b> under Challenges. Give it a title and a goal, choose the cases, and name the pieces. The editor shows whether your circuit passes each case, and warns if the tests pass with nothing built.</li>
+<li><b>Save and copy link</b>, or download it as a file.</li>
+</ol>
+<p>Players get only the pieces that a stimulus or a check points at, locked and without wires, each with its settings, plus the tests, written out in words. Check the wire after a combinator rather than the combinator itself, or it goes to the player too. Your circuit stays in your browser: <b>Edit</b> brings it back, and changes can be saved over the challenge or as a new one. Others add a challenge by opening its link, or with <b>Import</b>.</p>
 <h3>Showcases</h3>
 <p><b>Rail dispatcher 2.0</b> is the subject of <a href="#what-the-system-does">Part III</a>. The smaller <b>1.0</b> showcase is still included. Both are under <b>Examples</b>.</p>
 

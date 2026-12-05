@@ -12,7 +12,7 @@ interface Props {
 
 /** Stays over the board while it is a challenge, so that locked pieces never come as a surprise. */
 export const ChallengeBanner: React.FC<Props> = ({ world, onOpen, onLeave }) => {
-  const level = PUZZLE_LEVELS.find((l) => l.id === world.challenge);
+  const level = PUZZLE_LEVELS.find((l) => l.id === world.challenge) ?? world.challengeDef;
   // boards saved before the challenge was remembered still have their locked pieces
   const locked = Array.from(world.entities.values()).some((e) => e.locked);
   if (!level && !locked) return null;

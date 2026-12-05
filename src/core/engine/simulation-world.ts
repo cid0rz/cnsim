@@ -9,6 +9,8 @@ import { BlueprintData, importBlueprint, exportBlueprint, ExportOptions } from '
 import { SignalID, SignalMap, createSignalMap, cloneSignalMap, getSignal, addSignals, normalizeSignal } from '../types/signal.js';
 import { Comparator, evaluateComparator } from '../math/conditions.js';
 import { TestBench, createBench, activeCase, injectedAt, injectionsDiffer } from './test-bench.js';
+import type { Script } from './script.js';
+import { ChallengeDef, readChallenge } from '../challenge-format.js';
 import type { LiveFrame, LiveTrain } from '../live.js';
 import { TrainSystem, TrainSnapshot, DEFAULT_TRAIN_SETTINGS, railDataOf, renumberRailData } from '../trains/train-system.js';
 
@@ -74,6 +76,10 @@ export class SimulationWorld {
   public revision = 0;
   /** Id of the challenge level this board was set up for, saved with the board. */
   public challenge?: string;
+  /** The challenge itself when someone made it, saved with the board so it can be solved anywhere. */
+  public challengeDef?: ChallengeDef;
+  /** A run being shown on the board (see `Script`). */
+  public script?: Script;
   /** Showing the running game instead of simulating; any edit or reset ends it. */
   public live = false;
   /** Live view: the value the game reports on each connector of this board. */
@@ -93,7 +99,9 @@ export class SimulationWorld {
   // ------------------------------------------------------------------ entities & wires
 
   public clear(): void {
+    this.script = undefined;
     this.challenge = undefined;
+    this.challengeDef = undefined;
     this.bench = createBench();
     this.entities.clear();
     this.wireGraph.clear();
@@ -155,6 +163,7 @@ export class SimulationWorld {
     this.revision++;
     this.wireGraph.markDirty();
     this.trains.sync();
+    this.markDriven();
     for (const e of this.entities.values()) if (e.isStaticSource) e.commitOutputs();
     this.aggregateWireNetworks();
     this.refreshSinks();
@@ -172,7 +181,44 @@ export class SimulationWorld {
 
   /** The test case whose stimuli are applied to the live simulation, if any. */
   public liveCase() {
+    if (this.script) return this.script.testCase;
     return this.bench.live ? activeCase(this.bench) : undefined;
+  }
+
+  /** Shows a run on the board from tick 0. */
+  public startScript(script: Script): void {
+    this.script?.drive?.restore(this);
+    this.script = script;
+    this.wireGraph.markDirty();
+    this.resetSimulation();
+  }
+
+  /** Ends the run being shown, keeping the tick; the fixtures get their own settings back. */
+  public endScript(): void {
+    if (!this.script) return;
+    this.script.drive?.restore(this);
+    for (const id of this.script.drive?.ids ?? []) {
+      const e = this.entities.get(id);
+      if (e) e.driven = false;
+    }
+    this.script = undefined;
+    this.touch();
+  }
+
+  private markDriven(): void {
+    for (const id of this.script?.drive?.ids ?? []) {
+      const e = this.entities.get(id);
+      if (e) e.driven = true;
+    }
+  }
+
+  /** Sets the fixtures of a run for a tick, outside the history of edits. */
+  private drive(tick: number, reached: boolean): void {
+    const drive = this.script?.drive;
+    if (!drive) return;
+    drive.apply(this, tick, reached);
+    this.markDriven();
+    for (const id of drive.ids) this.entities.get(id)?.commitOutputs();
   }
 
   /** Stimulus targets get a network even when no wire is attached. */
@@ -290,12 +336,17 @@ export class SimulationWorld {
 
   public step(): StepResult {
     if (this.live) return {};
+    const edited = this.revision !== this.recordedRevision;
+    // what the run sets at this tick acts from the next one on: the board at this tick keeps what led to it
+    if (!edited) this.drive(this.currentTick, true);
     this.aggregateWireNetworks();
     // edits made since this tick was recorded are what the circuit sees now: keep history truthful
-    if (this.revision !== this.recordedRevision) {
+    if (edited) {
       if (this.history[this.history.length - 1]?.tick === this.currentTick) this.history.pop();
       this.recordSnapshot();
       this.emitSample();
+      this.drive(this.currentTick, true);
+      this.aggregateWireNetworks();
     }
     const ctx = this.makeContext();
     for (const e of this.entities.values()) e.evaluate(ctx);
@@ -342,6 +393,7 @@ export class SimulationWorld {
     this.history = [];
     this.wireGraph.markDirty();
     this.trains.reset();
+    this.drive(0, false);
     for (const e of this.entities.values()) if (e.isStaticSource) e.commitOutputs();
     this.aggregateWireNetworks();
     this.refreshSinks();
@@ -373,10 +425,12 @@ export class SimulationWorld {
     this.currentTick = s.tick;
     this.rngState = s.rng;
     this.trains.restore(s.trains);
+    this.drive(s.tick, false);
     for (const [id, e] of this.entities) {
       e.setActiveOutputs(s.outputs.get(id) ?? new Map());
       if (s.states.has(id)) e.loadState(s.states.get(id));
-      if (e.isStaticSource) e.commitOutputs();
+      // a driven fixture keeps what it put out then, which its settings may not say
+      if (e.isStaticSource && !this.script?.drive?.ids.includes(id)) e.commitOutputs();
     }
     this.aggregateWireNetworks();
     this.refreshSinks();
@@ -531,7 +585,9 @@ export class SimulationWorld {
   public loadBlueprintData(bp: BlueprintData): string[] {
     if (!bp.entities || bp.entities.length === 0) throw new Error('Blueprint contains no entities.');
     const { entities, wires, warnings } = importBlueprint(bp);
+    this.script = undefined;
     this.challenge = undefined;
+    this.challengeDef = undefined;
     this.entities.clear();
     this.wireGraph.clear();
     this.nextEntityId = 1;
@@ -572,17 +628,25 @@ export class SimulationWorld {
 
   /** Turns every locked fixture into an ordinary entity and forgets the challenge. */
   public leaveChallenge(): void {
+    this.endScript();
     this.challenge = undefined;
+    this.challengeDef = undefined;
     for (const e of this.entities.values()) e.locked = false;
     this.touch();
   }
 
   /** Serialises the full board (ids, sim-only data) for save / undo. */
   public serialize(): string {
+    // a board is saved with the fixtures' own settings, not with what a run has put in them
+    const drive = this.script?.drive;
+    drive?.restore(this);
     const data: any = this.toBlueprintData({ preserveIds: true, includeSimState: true });
     if (this.bench.cases.length) data.cnsim_bench = this.bench;
     if (this.challenge) data.cnsim_level = this.challenge;
-    return JSON.stringify(data);
+    if (this.challengeDef) data.cnsim_challenge = this.challengeDef;
+    const text = JSON.stringify(data);
+    drive?.apply(this, this.currentTick, false);
+    return text;
   }
 
   /**
@@ -598,6 +662,15 @@ export class SimulationWorld {
     }
     this.bench = data.cnsim_bench ? JSON.parse(JSON.stringify(data.cnsim_bench)) : createBench();
     this.challenge = typeof data.cnsim_level === 'string' ? data.cnsim_level : undefined;
+    this.challengeDef = undefined;
+    const own = (data as any).cnsim_challenge;
+    if (own) {
+      try {
+        this.challengeDef = readChallenge(own);
+      } catch {
+        /* the board stays usable without its challenge */
+      }
+    }
     this.resetSimulation();
     if (replayToTick > 0) this.replayTo(Math.min(replayToTick, MAX_REPLAY_TICKS));
   }

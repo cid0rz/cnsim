@@ -7,7 +7,7 @@ import { COMPARATORS, Comparator } from '../../core/math/conditions.js';
 import { prettyName, PickRequest } from '../../renderer/circuit-canvas.js';
 import { BenchFocus, FOCUS_COLORS } from '../../core/probes.js';
 import { SignalPicker, NumberInput } from './SignalPicker.js';
-import { Plus, Trash2, Play, StepForward, Zap, CheckCircle2, XCircle, FlaskConical, Copy, Crosshair } from 'lucide-react';
+import { Plus, Trash2, Play, StepForward, Zap, CheckCircle2, XCircle, FlaskConical, Copy, Crosshair, Trophy } from 'lucide-react';
 
 interface Props {
   world: SimulationWorld;
@@ -25,6 +25,10 @@ interface Props {
   /** What a pin clicked on the board is waiting for now. */
   picking: PickRequest | null;
   onNotice: (text: string) => void;
+  /** Open the challenge editor on these test cases. */
+  onMakeChallenge: () => void;
+  /** The title of the challenge this board is of, which the button then changes. */
+  updates?: string;
   /** The pointer is on a stimulus or a check (null: it left): the board and analyzer show which. */
   onPoint: (focus: BenchFocus | null) => void;
 }
@@ -163,7 +167,7 @@ const plainClick = (show: () => void) => (e: React.MouseEvent) => {
   if (!(e.target as HTMLElement).closest('input,button,select,label,textarea')) show();
 };
 
-export const TestBenchPanel: React.FC<Props> = ({ world, tick, onEdit, onStepThrough, run, onShow, onPick, picking, onNotice, onPoint }) => {
+export const TestBenchPanel: React.FC<Props> = ({ world, tick, onEdit, onStepThrough, run, onShow, onPick, picking, onNotice, onPoint, onMakeChallenge, updates }) => {
   const [, force] = useReducer((x) => x + 1, 0);
   const [results, setResultsState] = useState<Record<string, CaseResult>>(() => resultStore);
   const setResults = (fn: (r: Record<string, CaseResult>) => Record<string, CaseResult>) =>
@@ -238,6 +242,15 @@ export const TestBenchPanel: React.FC<Props> = ({ world, tick, onEdit, onStepThr
         >
           <Plus className="w-3 h-3" /> New test case
         </button>
+        {bench.cases.some((c) => c.checks.length) && (
+          <button
+            onClick={onMakeChallenge}
+            title="Others get the pieces these tests use and have to build a circuit that passes them"
+            className="w-full flex items-center justify-center gap-1 py-1 rounded border border-zinc-700 text-amber-300 hover:bg-zinc-800"
+          >
+            <Trophy className="w-3 h-3" /> {updates ? `Update the challenge “${updates}”…` : 'Make a challenge from these tests…'}
+          </button>
+        )}
       </div>
 
       {tc && (

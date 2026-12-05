@@ -5,13 +5,23 @@ import { SmallLamp } from '../core/entities/small-lamp.js';
 import { SignalID, getSignal } from '../core/types/signal.js';
 import { Builder, V, I } from './builder.js';
 import { GenericEntity } from '../core/entities/passive.js';
+import { createBench } from '../core/engine/test-bench.js';
+import type { Drive } from '../core/engine/script.js';
 
 export interface TestReport {
   passed: boolean;
   /** Ticks the circuit takes to carry an input change to an output fixture (worst case). */
   latency?: { worst: number; best: number; samples: number };
-  /** Human-readable log of each check. */
-  log: { ok: boolean; text: string }[];
+  /** Human-readable log of each check, with the tick it looks at. */
+  log: { ok: boolean; text: string; tick: number }[];
+}
+
+/** One change a level's test makes to a fixture. */
+export interface FixtureChange {
+  tick: number;
+  id: number;
+  filters?: [SignalID, number][];
+  items?: [SignalID, number][];
 }
 
 export interface PuzzleLevel {
@@ -28,7 +38,8 @@ export interface PuzzleLevel {
 
 /** Test harness bound to a cloned world. Fixture ids are fixed per level. */
 export class Tester {
-  public log: { ok: boolean; text: string }[] = [];
+  public log: TestReport['log'] = [];
+  public changes: FixtureChange[] = [];
   private failed = false;
   /** Reaction times (ticks) measured between an input change and the signals changing an output fixture. */
   public latencies: number[] = [];
@@ -66,6 +77,7 @@ export class Tester {
   setConstant(id: number, filters: [SignalID, number][]) {
     const c = this.world.getEntity(id);
     if (!(c instanceof ConstantCombinator)) throw new Error(`Fixture #${id} is missing`);
+    this.changes.push({ tick: this.world.currentTick, id, filters });
     this.beginInputChange();
     c.enabled = true;
     c.sections = [{ enabled: true, filters: filters.map(([signal, count]) => ({ signal, count })) }];
@@ -75,6 +87,7 @@ export class Tester {
   setChest(id: number, items: [SignalID, number][]) {
     const c = this.world.getEntity(id);
     if (!(c instanceof StorageChest)) throw new Error(`Fixture #${id} is missing`);
+    this.changes.push({ tick: this.world.currentTick, id, items });
     this.beginInputChange();
     c.inventory = items.map(([signal, count]) => ({ signal, count }));
     this.world.touch();
@@ -116,7 +129,7 @@ export class Tester {
   }
   check(ok: boolean, text: string) {
     if (this.failed) return;
-    this.log.push({ ok, text });
+    this.log.push({ ok, text, tick: this.world.currentTick });
     if (!ok) this.failed = true;
   }
   get passed() {
@@ -618,8 +631,11 @@ export function setupLevel(world: SimulationWorld, level: PuzzleLevel) {
   world.resetSimulation();
 }
 
-export function runLevelTest(world: SimulationWorld, level: PuzzleLevel): TestReport {
+/** Runs a level's test on a copy of the board, without the player's own stimuli. */
+function testRun(world: SimulationWorld, level: PuzzleLevel): Tester {
   const clone = world.clone();
+  clone.bench = createBench();
+  clone.touch();
   clone.resetSimulation();
   const t = new Tester(clone);
   try {
@@ -627,6 +643,60 @@ export function runLevelTest(world: SimulationWorld, level: PuzzleLevel): TestRe
   } catch (e: any) {
     t.check(false, e?.message ?? String(e));
   }
+  return t;
+}
+
+export function runLevelTest(world: SimulationWorld, level: PuzzleLevel): TestReport {
+  const t = testRun(world, level);
   const l = t.latencies;
   return { passed: t.passed, log: t.log, latency: l.length ? { worst: Math.max(...l), best: Math.min(...l), samples: l.length } : undefined };
+}
+
+/** What a level's test does and finds, tick by tick, to be shown on the board. */
+export interface LevelRun {
+  report: TestReport;
+  changes: FixtureChange[];
+  /** The tick the test ends at. */
+  end: number;
+  drive: Drive;
+}
+
+export function recordLevel(world: SimulationWorld, level: PuzzleLevel): LevelRun {
+  const t = testRun(world, level);
+  const changes = t.changes;
+  return { report: { passed: t.passed, log: t.log }, changes, end: t.world.currentTick, drive: driveOf(world, changes) };
+}
+
+/** Sets the fixtures of a board as a recorded test did. */
+function driveOf(world: SimulationWorld, changes: FixtureChange[]): Drive {
+  const ids = Array.from(new Set(changes.map((c) => c.id)));
+  // the fixtures' own settings, to start from and to give back
+  const own = new Map<number, unknown>();
+  for (const id of ids) {
+    const e = world.getEntity(id);
+    if (e instanceof ConstantCombinator) own.set(id, { enabled: e.enabled, sections: e.sections });
+    else if (e instanceof StorageChest) own.set(id, { inventory: e.inventory });
+  }
+  const restore = (w: SimulationWorld) => {
+    for (const [id, settings] of own) {
+      const e = w.getEntity(id);
+      if (e) Object.assign(e, settings);
+    }
+  };
+  return {
+    ids,
+    restore,
+    apply(w, tick, reached) {
+      restore(w);
+      // stepping from a tick also makes the changes of that tick; the board shown at it does not have them
+      for (const c of changes) {
+        if (c.tick > tick || (c.tick === tick && !reached)) break;
+        const e = w.getEntity(c.id);
+        if (c.filters && e instanceof ConstantCombinator) {
+          e.enabled = true;
+          e.sections = [{ enabled: true, filters: c.filters.map(([signal, count]) => ({ signal, count })) }];
+        } else if (c.items && e instanceof StorageChest) e.inventory = c.items.map(([signal, count]) => ({ signal, count }));
+      }
+    }
+  };
 }

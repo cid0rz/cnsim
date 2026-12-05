@@ -97,6 +97,15 @@ interface CircuitCanvasProps {
   pointed?: BenchFocus | null;
   /** A pin was right-clicked with the select tool, at this point of the window. */
   onPinMenu?: (entityId: number, connectorId: number, x: number, y: number) => void;
+  /** A pin was clicked with the select tool: the wire of its colour is to be taken in hand, from there. */
+  onStartWire?: (color: WireColor) => void;
+  /** An entity was right-clicked with the select tool, at this point of the window. */
+  onEntityMenu?: (entityId: number, x: number, y: number) => void;
+  /** Shift+right click and Shift+left click on an entity, as in the game. */
+  onCopySettings?: (entityId: number) => void;
+  onPasteSettings?: (entityId: number) => void;
+  /** Kept telling which entity is under the pointer, for keys that act on it. */
+  hovered?: React.MutableRefObject<number | null>;
   /** A wire was clicked: without this, clicking one does what clicking beside it does. */
   onSelectWire?: (wireId: string) => void;
   /** The wire picked: its whole network is highlighted. */
@@ -180,9 +189,12 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
     | { type: 'group'; ids: number[]; start: { x: number; y: number }; orig: Map<number, { x: number; y: number }>; dx: number; dy: number; started: boolean; moved: boolean }
     | { type: 'box'; x0: number; y0: number; x1: number; y1: number; additive: boolean }
     | { type: 'mini' }
+    | { type: 'settings'; done: Set<number> }
     | { type: 'locked'; sx: number; sy: number }
     | null
   >(null);
+  /** The pin a wire starts from, while the wire tool is being taken in hand. */
+  const startWith = useRef<PinHit | null>(null);
   const pasteGhost = useRef<{ clip: Clip; content: ClipContent } | null>(null);
   const [hover, setHover] = useState<Hover>(null);
   /** The pointer is on a wire that crosses an entity: dragging there moves the entity. */
@@ -1410,6 +1422,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
   const updateHover = (h: Hover) => {
     const prev = hoverRef.current;
     hoverRef.current = h;
+    if (propsRef.current.hovered) propsRef.current.hovered.current = h?.type === 'entity' ? h.entity.id : h?.type === 'pin' ? h.hit.entity.id : null;
     const same =
       prev === h ||
       (prev?.type === 'pin' && h?.type === 'pin' && prev.hit.entity === h.hit.entity && prev.hit.pin.connectorId === h.hit.pin.connectorId) ||
@@ -1437,7 +1450,8 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
     if (existing) world.removeWire(existing.id); // Factorio: wiring an existing pair again removes it
     else world.addWire(start.entity.id, a, target.entity.id, b, tool.color);
     onChange();
-    wireStart.current = null;
+    // the wire stays in hand and goes on from here
+    wireStart.current = target;
     return true;
   };
 
@@ -1454,6 +1468,16 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
     if (propsRef.current.readOnly) {
       drag.current = { type: 'pan', sx: p.x, sy: p.y, cx: cam.current.x, cy: cam.current.y, button: ev.button, moved: false };
       return;
+    }
+
+    if (tool.mode === 'select' && ev.shiftKey && !ev.ctrlKey && !ev.metaKey && hit && hit.type !== 'train') {
+      const target = grabbed(hit, p.x, p.y);
+      if (target && ev.button === 2 && propsRef.current.onCopySettings) return propsRef.current.onCopySettings(target.id);
+      if (target && ev.button === 0 && propsRef.current.onPasteSettings) {
+        // dragging on pastes onto each entity passed over
+        drag.current = { type: 'settings', done: new Set([target.id]) };
+        return propsRef.current.onPasteSettings(target.id);
+      }
     }
 
     if (ev.button === 0 && ev.shiftKey && tool.mode === 'select' && !hit) {
@@ -1517,7 +1541,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
           wireStart.current = hit.hit;
         }
       } else {
-        wireStart.current = null;
+        // moving the view keeps the wire in hand
         drag.current = { type: 'pan', sx: p.x, sy: p.y, cx: cam.current.x, cy: cam.current.y, button: 0, moved: false };
       }
       return;
@@ -1544,7 +1568,13 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
       return;
     }
 
-    // select tool
+    // select tool: a click on a pin takes the wire of its colour in hand
+    if (hit?.type === 'pin' && !ev.shiftKey && !ev.ctrlKey && !ev.metaKey && propsRef.current.onStartWire) {
+      startWith.current = hit.hit;
+      wireStart.current = hit.hit;
+      propsRef.current.onStartWire(hit.hit.pin.color);
+      return;
+    }
     const ent = grabbed(hit, p.x, p.y);
     const sel = propsRef.current.selection;
     if (ent && (ev.ctrlKey || ev.metaKey)) {
@@ -1593,6 +1623,14 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
     }
     if (d?.type === 'mini') {
       panToMini(p.x, p.y);
+      return;
+    }
+    if (d?.type === 'settings') {
+      const target = entityAt(p.x, p.y);
+      if (target && !d.done.has(target.id)) {
+        d.done.add(target.id);
+        propsRef.current.onPasteSettings?.(target.id);
+      }
       return;
     }
     if (d?.type === 'locked') {
@@ -1698,17 +1736,14 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
       return;
     }
     if (d?.type === 'pan' && d.button === 2 && !d.moved) {
-      // right click: remove wire / entity (like mining in Factorio), or cancel the current action
-      if (wireStart.current) {
+      // right click puts away what is in hand; with nothing in hand it opens a menu, or removes a wire
+      if (tool.mode !== 'select') {
         wireStart.current = null;
-        return;
-      }
-      if (tool.mode !== 'select' && tool.mode !== 'cutter') {
         propsRef.current.onToolDone?.();
         return;
       }
       const hit = hitTest(p.x, p.y);
-      if (hit?.type === 'pin' && tool.mode === 'select' && !propsRef.current.readOnly) {
+      if (hit?.type === 'pin' && !propsRef.current.readOnly) {
         propsRef.current.onPinMenu?.(hit.hit.entity.id, hit.hit.pin.connectorId, ev.clientX, ev.clientY);
         return;
       }
@@ -1717,13 +1752,8 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
         onBeforeChange();
         world.removeWire(hit.wire.id);
         onChange();
-      } else if (hit?.type === 'entity' && hit.entity.locked) {
-        propsRef.current.onLocked?.();
       } else if (hit?.type === 'entity') {
-        onBeforeChange();
-        world.removeEntity(hit.entity.id);
-        if (propsRef.current.selectedId === hit.entity.id) propsRef.current.onSelect(null);
-        onChange();
+        propsRef.current.onEntityMenu?.(hit.entity.id, ev.clientX, ev.clientY);
       }
       return;
     }
@@ -1744,7 +1774,8 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
   };
 
   const onDoubleClick = (ev: React.MouseEvent) => {
-    if (propsRef.current.readOnly) return;
+    // with something in hand a second click is part of using it
+    if (propsRef.current.readOnly || propsRef.current.tool.mode !== 'select' || ev.shiftKey) return;
     const p = pointer(ev);
     const hit = hitTest(p.x, p.y);
     if (hit?.type === 'train') {
@@ -1755,9 +1786,10 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
     if (ent) propsRef.current.onEdit(ent.id);
   };
 
-  // cancel pending wire when the tool changes
+  // cancel pending wire when the tool changes, but for the one the tool was taken up with
   useEffect(() => {
-    wireStart.current = null;
+    wireStart.current = props.tool.mode === 'wire' && startWith.current?.pin.color === props.tool.color ? startWith.current : null;
+    startWith.current = null;
   }, [props.tool]);
 
   // build the paste ghost when entering paste mode
@@ -1766,7 +1798,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
   }, [props.tool, props.clip]);
 
   const cursor =
-    props.tool.mode === 'place' || props.tool.mode === 'paste' ? 'copy' : props.tool.mode === 'wire' || props.tool.mode === 'pick' ? 'crosshair' : props.tool.mode === 'cutter' ? 'not-allowed' : hover?.type === 'train' ? 'pointer' : hover?.type === 'entity' ? (props.readOnly ? 'default' : 'move') : hover?.type === 'wire' && props.onSelectWire ? 'pointer' : hover?.type === 'wire' && overEntity ? 'move' : 'default';
+    props.tool.mode === 'place' || props.tool.mode === 'paste' ? 'copy' : props.tool.mode === 'wire' || props.tool.mode === 'pick' ? 'crosshair' : props.tool.mode === 'cutter' ? 'not-allowed' : hover?.type === 'pin' && !props.readOnly ? 'crosshair' : hover?.type === 'train' ? 'pointer' : hover?.type === 'entity' ? (props.readOnly ? 'default' : 'move') : hover?.type === 'wire' && props.onSelectWire ? 'pointer' : hover?.type === 'wire' && overEntity ? 'move' : 'default';
 
   return (
     <div ref={containerRef} className="relative w-full h-full overflow-hidden" onContextMenu={(e) => e.preventDefault()}>
@@ -1780,6 +1812,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
         onMouseLeave={() => {
           mouse.current.inside = false;
           drag.current = null;
+          if (props.hovered) props.hovered.current = null;
           updateHover(null);
         }}
         onWheel={onWheel}
@@ -1853,7 +1886,7 @@ const HoverTip: React.FC<{ hover: NonNullable<Hover>; world: SimulationWorld; x:
       <div className="absolute pointer-events-none z-20 bg-zinc-900/95 border border-zinc-700 rounded px-2 py-1 text-[11px] text-zinc-200 shadow-xl max-w-xs" style={{ left: Math.min(x + 14, w - 260), top: y + 14 }}>
         <div className="font-semibold">{title}</div>
         {summary && <div className="font-mono text-zinc-400">{summary}</div>}
-        {!readOnly && <div className="text-zinc-500 text-[10px] mt-0.5">double-click to configure{e.locked ? ' · locked fixture' : ' · right-click to remove'}</div>}
+        {!readOnly && <div className="text-zinc-500 text-[10px] mt-0.5">double-click to configure{e.locked ? ' · locked fixture' : ' · right-click for more'}</div>}
       </div>
     );
   }

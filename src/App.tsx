@@ -10,6 +10,7 @@ import { TestBenchPanel, addStimulus, addCheck, applyPick } from './ui/component
 import { pinPosition } from './core/geometry.js';
 import { WaveformOscilloscope } from './debugger/waveform-oscilloscope.js';
 import { PinMenu } from './ui/components/PinMenu.js';
+import { Settings, copySettings, pasteSettings, takesSettings } from './core/engine/settings-clipboard.js';
 import { WireInspector } from './ui/components/WireInspector.js';
 import { prettyName } from './renderer/circuit-canvas.js';
 import { pins } from './core/geometry.js';
@@ -35,7 +36,18 @@ import { EXAMPLES, loadExample } from './minigame/examples.js';
 import { TrainsPanel } from './ui/components/TrainsPanel.js';
 import { Pacer } from './core/pacer.js';
 import { activeCase, caseLength, checkProgress } from './core/engine/test-bench.js';
+import { checkWords, pieceName } from './ui/components/challenge-words.js';
 import { TestRunBar } from './ui/components/TestRunBar.js';
+import { ChallengeEditor } from './ui/components/ChallengeEditor.js';
+import {
+  CHALLENGE_PREFIX, StoredChallenge, challengeLink, deleteChallenge, editableBoard, listChallenges, parseChallenge, putChallenge, receiveChallenge,
+  restoreFixtures, setupChallenge
+} from './core/challenge.js';
+import { PUZZLE_LEVELS, LevelRun, recordLevel } from './minigame/puzzle-definitions.js';
+import { Script } from './core/engine/script.js';
+import { signalDisplay } from './core/types/signal-catalog.js';
+import { descriptionBody, setDescription } from './core/entities/base-entity.js';
+import { downloadText } from './ui/download.js';
 import { SignalID, signalKey } from './core/types/signal.js';
 import { Direction } from './core/entities/base-entity.js';
 import {
@@ -65,6 +77,13 @@ export const App: React.FC = () => {
   const rerender = useCallback(() => setFrame((f) => f + 1), []);
   const [playing, setPlaying] = useState(false);
   const [tps, setTps] = useState(60);
+  /** A challenge's test being shown on the board. */
+  const [shown, setShown] = useState<{ script: Script; revision: number; caseIndex?: number; level?: LevelRun; end: number } | null>(null);
+  /** The challenge editor, open on a new one or on one kept here. */
+  const [challengeEditor, setChallengeEditor] = useState<{ existing?: StoredChallenge } | null>(null);
+  const [mine, setMine] = useState<StoredChallenge[]>([]);
+  /** The challenge last saved or opened for editing, which the editor offers to update. */
+  const editedChallenge = useRef<string | null>(null);
   /** The test being stepped through on the board, and whether its stimuli were live before. */
   const [testRun, setTestRun] = useState<{ caseId: string; wasLive: boolean } | null>(null);
   /** Set while the board cannot keep up with `tps`. */
@@ -76,6 +95,11 @@ export const App: React.FC = () => {
   const [selection, setSelection] = useState<number[]>([]);
   /** The wire whose network the Inspector shows, in place of an entity. */
   const [wireId, setWireId] = useState<string | null>(null);
+  const [entityMenu, setEntityMenu] = useState<{ entityId: number; x: number; y: number } | null>(null);
+  /** The settings last copied from an entity. */
+  const settings = useRef<Settings | null>(null);
+  /** The entity under the pointer on the board. */
+  const hoveredId = useRef<number | null>(null);
   const [pinMenu, setPinMenu] = useState<{ entityId: number; connectorId: number; x: number; y: number } | null>(null);
   const [clip, setClip] = useState<Clip | null>(null);
   const setSelectedId = (id: number | null) => {
@@ -181,6 +205,8 @@ export const App: React.FC = () => {
   );
   /** Before another circuit takes the board: it is no longer the save it was. */
   const pushBoardUndo = () => {
+    // another board takes this one's place: it is no longer the one a challenge was made on
+    editedChallenge.current = null;
     pushUndo(true);
     setBoardName(undefined);
   };
@@ -330,6 +356,7 @@ export const App: React.FC = () => {
     const pacer = new Pacer();
     // playing a stepped test stops at its end; played on from there it is the plain simulation
     const stopAt = () => {
+      if (shown && world.script === shown.script) return shown.end;
       const tc = testRun && activeCase(world.bench);
       return tc ? caseLength(tc) : Infinity;
     };
@@ -355,7 +382,7 @@ export const App: React.FC = () => {
       cancelAnimationFrame(raf);
       setReached(undefined);
     };
-  }, [playing, tps, testRun, world, rerender]);
+  }, [playing, tps, testRun, shown, world, rerender]);
 
   const step = (n = 1) => {
     setPlaying(false);
@@ -447,6 +474,54 @@ export const App: React.FC = () => {
     rotateGroup(ents, ccw);
     changed();
   };
+  const takeSettings = (id: number) => {
+    const e = world.getEntity(id);
+    if (!e) return;
+    settings.current = copySettings(e);
+    showToast(`Copied the settings of ${prettyName(e)}: Shift+click another to paste them`);
+  };
+  const giveSettings = (id: number) => {
+    const e = world.getEntity(id);
+    if (!e) return;
+    if (!settings.current) return showToast('No settings copied yet: Shift+right click an entity first', 'warn');
+    if (e.locked) return lockedNotice();
+    if (!takesSettings(settings.current, e)) return showToast(`The settings of a ${settings.current.name.replace(/-/g, ' ')} do not fit ${prettyName(e)}`, 'warn');
+    pushUndo();
+    pasteSettings(world, settings.current, id);
+    changed();
+    showToast(`Pasted the settings onto ${prettyName(e)}`);
+  };
+  const entityMenuItems = () => {
+    const e = world.getEntity(entityMenu!.entityId);
+    if (!e) return null;
+    const id = e.id;
+    // one of several selected stands for all of them
+    const group = selection.length > 1 && selection.includes(id);
+    const copy = (cut: boolean) => {
+      const c = copySelection(world, group ? selection : [id]);
+      if (!c) return;
+      setClip(c);
+      navigator.clipboard?.writeText(clipToString(c)).catch(() => {});
+      showToast(`Copied (also as a Factorio blueprint string)`);
+      if (!cut) return;
+      if (group) removeSelection();
+      else remove(id);
+    };
+    return {
+      title: group ? `${selection.length} entities` : prettyName(e),
+      items: [
+        ...(group ? [] : [{ label: 'Configure', hint: 'E', run: () => openEditor(id) }]),
+        ...(!e.locked && (group || e.rotatable) ? [{ label: 'Rotate', hint: 'R', run: () => (group ? rotateSelection(false) : rotate(id)) }] : []),
+        ...(group ? [] : [{ label: 'Copy settings', hint: 'Shift+right click', run: () => takeSettings(id) }]),
+        ...(!group && !e.locked && settings.current && takesSettings(settings.current, e) ? [{ label: 'Paste settings', hint: 'Shift+click', run: () => giveSettings(id) }] : []),
+        { label: 'Copy', hint: 'Ctrl+C', run: () => copy(false) },
+        ...(e.locked && !group ? [] : [
+          { label: 'Cut', hint: 'Ctrl+X', run: () => copy(true) },
+          { label: 'Delete', hint: 'Del', run: () => (group ? removeSelection() : remove(id)) }
+        ])
+      ]
+    };
+  };
   const openEditor = (id: number) => {
     editSnapshot.current = snap();
     setEditingId(id);
@@ -479,7 +554,7 @@ export const App: React.FC = () => {
   };
   // ---------------------------------------------------------------- stepping through a test
   /** The case being stepped through, as long as the board still runs it. */
-  const stepped = testRun && !world.live && world.bench.live && world.bench.activeCaseId === testRun.caseId ? activeCase(world.bench) : undefined;
+  const stepped = testRun && !world.script && !world.live && world.bench.live && world.bench.activeCaseId === testRun.caseId ? activeCase(world.bench) : undefined;
   const progress = stepped ? checkProgress(world, stepped) : [];
   // another case chosen, stimuli switched off, another board or the live view: the stepping is over
   useEffect(() => {
@@ -568,6 +643,7 @@ export const App: React.FC = () => {
     const wasLive = stepped ? testRun!.wasLive : world.bench.live;
     stopWatching();
     setPlaying(false);
+    world.endScript();
     world.bench.activeCaseId = caseId;
     world.bench.live = true;
     world.resetSimulation();
@@ -582,6 +658,200 @@ export const App: React.FC = () => {
     setTestRun(null);
     rerender();
   };
+  // ---------------------------------------------------------------- challenges
+  const showing = shown && world.script === shown.script && !world.live ? shown : null;
+  /** Shows a test of the challenge on the board, run from tick 0 and stopped at `tick`. */
+  const showTest = (caseIndex: number | undefined, tick: number) => {
+    stopWatching();
+    stopStepping();
+    setPlaying(false);
+    world.endScript();
+    const def = world.challengeDef;
+    let next: Omit<NonNullable<typeof shown>, 'revision'>;
+    if (def && caseIndex !== undefined) {
+      // tried on a copy first, so that nothing is added to undo when the fixtures are as they should be
+      if (restoreFixtures(world.clone(), def)) {
+        pushUndo();
+        restoreFixtures(world, def);
+        showToast('The fixtures were set back to what the challenge has them (Ctrl+Z goes back)');
+      }
+      const testCase = def.cases[caseIndex];
+      next = { script: { testCase }, caseIndex, end: caseLength(testCase) };
+    } else {
+      const level = PUZZLE_LEVELS.find((l) => l.id === world.challenge);
+      if (!level) return;
+      const run = recordLevel(world, level);
+      next = { script: { drive: run.drive }, level: run, end: run.end };
+    }
+    world.startScript(next.script);
+    world.replayTo(Math.min(tick, next.end));
+    setShown({ ...next, revision: world.revision });
+    rerender();
+  };
+  const stopShowing = () => {
+    setPlaying(false);
+    world.endScript();
+    setShown(null);
+    rerender();
+  };
+  // an edit of the circuit during a shown test runs it again up to the same tick; another board ends it
+  useEffect(() => {
+    if (!shown) return;
+    if (world.script !== shown.script) return setShown(null);
+    if (world.revision === shown.revision || world.live) return;
+    const tick = world.currentTick;
+    // a level's test is recorded again: what it finds depends on the circuit
+    let { script, level, end } = shown;
+    if (level) {
+      const found = PUZZLE_LEVELS.find((l) => l.id === world.challenge);
+      if (!found) return stopShowing();
+      world.endScript();
+      level = recordLevel(world, found);
+      script = { drive: level.drive };
+      end = level.end;
+    }
+    world.startScript(script);
+    world.replayTo(Math.min(tick, end));
+    setShown({ ...shown, script, level, end, revision: world.revision });
+    rerender();
+  });
+
+  const refreshChallenges = () => setMine(listChallenges(store));
+  useEffect(refreshChallenges, []);
+  const shareChallenge = (c: StoredChallenge) => {
+    let url: string;
+    try {
+      url = challengeLink(`${window.location.origin}${window.location.pathname}`, c.def);
+    } catch (e) {
+      return showToast(`${(e as Error).message} Download it as a file instead.`, 'warn');
+    }
+    navigator.clipboard?.writeText(url).then(
+      () => showToast(`Link to “${c.def.title}” copied: it holds its pieces and tests, not your solution`),
+      () => showToast('Could not access the clipboard: download it as a file instead', 'warn')
+    );
+  };
+  const saveChallenge = (c: StoredChallenge, copyLink: boolean): string | undefined => {
+    try {
+      putChallenge(store, c);
+    } catch {
+      return 'Could not save: browser storage is full or blocked.';
+    }
+    editedChallenge.current = c.def.id;
+    refreshChallenges();
+    setChallengeEditor(null);
+    openTab('challenges');
+    if (copyLink) shareChallenge(c);
+    else showToast(`Challenge “${c.def.title}” saved under Challenges`);
+  };
+  /** The editor on the board on screen: a new challenge, or the one this board was last saved or opened as. */
+  const newChallenge = (update = false) => {
+    stopShowing();
+    const existing = update ? listChallenges(store).find((c) => c.def.id === editedChallenge.current) : undefined;
+    setChallengeEditor({ existing });
+  };
+  const editChallenge = (c: StoredChallenge) => {
+    if (world.entities.size > 0 && !confirm(`Edit “${c.def.title}”? The current board will be replaced (Ctrl+Z restores it).`)) return;
+    stopShowing();
+    loadBoard(c.solution ?? editableBoard(c.def));
+    editedChallenge.current = c.def.id;
+    setChallengeEditor({ existing: c });
+  };
+  const importChallenge = (text: string): string | undefined => {
+    try {
+      const def = receiveChallenge(store, parseChallenge(text), Date.now());
+      refreshChallenges();
+      showToast(`“${def.title}” added under Challenges`);
+    } catch (e) {
+      return (e as Error).message;
+    }
+  };
+  /** A challenge link was opened: keep it, and play it unless the board is worth asking about. */
+  const openChallengeLink = (hash: string) => {
+    try {
+      const def = receiveChallenge(store, parseChallenge(hash), Date.now());
+      refreshChallenges();
+      openTab('challenges');
+      if (world.entities.size > 0 && !confirm(`Play the challenge “${def.title}”? The current board will be replaced (Ctrl+Z restores it). It is kept under Challenges either way.`)) return;
+      pushBoardUndo();
+      stopShowing();
+      setupChallenge(world, def);
+      setProbes([]);
+      setSelectedId(null);
+      setBoardName(undefined);
+      setFocusReq((f) => f + 1);
+      rerender();
+    } catch (e) {
+      showToast((e as Error).message, 'warn');
+    }
+  };
+  const takeLink = () => {
+    if (!window.location.hash.startsWith(CHALLENGE_PREFIX)) return;
+    const hash = window.location.hash;
+    forgetLink();
+    openChallengeLink(hash);
+  };
+  useEffect(takeLink, []);
+  useEffect(() => {
+    window.addEventListener('hashchange', takeLink);
+    return () => window.removeEventListener('hashchange', takeLink);
+  });
+  const challengeBar = () => {
+    if (!showing) return null;
+    const tick = world.currentTick;
+    const { level, caseIndex, end } = showing;
+    const testCase = showing.script.testCase;
+    const common = {
+      world,
+      playing,
+      end,
+      onPoint: setPointed,
+      onRestart: () => showTest(caseIndex, 0),
+      onBack: stepBack,
+      onStep: () => step(1),
+      onPlay: () => setPlaying(!playing),
+      onToEnd: () => step(Math.max(0, end - world.currentTick)),
+      onStop: stopShowing
+    };
+    const checkTicks = level ? level.report.log.map((l) => l.tick) : testCase!.checks.map((c) => c.from);
+    const onNextCheck = () => step(Math.max(0, Math.min(end, ...checkTicks.filter((t) => t > tick)) - tick));
+    if (!level) {
+      const progress = checkProgress(world, testCase!);
+      const failed = progress.find((p) => p.state === 'failed');
+      const check = failed && testCase!.checks.find((c) => c.id === failed.checkId);
+      return (
+        <TestRunBar
+          {...common}
+          name={testCase!.name}
+          testCase={testCase}
+          progress={progress}
+          onNextCheck={onNextCheck}
+          note={check && { ok: false, text: `At tick ${failed!.failTick} got ${failed!.actual}, expected ${checkWords(world, check)}` }}
+        />
+      );
+    }
+    const progress = level.report.log.map((l, i) => ({
+      checkId: `${i}`,
+      state: l.tick > tick ? ('pending' as const) : l.ok ? ('passed' as const) : ('failed' as const),
+      evaluated: l.tick > tick ? 0 : 1
+    }));
+    const set = new Map(level.changes.filter((c) => c.tick < tick).map((c) => [c.id, c]));
+    const lines = Array.from(set.values(), (c) => {
+      const values = (c.filters ?? c.items ?? []).map(([signal, count]) => `${signalDisplay(signal).label} = ${count}`).join(', ');
+      return `${pieceName(world, c.id)}: ${values || 'empty'}`;
+    });
+    const last = level.report.log.filter((l) => l.tick <= tick).pop();
+    return (
+      <TestRunBar
+        {...common}
+        name={PUZZLE_LEVELS.find((l) => l.id === world.challenge)?.title ?? 'Challenge test'}
+        lines={lines}
+        progress={progress}
+        onNextCheck={onNextCheck}
+        note={last && { ok: last.ok, text: `Tick ${last.tick}: ${last.text}` }}
+      />
+    );
+  };
+
   const clearBoard = () => {
     if (!confirm('Remove every entity from the board? (Ctrl+Z restores it)')) return;
     pushBoardUndo();
@@ -763,7 +1033,7 @@ export const App: React.FC = () => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 's') {
         e.preventDefault(); // not the browser's "save page"
-        if (editingId !== null || bpOpen || boardsOpen || workbenchOpen) return;
+        if (editingId !== null || bpOpen || boardsOpen || workbenchOpen || challengeEditor) return;
         const known = boardName !== undefined && listSaves(store).some((s) => s.name === boardName);
         const problem = known ? saveBoard(boardName) : undefined;
         if (!known) setBoardsOpen(true);
@@ -772,7 +1042,7 @@ export const App: React.FC = () => {
       }
       const t = e.target as HTMLElement;
       if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
-      if (editingId !== null || bpOpen || boardsOpen || workbenchOpen) return;
+      if (editingId !== null || bpOpen || boardsOpen || workbenchOpen || challengeEditor) return;
       const k = e.key;
       if ((e.ctrlKey || e.metaKey) && k.toLowerCase() === 'z') {
         e.preventDefault();
@@ -791,12 +1061,24 @@ export const App: React.FC = () => {
         else if (lk === 'a') { e.preventDefault(); selectMany(Array.from(world.entities.keys())); }
         return;
       }
+      // the game's own keys for taking a wire in hand
+      if (e.altKey && !e.ctrlKey && !e.metaKey && (e.code === 'KeyR' || e.code === 'KeyG')) {
+        e.preventDefault();
+        setTool({ mode: 'wire', color: e.code === 'KeyR' ? 'red' : 'green' });
+        return;
+      }
       if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const under = hoveredId.current === null ? undefined : world.getEntity(hoveredId.current);
       if (k === ' ') {
         e.preventDefault();
         setPlaying((p) => !p);
       } else if (k === '.' || k === 'ArrowRight') step(e.shiftKey ? 10 : 1);
       else if (k === ',' || k === 'ArrowLeft') stepBack();
+      else if ((k === 'q' || k === 'Q') && tool.mode === 'select' && under) {
+        // pipette: take one like the entity under the pointer, facing the same way
+        setPlaceDir(under.direction);
+        setTool({ mode: 'place', name: under.name });
+      }
       else if (k === 'Escape' || k === 'q' || k === 'Q') {
         if (tool.mode === 'select' && (selection.length || wireId)) setSelectedId(null);
         setTool({ mode: 'select' });
@@ -807,7 +1089,9 @@ export const App: React.FC = () => {
       else if (k === 'x' || k === 'X') setTool({ mode: 'cutter' });
       else if (k === 'r' || k === 'R') {
         if (tool.mode === 'place') setPlaceDir((d) => (d + (e.shiftKey ? 12 : 4)) % 16);
-        else if (selection.length > 1) rotateSelection(e.shiftKey);
+        else if (selection.length > 1 && (!under || selection.includes(under.id))) rotateSelection(e.shiftKey);
+        // as in the game, the entity under the pointer, else the selected one
+        else if (under) rotate(under.id, e.shiftKey);
         else if (selectedId !== null) rotate(selectedId, e.shiftKey);
       } else if (k === 'Delete' || k === 'Backspace') {
         if (selection.length > 1) removeSelection();
@@ -829,12 +1113,36 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('keydown', onKey);
   });
 
+  // Alt tapped by itself toggles alt mode, as in the game
+  const altAlone = useRef(false);
+  useEffect(() => {
+    const down = (e: KeyboardEvent) => (altAlone.current = e.key === 'Alt' && !e.ctrlKey && !e.metaKey && !e.shiftKey);
+    const up = (e: KeyboardEvent) => {
+      if (e.key !== 'Alt' || !altAlone.current) return;
+      altAlone.current = false;
+      if (editingId !== null || bpOpen || boardsOpen || workbenchOpen || challengeEditor) return;
+      e.preventDefault(); // not the browser's menu
+      setAltMode((a) => !a);
+    };
+    const away = () => (altAlone.current = false);
+    window.addEventListener('keydown', down);
+    window.addEventListener('keyup', up);
+    window.addEventListener('blur', away);
+    window.addEventListener('mousedown', away);
+    return () => {
+      window.removeEventListener('keydown', down);
+      window.removeEventListener('keyup', up);
+      window.removeEventListener('blur', away);
+      window.removeEventListener('mousedown', away);
+    };
+  });
+
   // Ctrl+V: a blueprint string from the system clipboard (e.g. copied in Factorio) or the board clipboard
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
       const t = e.target as HTMLElement;
       if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
-      if (editingId !== null || bpOpen || boardsOpen || workbenchOpen) return;
+      if (editingId !== null || bpOpen || boardsOpen || workbenchOpen || challengeEditor) return;
       const text = e.clipboardData?.getData('text') ?? '';
       let fromText: Clip | null = null;
       try {
@@ -977,10 +1285,10 @@ export const App: React.FC = () => {
           <ToolBtn active={tool.mode === 'select'} onClick={() => setTool({ mode: 'select' })} title="Select / move (V, Esc)">
             <MousePointer2 className="w-4 h-4" />
           </ToolBtn>
-          <ToolBtn active={tool.mode === 'wire' && tool.color === 'red'} onClick={() => setTool({ mode: 'wire', color: 'red' })} title="Red wire (1) — click two terminals">
+          <ToolBtn active={tool.mode === 'wire' && tool.color === 'red'} onClick={() => setTool({ mode: 'wire', color: 'red' })} title="Red wire (1 or Alt+R) — click pin after pin">
             <span className="w-4 h-1.5 rounded-full bg-red-500 rotate-[-30deg]" />
           </ToolBtn>
-          <ToolBtn active={tool.mode === 'wire' && tool.color === 'green'} onClick={() => setTool({ mode: 'wire', color: 'green' })} title="Green wire (2) — click two terminals">
+          <ToolBtn active={tool.mode === 'wire' && tool.color === 'green'} onClick={() => setTool({ mode: 'wire', color: 'green' })} title="Green wire (2 or Alt+G) — click pin after pin">
             <span className="w-4 h-1.5 rounded-full bg-emerald-500 rotate-[-30deg]" />
           </ToolBtn>
           <ToolBtn active={tool.mode === 'cutter'} onClick={() => setTool({ mode: 'cutter' })} title="Wire cutter (X) — click a wire or terminal">
@@ -1041,6 +1349,11 @@ export const App: React.FC = () => {
               onSelectWire={openWire}
               selectedWireId={wireId}
               onPinMenu={(entityId, connectorId, x, y) => setPinMenu({ entityId, connectorId, x, y })}
+              onStartWire={(color) => setTool({ mode: 'wire', color })}
+              onEntityMenu={(entityId, x, y) => setEntityMenu({ entityId, x, y })}
+              onCopySettings={takeSettings}
+              onPasteSettings={giveSettings}
+              hovered={hoveredId}
               onEdit={openEditor}
               onBeforeChange={pushUndo}
               onChange={changed}
@@ -1065,10 +1378,13 @@ export const App: React.FC = () => {
             )}
             <ChallengeBanner world={world} onOpen={() => openTab('challenges')} onLeave={leaveChallenge} />
             <LongWireNotice world={world} onShow={selectMany} />
+            {challengeBar()}
             {stepped && (
               <TestRunBar
                 onPoint={setPointed}
                 world={world}
+                name={stepped.name}
+                end={caseLength(stepped)}
                 testCase={stepped}
                 progress={progress}
                 playing={playing}
@@ -1082,9 +1398,9 @@ export const App: React.FC = () => {
             )}
             <NoticeList notices={notices} onDismiss={(n) => setNotices((all) => all.filter((x) => x !== n))} />
             <div className="absolute top-2 left-2 text-[11px] text-zinc-400 bg-zinc-900/85 border border-zinc-800 rounded px-2 py-1 pointer-events-none">
-              {tool.mode === 'select' && (selection.length > 1 ? `${selection.length} selected · drag to move · R rotates · Ctrl+C / X copy / cut · Del removes · Esc clears` : 'Drag to move · Shift+drag box-selects · Ctrl+click adds · Ctrl+C/V copy & paste · double-click configures · right-click removes')}
+              {tool.mode === 'select' && (selection.length > 1 ? `${selection.length} selected · drag to move · R rotates · Ctrl+C / X copy / cut · Del removes · Esc clears` : 'Drag to move · click a pin to wire · double-click configures · right-click for more · Shift+right / Shift+left click copy / paste settings')}
               {tool.mode === 'paste' && 'Click to paste (repeat as often as you like) · right-click / Esc to stop'}
-              {tool.mode === 'wire' && `${tool.color} wire: click a terminal, then another (again on an existing pair removes it) · right-click to cancel`}
+              {tool.mode === 'wire' && `${tool.color} wire: click a pin, then the next, and so on (an existing pair is removed) · right-click puts it away`}
               {tool.mode === 'cutter' && 'Click a wire to cut it, or a terminal to cut all its wires'}
               {tool.mode === 'place' && `Click to place ${PALETTE.find((p) => p.name === tool.name)?.label ?? catalogEntry(tool.name)?.label ?? tool.name} · R rotates · right-click / Esc to stop`}
             </div>
@@ -1221,11 +1537,26 @@ export const App: React.FC = () => {
                 onPick={(request) => setTool(request ? { mode: 'pick', request } : { mode: 'select' })}
                 picking={tool.mode === 'pick' ? tool.request : null}
                 onNotice={(text) => showToast(text, 'warn')}
+                onMakeChallenge={() => newChallenge(true)}
+                updates={mine.find((c) => c.def.id === editedChallenge.current)?.def.title}
               />
             ) : (
               <MinigamePanel
                 world={world}
                 activeLevel={world.challenge ?? null}
+                onStep={showTest}
+                stepping={showing ? { caseIndex: showing.caseIndex } : undefined}
+                mine={mine}
+                onNew={() => newChallenge()}
+                onEditChallenge={editChallenge}
+                onShare={shareChallenge}
+                onDownload={(c) => downloadText(`${c.def.title.replace(/[^\w-]+/g, '-') || 'challenge'}.cnsim-challenge.json`, JSON.stringify(c.def, null, 1), 'application/json')}
+                onDelete={(c) => {
+                  if (!confirm(`Delete the challenge “${c.def.title}”${c.solution ? ' and your solution of it' : ''}? This cannot be undone.`)) return;
+                  deleteChallenge(store, c.def.id);
+                  refreshChallenges();
+                }}
+                onImport={importChallenge}
                 onBeforeChange={pushBoardUndo}
                 onLevelLoaded={() => {
                   setPlaying(false);
@@ -1244,6 +1575,10 @@ export const App: React.FC = () => {
       {(() => {
         const menu = pinMenu && pinMenuItems();
         return menu && <PinMenu x={pinMenu.x} y={pinMenu.y} title={menu.title} items={menu.items} onClose={() => setPinMenu(null)} />;
+      })()}
+      {(() => {
+        const menu = entityMenu && entityMenuItems();
+        return menu && <PinMenu x={entityMenu.x} y={entityMenu.y} title={menu.title} items={menu.items} onClose={() => setEntityMenu(null)} />;
       })()}
       <BlueprintWorkbench
         isOpen={workbenchOpen}
@@ -1286,6 +1621,25 @@ export const App: React.FC = () => {
           rerender();
         }}
       />
+      {challengeEditor && (
+        <ChallengeEditor
+          world={world}
+          existing={challengeEditor.existing}
+          onClose={() => setChallengeEditor(null)}
+          onSave={saveChallenge}
+          onLabel={(labels) => {
+            const renamed = Array.from(labels).flatMap(([id, label]) => {
+              const e = world.getEntity(id);
+              return e && label.trim() !== (e.customName?.split('\n')[0] ?? '') ? [{ e, label: label.trim() }] : [];
+            });
+            if (!renamed.length) return;
+            pushUndo();
+            for (const { e, label } of renamed) setDescription(e, label, descriptionBody(e));
+            world.revision++;
+            rerender();
+          }}
+        />
+      )}
       {boardsOpen && (
         <BoardsModal store={store} currentName={boardName} current={currentBoard} onSave={saveBoard} onLoad={loadBoard} onClose={() => setBoardsOpen(false)} />
       )}
@@ -1317,22 +1671,25 @@ const HelpOverlay: React.FC<{ onClose: () => void }> = ({ onClose }) => {
     ['Space', 'Run / pause'],
     ['. or →  (Shift: ×10)', 'Step forward'],
     [', or ←', 'Step backward (time travel)'],
-    ['1 / 2', 'Red / green wire tool'],
+    ['Click a pin · 1 / 2 · Alt+R / Alt+G', 'Wire in hand: click pin after pin; right-click puts it away'],
     ['X', 'Wire cutter'],
     ['3 – 0', 'Place combinators, lamp, display, chest, pole'],
-    ['R / Shift+R', 'Rotate selection or placement'],
+    ['R / Shift+R', 'Rotate what is under the pointer, the selection or the placement'],
+    ['Shift+right click / Shift+click', 'Copy / paste the settings of an entity'],
+    ['Q', 'Pipette: take the entity under the pointer; otherwise empty the hand'],
     ['E / Enter / double-click', 'Configure selected entity'],
     ['Click a wire', 'See its whole network and what it joins'],
     ['Right-click a pin', 'Inspect it, plot it, inject a stimulus or add a check'],
-    ['Del / right-click', 'Remove entity (right-click a wire removes it)'],
-    ['Tab', 'Toggle alt mode (settings & outputs on the board)'],
+    ['Right-click an entity', 'Menu: configure, rotate, copy, delete…'],
+    ['Del · right-click a wire', 'Remove the selection · the wire'],
+    ['Alt or Tab', 'Toggle alt mode (settings & outputs on the board)'],
     ['W', 'Cycle wire display: all / dimmed / focus on selection'],
     ['F', 'Fit view to circuit'],
     ['Ctrl+Z / Ctrl+Shift+Z', 'Undo / redo'],
     ['Ctrl+S', 'Save the board under its name'],
     ['Shift+drag · Ctrl+click · Ctrl+A', 'Box select · toggle · select all'],
     ['Ctrl+C / X / V', 'Copy / cut / paste (also blueprint strings from Factorio)'],
-    ['Esc / Q', 'Back to select tool'],
+    ['Esc / Q / right-click', 'Back to select tool'],
     ['Wheel / drag empty / middle drag', 'Zoom / pan']
   ];
   return (

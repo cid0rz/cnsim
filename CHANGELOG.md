@@ -7,6 +7,8 @@ What changed in the app, newest first. The Factorio mod has its own, in
 ## Unreleased
 
 ### Added
+- A challenge's test can be watched on the board tick by tick, built-in levels too: the fixtures and signals change as the test goes, with each verdict as it is reached.
+- Challenges of your own, made from test bench cases: others get the pieces the tests use, and the tests. Edit them, share them as a link or a file, and import other people's.
 - **Blueprint workbench** (toolbar): opens a blueprint or book from text, a file, the board, a selection or the game, lists what it takes to build, and makes an order: a constant combinator with the amounts, with copies, exclusions, stock to subtract and the wagons and trains it fills.
 - The workbench edits blueprints: replace entities, tiles, modules, recipes, signals or quality everywhere, remove parts, change names, descriptions and icons, rearrange books, edit the JSON, and see the layout with each item's places. Undo and redo.
 - The workbench's layout is a board like the main one: wires shown by colour, select, move, rotate, add, wire and configure entities, and click a wire for its network. The contents list sits beside every tab.
@@ -16,12 +18,16 @@ What changed in the app, newest first. The Factorio mod has its own, in
 - Click a wire to see its network and what it joins; right-click a pin to inspect it, plot it, inject a stimulus or add a check.
 
 ### Changed
+- Clicking a pin takes its wire in hand, and the wire goes on from pin to pin until you right-click.
+- Right-clicking an entity opens a menu instead of removing it.
+- Controls follow the game: Shift+right-click and Shift+click copy and paste settings, Q is the pipette, R rotates what is under the pointer, a tap of Alt toggles alt mode, Alt+R and Alt+G take a wire.
 - New probes take the colour least in use.
 - A signal keeps its line once it has appeared, in the analyzer's whole-pin probes and under the pins in the inspector, where each list folds and scrolls.
 - A trace made from another goes just below it, and a breakpoint's value is always within the trace's scale.
 - Rails, stops and trains dragged on the board move in steps of 2 tiles, as in the game.
 
 ### Fixed
+- A level's verdict no longer counts stimuli switched on in the test bench.
 - Rotating a 2×1 entity (a combinator) keeps it on the tile grid, and four turns bring it back.
 
 ## 0.8.0 - 2026-12-02

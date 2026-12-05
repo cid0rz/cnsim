@@ -12,6 +12,8 @@ import { CircuitCanvas, Tool } from '../../../renderer/circuit-canvas.js';
 import { EntityConfigModal } from '../EntityConfigModal.js';
 import { EntityPalette } from '../EntityPalette.js';
 import { WireInspector } from '../WireInspector.js';
+import { PinMenu } from '../PinMenu.js';
+import { Settings, copySettings, pasteSettings, takesSettings } from '../../../core/engine/settings-clipboard.js';
 import { labelOf } from './BlueprintBoard.js';
 import { Button, field } from './shared.js';
 
@@ -50,6 +52,9 @@ export const LayoutTab: React.FC<Props> = ({ bp, layout, highlight, highlightTil
   const [fits, setFits] = useState(0);
   const [note, setNote] = useState<string>();
   const [to, setTo] = useState('');
+  const [menu, setMenu] = useState<{ id: number; x: number; y: number } | null>(null);
+  const settings = useRef<Settings | null>(null);
+  const hoveredId = useRef<number | null>(null);
 
   useEffect(() => {
     setSelection([]);
@@ -101,6 +106,45 @@ export const LayoutTab: React.FC<Props> = ({ bp, layout, highlight, highlightTil
     setEditingId(id);
   };
 
+  const takeSettings = (id: number) => {
+    const e = world.getEntity(id);
+    if (!e) return;
+    settings.current = copySettings(e);
+    setNote(`Copied the settings of ${labelOf(e.name)}: Shift+click another to paste them.`);
+  };
+  const giveSettings = (id: number) => {
+    const e = world.getEntity(id);
+    if (!e) return;
+    if (!settings.current) return setNote('No settings copied yet: Shift+right click an entity first.');
+    if (!takesSettings(settings.current, e)) return setNote(`Those settings do not fit ${labelOf(e.name)}.`);
+    pasteSettings(world, settings.current, id);
+    commit();
+  };
+  const menuItems = () => {
+    const e = world.getEntity(menu!.id);
+    if (!e) return null;
+    const id = e.id;
+    // one of several selected stands for all of them
+    const ids = chosen.size > 1 && chosen.has(id) ? chosen : new Set([id]);
+    return {
+      title: ids.size > 1 ? `${ids.size} entities` : labelOf(e.name),
+      items: [
+        ...(ids.size > 1 ? [] : [{ label: 'Configure', run: () => edit(id) }, { label: 'Copy settings', hint: 'Shift+right click', run: () => takeSettings(id) }]),
+        ...(ids.size === 1 && settings.current && takesSettings(settings.current, e) ? [{ label: 'Paste settings', hint: 'Shift+click', run: () => giveSettings(id) }] : []),
+        { label: 'Rotate', hint: 'R', run: () => onChange(rotateEntities(bp, ids)) },
+        {
+          label: 'Delete',
+          hint: 'Del',
+          run: () => {
+            onChange(keepEntities(bp, (x) => !ids.has(x.entity_number)), `Removed ${ids.size} entit${ids.size === 1 ? 'y' : 'ies'}.`);
+            pick([]);
+          }
+        }
+      ]
+    };
+  };
+  const shownMenu = menu && menuItems();
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (editingId !== null || /^(INPUT|TEXTAREA|SELECT)$/.test((e.target as HTMLElement).tagName)) return;
@@ -109,6 +153,16 @@ export const LayoutTab: React.FC<Props> = ({ bp, layout, highlight, highlightTil
         if (key !== 'a') return;
         e.preventDefault();
         return pick([...world.entities.keys()]);
+      }
+      if (e.altKey && (e.code === 'KeyR' || e.code === 'KeyG')) {
+        e.preventDefault();
+        return setTool({ mode: 'wire', color: e.code === 'KeyR' ? 'red' : 'green' });
+      }
+      if (e.altKey) return;
+      const under = hoveredId.current === null ? undefined : world.getEntity(hoveredId.current);
+      if (key === 'q' && tool.mode === 'select' && under) {
+        setPlaceDir(under.direction);
+        return setTool({ mode: 'place', name: under.name });
       }
       const arrows: Record<string, [number, number]> = { arrowleft: [-1, 0], arrowright: [1, 0], arrowup: [0, -1], arrowdown: [0, 1] };
       if (key === 'escape' || key === 'q' || key === 'v') {
@@ -211,6 +265,11 @@ export const LayoutTab: React.FC<Props> = ({ bp, layout, highlight, highlightTil
             onBeforeChange={() => {}}
             onChange={commit}
             onToolDone={() => setTool(SELECT)}
+            onStartWire={(color) => setTool({ mode: 'wire', color })}
+            onEntityMenu={(id, x, y) => setMenu({ id, x, y })}
+            onCopySettings={takeSettings}
+            onPasteSettings={giveSettings}
+            hovered={hoveredId}
             onTooFar={(reach) => setNote(`Too far: this wire reaches ${reach} tiles.`)}
             focusRequest={fits}
             centerOn={centerOn}
@@ -219,6 +278,7 @@ export const LayoutTab: React.FC<Props> = ({ bp, layout, highlight, highlightTil
             markedTiles={highlightTiles}
             tint={tint}
           />
+          {menu && shownMenu && <PinMenu x={menu.x} y={menu.y} title={shownMenu.title} items={shownMenu.items} onClose={() => setMenu(null)} />}
           <div className="absolute bottom-2 left-2 right-12 flex flex-col items-start gap-1 pointer-events-none text-[11px] text-amber-300">
             {overlaps > 0 && (
               <p className="bg-zinc-900/90 border border-amber-700/60 rounded px-2 py-1">
@@ -240,8 +300,8 @@ export const LayoutTab: React.FC<Props> = ({ bp, layout, highlight, highlightTil
             </div>
           )}
           <div className="absolute top-2 left-2 text-[11px] text-zinc-400 bg-zinc-900/85 border border-zinc-800 rounded px-2 py-1 pointer-events-none">
-            {tool.mode === 'select' && 'Drag to move · Shift+drag box-selects · R rotates · double-click configures · right-click removes · click a wire for its network'}
-            {tool.mode === 'wire' && `${tool.color} wire: click a terminal, then another · right-click to cancel`}
+            {tool.mode === 'select' && 'Drag to move · click a pin to wire · R rotates · double-click configures · right-click for more · click a wire for its network'}
+            {tool.mode === 'wire' && `${tool.color} wire: click a pin, then the next, and so on · right-click puts it away`}
             {tool.mode === 'cutter' && 'Click a wire to cut it, or a terminal to cut all its wires'}
             {tool.mode === 'place' && `Click to place ${labelOf(tool.name)} · R rotates · right-click / Esc to stop`}
           </div>
