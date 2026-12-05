@@ -255,8 +255,58 @@ export function liveBridgeTests(context: () => { game: GameServer; gamePort: num
       expect(constants.map((c) => getSignal(board.getEntity(c.id)!.ownSignals(), V('Q'))), JSON.stringify(placed)).toEqual([11, 22, 33]);
       expect(getSignal(board.getEntity(sum.id)!.ownSignals(), V('R')), JSON.stringify(placed)).toBe(1033);
       expect([...board.entities.values()].filter((e) => e.unbuilt)).toEqual([]);
+      expect([...board.entities.values()].filter((e) => e.power), JSON.stringify(placed)).toEqual([]);
+      expect(board.getAllWires().filter((wire) => board.isWireRemoved(wire)), JSON.stringify(placed)).toEqual([]);
     }
   }, 30000);
+
+  it('reports lost electricity and cut wires of a followed circuit', async () => {
+    const { bp, w, sum } = telltale();
+    await game.call('load', { bp, position: [40, -30] });
+    await game.command('/cnsim-resume');
+    let from = received.length;
+    await link.send({ t: 'follow', bp, place: false });
+    const capture = await found(from);
+    const { board } = await shown(capture.id, w);
+    const lamp = [...board.entities.values()].find((e) => e.kind === 'lamp') as any;
+    const combinator = board.getEntity(sum.id)!;
+    const wire = board.getAllWires().find((x) => x.fromEntityId === lamp.id || x.toEntityId === lamp.id)!;
+    expect(lamp.isActive).toBe(true);
+    const ids = [...board.entities.keys()].sort((a, b) => a - b);
+    const stream = new LiveStream();
+    /** Applies the frames to the board until it shows what is expected. */
+    const until = async (done: () => boolean) => {
+      from = received.length;
+      await link.send({ t: 'refresh' });
+      const deadline = Date.now() + 8000;
+      let taken = from;
+      while (Date.now() < deadline) {
+        for (; taken < received.length; taken++) {
+          const m = received[taken];
+          if (m.t !== 'frame' || m.capture !== capture.id) continue;
+          const tick = stream.take(m);
+          if (tick !== 'resync') board.applyLiveFrame(renumberFrame(tick, (n) => ids[n - 1]));
+          if (tick !== 'resync' && done()) return;
+        }
+        await wait(20);
+      }
+      throw new Error('the game never showed it');
+    };
+
+    await game.call('power', { on: false });
+    await until(() => lamp.power === 'none' && !!combinator.power);
+    expect(lamp.isActive).toBe(false);
+    // the game keeps what a dead combinator last put out
+    expect(getSignal(combinator.ownSignals(), V('R'))).toBe(1033);
+    await game.call('power', { on: true });
+    await until(() => !lamp.power && !combinator.power && lamp.isActive);
+
+    const number = (id: number) => ids.indexOf(id) + 1;
+    expect(board.isWireRemoved(wire)).toBe(false);
+    await game.call('unwire', { a: number(wire.fromEntityId), ca: wire.fromConnectorId, b: number(wire.toEntityId), cb: wire.toConnectorId });
+    await until(() => board.isWireRemoved(wire));
+    expect(board.getAllWires().filter((x) => board.isWireRemoved(x))).toEqual([wire]);
+  }, 40000);
 
   it('says when the circuit is nowhere', async () => {
     const w = new SimulationWorld();
@@ -336,6 +386,9 @@ export function liveBridgeTests(context: () => { game: GameServer; gamePort: num
       clock.push(value('dispatcher clock'));
       if (value('order sent')) orders.push(f.tick);
     }
+    // a whole factory wired as built: nothing is taken for cut or unpowered
+    expect(board.getAllWires().filter((w) => board.isWireRemoved(w))).toEqual([]);
+    expect([...board.entities.values()].filter((e) => e.power).map((e) => e.name)).toEqual([]);
     console.log(`2.0 followed live: the app needs ${(cost / frames.length).toFixed(1)} ms for a tick`);
     expect(stream.missed).toBe(0);
     // the clock counts every tick, and the order that lasts a single tick is seen

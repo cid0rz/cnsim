@@ -35,9 +35,39 @@ local function current(item)
   return entity
 end
 
+local function spot(position)
+  return math.floor(position.x * 2 + 0.5) .. ":" .. math.floor(position.y * 2 + 0.5)
+end
+
+--- The wires of an entity to others of the capture, as { connector, their number, their connector },
+--- so the app can show which wires of its board are no longer there. `places`: numbers by position.
+local function links_of(entity, wires, places)
+  local links, text = {}, {}
+  for _, wire in ipairs(wires) do
+    for _, to in pairs(entity.get_wire_connector(wire.id, false).connections) do
+      local n = places[spot(to.target.owner.position)]
+      if n then
+        links[#links + 1] = { wire.id, n, to.target.wire_connector_id }
+        text[#text + 1] = wire.id .. ">" .. n .. "." .. to.target.wire_connector_id
+      end
+    end
+  end
+  return links, table.concat(text, ",")
+end
+
+--- Whether an entity is without electricity: "none", "low", or nil when there is nothing to say.
+--- A buffer not yet empty keeps the game calling a disconnected combinator low on power.
+local function power_of(entity)
+  local status = entity.status
+  if status == defines.entity_status.no_power or status == defines.entity_status.not_plugged_in_electric_network then return "none" end
+  if status == defines.entity_status.low_power then
+    return entity.is_connected_to_electric_network() and "low" or "none"
+  end
+end
+
 --- Looks at a place: what stands there, which networks it is wired to, and whether to read it
 --- every tick. The answers are kept until the next look.
-local function look(item)
+local function look(item, places)
   local entity = current(item)
   local built = entity and entity.type ~= "entity-ghost"
   item.kind = built and entity.type or (prototypes.entity[item.name] or {}).type
@@ -50,6 +80,11 @@ local function look(item)
     item.wires[#item.wires + 1] = { id = id, net = net }
     item.networks[tostring(id)] = net
     item.wired = item.wired .. id .. ":" .. net .. "|"
+  end
+  item.links = nil
+  if built and places then
+    local links, text = links_of(entity, item.wires, places)
+    item.links, item.wired = links, item.wired .. text
   end
   item.telling = #item.wires > 0 or SHOWS[item.kind] == true or COMBINATORS[item.kind] == true
 end
@@ -92,9 +127,9 @@ end
 local function describe(watch, item, read, nets)
   if item.seen then
     -- something may have been mined or rebuilt since the last look
-    if not PASSIVE[item.kind] and not item.seen.valid then look(item) end
+    if not PASSIVE[item.kind] and not item.seen.valid then look(item, watch.places) end
   elseif item.state == "ghost" and not (item.entity and item.entity.valid) then
-    look(item) -- the ghost has been built
+    look(item, watch.places) -- the ghost has been built
   end
   local n, kind = item.n, item.kind
   if item.state ~= "built" then
@@ -104,6 +139,10 @@ local function describe(watch, item, read, nets)
   end
   read_networks(watch, item, read, nets)
   local key, output, signals, row = item.wired, nil, nil, nil
+  local power = nil
+  if not (PASSIVE[kind] or kind == "constant-combinator" or kind == "container" or kind == "logistic-container" or kind == "display-panel") then
+    power = power_of(item.seen)
+  end
   if COMBINATORS[kind] then
     signals = item.seen.get_control_behavior().signals_last_tick
     key = key .. pack(signals)
@@ -129,16 +168,20 @@ local function describe(watch, item, read, nets)
       row.text or "", row.icon or ""
     }, "|")
   end
+  if power then key = key .. "|" .. power end
   if watch.rows[n] == key then return nil end
   watch.rows[n] = key
   row = row or {}
+  row.p, row.l = power, item.links
   row.n, row.c, row.output = n, item.networks, signals and common.rows(signals) or output
   return row
 end
 
 function watcher.start(capture, every)
   local asked = math.max(1, math.floor(tonumber(every) or 1))
-  return { capture = capture.id, asked = asked, every = math.max(asked, math.ceil(#capture.entities / LIMIT)), full = true, seq = 0 }
+  local places = {}
+  for _, item in pairs(capture.entities) do places[spot(item.position)] = item.n end
+  return { capture = capture.id, places = places, asked = asked, every = math.max(asked, math.ceil(#capture.entities / LIMIT)), full = true, seq = 0 }
 end
 
 --- The next frame to send: everything the first time and when asked for again (`watch.full`),
@@ -154,7 +197,7 @@ function watcher.frame(watch, capture)
   local telling, present = 0, 0
   for i, item in ipairs(capture.entities) do
     local turn = all or (i + watch.seq) % ROTATE == 0
-    if turn or not item.state then look(item) end
+    if turn or not item.state then look(item, watch.places) end
     if item.telling then telling = telling + 1 end
     if turn or item.telling then
       local row = describe(watch, item, read, nets)

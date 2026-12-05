@@ -218,13 +218,39 @@ function live.capture(surface, force, area, player)
   notify(player, "Sent " .. #listed .. " entities to the app.")
 end
 
+--- The middle of the ground some entities cover.
+local function middle_of(entities)
+  local x0, y0, x1, y1 = math.huge, math.huge, -math.huge, -math.huge
+  for _, item in pairs(entities) do
+    local p = item.position
+    x0, y0, x1, y1 = math.min(x0, p.x), math.min(y0, p.y), math.max(x1, p.x), math.max(y1, p.y)
+  end
+  return { x = (x0 + x1) / 2, y = (y0 + y1) / 2 }
+end
+
+--- Moves a player's view to a place without moving the character: remote view (the map editor has
+--- no character, so its camera is moved). The chat link is there if the game refuses.
+local function show(player, surface, position)
+  pcall(function()
+    if player.controller_type == defines.controllers.editor then
+      player.teleport(position, surface)
+    else
+      player.set_controller({ type = defines.controllers.remote, position = position, surface = surface })
+    end
+  end)
+end
+
 --- Captures a blueprint of the app where `place` says it lies, and tells the app to follow it.
-local function found(surface, listed, place, player, to, bp)
+--- With `centre` the player's view goes there.
+local function found(surface, listed, place, player, to, bp, centre)
   local entities = follow.items(surface, listed, place)
   local id = remember(key_of(to), entities, follow.frame_of(entities, place.matrix), bp, player and player.force.name)
   state().waiting[key_of(to)] = nil
   send({ t = "capture", id = id, follow = true, count = place.score, of = place.of }, to)
-  notify(player, "The app is now following this circuit.")
+  local middle = middle_of(entities)
+  if centre and player then show(player, surface, middle) end
+  -- a clickable link in the chat
+  notify(player, string.format("The app is now following this circuit: [gps=%d,%d,%s]", math.floor(middle.x), math.floor(middle.y), surface.name))
 end
 
 --- Waits for a blueprint of the app to be built; `to` is where the app's packet came from.
@@ -427,7 +453,7 @@ function requests.follow(message, event)
   for _, surface in ipairs(surfaces) do
     local near = player and surface == player.surface and player.position or nil
     local place = follow.find(surface, listed, nil, near, player and player.force)
-    if place then return found(surface, listed, place, player, event, message.bp) end
+    if place then return found(surface, listed, place, player, event, message.bp, true) end
   end
   send({ t = "error", re = "follow", message = "this circuit is not built anywhere (at least half of its combinators must be there)" }, event)
 end

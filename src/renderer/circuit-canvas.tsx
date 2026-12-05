@@ -511,7 +511,8 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
       const ep = wireEndpoints(wire);
       if (!ep) continue;
       const net = world.wireGraph.getNetworkForNode(wire.fromEntityId, wire.fromConnectorId);
-      const active = !!net && Object.keys(net.signals).length > 0;
+      const removed = world.isWireRemoved(wire);
+      const active = !removed && !!net && Object.keys(net.signals).length > 0;
       const highlight = (hv?.type === 'wire' && hv.wire.id === wire.id) || (!!hoveredNet && net === hoveredNet) || (!!pointedNet && net === pointedNet) || (!!pickedNet && net === pickedNet);
       const marked = propsRef.current.wireTint?.(wire);
       if (marked) {
@@ -535,7 +536,8 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
       if (long) tooLong.push(ep);
       // a problem is never faded out
       ctx.globalAlpha = long ? 1 : alpha;
-      drawWire(ctx, ep.x1, ep.y1, ep.x2, ep.y2, wire.color, active, highlight || (wireView !== 'normal' && touchesFocus), cut, long);
+      drawWire(ctx, ep.x1, ep.y1, ep.x2, ep.y2, wire.color, active, highlight || (wireView !== 'normal' && touchesFocus), cut, long, removed);
+      if (removed) drawRemovedMark(ctx, ep);
       ctx.globalAlpha = 1;
     }
 
@@ -1085,7 +1087,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
     }
     if (e instanceof GenericEntity) {
       const eb = enableBehavior(e.name);
-      if (eb && e.useCondition && e.id >= 0) {
+      if (eb && e.useCondition && e.id >= 0 && e.power !== 'none') {
         // status LED: green = working / open / on, red = disabled / closed
         const good = eb.kind === 'close' ? !e.conditionMet : e.conditionMet;
         if (!good && eb.kind !== 'close') {
@@ -1101,6 +1103,29 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
         ctx.arc(x + w - r * 1.6, y + h - r * 1.6, r, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
+      }
+    }
+    if (e.power) {
+      // the game's word on it: dark without electricity, tagged when short of it
+      ctx.fillStyle = e.power === 'none' ? 'rgba(0,0,0,0.55)' : 'rgba(0,0,0,0.25)';
+      roundRect(ctx, x, y, w, h, z * 0.1);
+      ctx.fill();
+      ctx.strokeStyle = '#f59e0b';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      if (z > 22) {
+        // a tag over the top edge, clear of the icons and values inside
+        const text = e.power === 'none' ? 'no power' : 'low power';
+        ctx.font = `bold ${Math.max(8, z * 0.16)}px sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        const size = Math.max(12, z * 0.24);
+        const wide = ctx.measureText(text).width + 8;
+        ctx.fillStyle = '#f59e0b';
+        roundRect(ctx, x + w / 2 - wide / 2, y - size / 2, wide, size, size / 2);
+        ctx.fill();
+        ctx.fillStyle = '#18181b';
+        ctx.fillText(text, x + w / 2, y + 0.5);
       }
     }
     if (e.unbuilt) {
@@ -1369,7 +1394,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
   const drawWire = (
     ctx: CanvasRenderingContext2D,
     x1: number, y1: number, x2: number, y2: number,
-    color: WireColor, active: boolean, highlight: boolean, cut: boolean, dashed = false
+    color: WireColor, active: boolean, highlight: boolean, cut: boolean, dashed = false, removed = false
   ) => {
     const z = cam.current.zoom;
     const c = curve(x1, y1, x2, y2);
@@ -1377,7 +1402,8 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
     ctx.save();
     ctx.lineCap = 'round';
     const far = z < DETAIL_ZOOM;
-    if (!far) {
+    // a removed wire is dots only, with no shadow to fill the gaps
+    if (!far && !removed) {
       ctx.strokeStyle = 'rgba(0,0,0,0.45)';
       ctx.lineWidth = Math.max(1.5, z * 0.05) + 2;
       ctx.beginPath();
@@ -1385,13 +1411,34 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
       ctx.quadraticCurveTo(m.x, m.y + 2, b.x, b.y + 2);
       ctx.stroke();
     }
-    ctx.strokeStyle = cut ? '#fbbf24' : active || highlight ? WIRE_COLORS[color] : WIRE_DIM[color];
+    ctx.strokeStyle = cut ? '#fbbf24' : active || highlight || removed ? WIRE_COLORS[color] : WIRE_DIM[color];
     ctx.lineWidth = (far ? 0.8 : Math.max(1.2, z * 0.045)) * (highlight ? 1.7 : 1);
-    if (dashed) ctx.setLineDash([6, 4]);
+    if (removed) ctx.setLineDash([0.1, Math.max(5, ctx.lineWidth * 3)]);
+    else if (dashed) ctx.setLineDash([6, 4]);
     ctx.beginPath();
     ctx.moveTo(a.x, a.y);
     ctx.quadraticCurveTo(m.x, m.y, b.x, b.y);
     ctx.stroke();
+    ctx.restore();
+  };
+
+  /** A red cross on the middle of a wire that is no longer in the game. */
+  const drawRemovedMark = (ctx: CanvasRenderingContext2D, w: { x1: number; y1: number; x2: number; y2: number }) => {
+    if (cam.current.zoom < DETAIL_ZOOM) return;
+    const c = curve(w.x1, w.y1, w.x2, w.y2);
+    const s = toScreen((w.x1 + 2 * c.cx + w.x2) / 4, (w.y1 + 2 * c.cy + w.y2) / 4);
+    ctx.save();
+    ctx.lineCap = 'round';
+    for (const [style, width] of [['#18181b', 5], ['#f87171', 2.5]] as const) {
+      ctx.strokeStyle = style;
+      ctx.lineWidth = width;
+      ctx.beginPath();
+      ctx.moveTo(s.x - 4, s.y - 4);
+      ctx.lineTo(s.x + 4, s.y + 4);
+      ctx.moveTo(s.x + 4, s.y - 4);
+      ctx.lineTo(s.x - 4, s.y + 4);
+      ctx.stroke();
+    }
     ctx.restore();
   };
 

@@ -134,6 +134,48 @@ describe('live view', () => {
     expect(w.sampleNetwork(w.getHistory()[0], lamp.id, 1)).toEqual({});
   });
 
+  it('darkens what the game says has no electricity, and simulates it powered', () => {
+    const { w, d, lamp } = board();
+    const sample = frame(500, 42, true);
+    sample.entities = [
+      { n: 2, connectors: [], p: 'low' },
+      { n: 3, connectors: [], disabled: false, p: 'none' }
+    ] as any;
+    w.applyLiveFrame(frameFromGame(sample));
+    expect([d.power, lamp.power, lamp.isActive]).toEqual(['low', 'none', false]);
+    w.resetSimulation();
+    expect([d.power, lamp.power]).toEqual([undefined, undefined]);
+  });
+
+  it('knows which wires of the board are no longer in the game', () => {
+    const { w, c, d, lamp } = board();
+    const [input, output] = w.getAllWires();
+    const removed = () => [w.isWireRemoved(input), w.isWireRemoved(output)];
+    const show = (tick: number, entities: any[]) => w.applyLiveFrame(frameFromGame({ t: 'frame', capture: 1, tick, paused: false, entities }));
+    const both = [
+      { n: c.id, l: [[1, d.id, 1]] },
+      { n: d.id, l: [[1, c.id, 1], [3, lamp.id, 1]] },
+      { n: lamp.id, l: [[1, d.id, 3]] }
+    ];
+    show(1, both);
+    expect(removed()).toEqual([false, false]);
+    // the game's empty Lua list: no wire left on the lamp
+    show(2, [both[0], { n: d.id, l: [[1, c.id, 1]] }, { n: lamp.id, l: {} }]);
+    expect(removed()).toEqual([false, true]);
+    show(3, [{ n: c.id, missing: true }, both[1], both[2]]);
+    expect(removed()).toEqual([true, false]);
+    // a ghost keeps its planned wires, and older mods say nothing about them
+    show(4, [{ n: c.id, ghost: true }, { n: d.id }, { n: lamp.id }]);
+    expect(removed()).toEqual([false, false]);
+    w.resetSimulation();
+    expect(removed()).toEqual([false, false]);
+  });
+
+  it('renumbers the ends of reported wires with the entities', () => {
+    const moved = renumberFrame(frameFromGame({ t: 'frame', capture: 1, tick: 1, paused: false, entities: [{ n: 1, l: [[1, 2, 3], [1, 9, 1]] }] }), (n) => (n === 9 ? undefined : n + 10));
+    expect(moved.entities[0].links).toEqual([{ from: 1, to: 12, toConnector: 3 }]);
+  });
+
   it('stops at breakpoints', () => {
     const { w, lamp } = board();
     w.breakpoints = [{ id: 'b', entityId: lamp.id, connectorId: 1, signal: V('B'), comparator: '>', value: 42, enabled: true }];

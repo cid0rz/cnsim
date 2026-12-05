@@ -2,6 +2,8 @@
 Version: 0.8.0
 Date: 2026-12-02
   Features:
+    - The live view reports what has no electricity and which wires are gone.
+    - Following a circuit where it is built moves your view there; the chat gets a link to it.
     - In multiplayer, several players can watch the same circuit, each in the app next to their own game. Anyone can start the watch and anyone on the same team can join it; it goes on while somebody watches.
   Bugfixes:
     - Following a circuit only looks at entities of the player's own team.

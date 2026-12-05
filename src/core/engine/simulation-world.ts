@@ -521,6 +521,8 @@ export class SimulationWorld {
       const entity = this.entities.get(sample.id);
       if (!entity) continue;
       entity.unbuilt = sample.unbuilt;
+      entity.power = sample.power;
+      entity.links = sample.links;
       entity.liveOutput = sample.unbuilt ? EMPTY : sample.output;
       if (entity.isStaticSource && entity.liveOutput) {
         entity.setActiveOutputs(new Map(entity.getConnectors().map((c) => [c.connectorId, entity.liveOutput!])));
@@ -532,6 +534,25 @@ export class SimulationWorld {
     this.emitSample();
     const breakpoint = this.checkBreakpoints();
     return breakpoint ? { breakpoint } : {};
+  }
+
+  /**
+   * Whether a wire of the board is not there in the watched game: an end was removed, or the wire
+   * itself. Ghosts keep their planned wires, and mods that do not report wires say nothing.
+   */
+  public isWireRemoved(wire: WireConnection): boolean {
+    if (!this.live) return false;
+    const from = this.entities.get(wire.fromEntityId);
+    const to = this.entities.get(wire.toEntityId);
+    if (!from || !to) return false;
+    if (from.unbuilt === 'missing' || to.unbuilt === 'missing') return true;
+    if (from.unbuilt || to.unbuilt) return false;
+    const lacks = (links: typeof from.links, own: number, other: number, theirs: number) =>
+      !!links && !links.some((l) => l.from === own && l.to === other && l.toConnector === theirs);
+    return (
+      lacks(from.links, wire.fromConnectorId, to.id, wire.toConnectorId) ||
+      lacks(to.links, wire.toConnectorId, from.id, wire.fromConnectorId)
+    );
   }
 
   // ------------------------------------------------------------------ breakpoints

@@ -121,6 +121,15 @@ export const EntityInspector: React.FC<Props> = ({ world, entityId, liveTrain, t
                 : <><span className="text-amber-400">Not simulated</span> — unknown entity kept as a wire junction.</>}
           </div>
         )}
+        {entity.power && (
+          <p className="text-[11px] text-amber-300">
+            {entity.power === 'low'
+              ? 'Low on power in the game.'
+              : entity.kind === 'arithmetic' || entity.kind === 'decider' || entity.kind === 'selector'
+                ? 'No power in the game. It does not compute, and what it last put out stays on the wire.'
+                : 'No power in the game.'}
+          </p>
+        )}
         {entity.unbuilt && (
           <div className="mt-2 text-[11px] bg-sky-950 border border-sky-800 rounded px-2 py-1 text-sky-200">
             {entity.unbuilt === 'ghost' ? 'Still a ghost in the game: it carries no signals until it is built.' : 'Nothing stands here in the game any more.'}

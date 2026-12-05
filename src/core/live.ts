@@ -126,10 +126,21 @@ export interface GameEntitySample {
   ghost?: boolean;
   /** Nothing stands there any more. */
   missing?: boolean;
+  /** Without electricity, or short of it. */
+  p?: 'none' | 'low';
+  /** Wires to others of the capture: [connector, their number, their connector]. */
+  l?: [number, number, number][] | Record<string, never>;
   disabled?: boolean;
   color?: { r: number; g: number; b: number };
   text?: string;
   icon?: string;
+}
+
+export interface WireLink {
+  from: number;
+  /** The entity at the other end. */
+  to: number;
+  toConnector: number;
 }
 
 export interface LiveEntity {
@@ -139,6 +150,10 @@ export interface LiveEntity {
   output?: SignalMap;
   /** Not built in the game: still a ghost, or removed. */
   unbuilt?: 'ghost' | 'missing';
+  /** The game says it has no electricity, or not enough. */
+  power?: 'none' | 'low';
+  /** Its wires in the game; absent when the mod does not report them. */
+  links?: WireLink[];
   disabled?: boolean;
   /** CSS colour of a lamp showing circuit colours. */
   color?: string;
@@ -207,7 +222,11 @@ export function renumberFrame(frame: LiveFrame, idOf: (n: number) => number | un
     ...frame,
     entities: frame.entities.flatMap((e) => {
       const id = idOf(e.id);
-      return id === undefined ? [] : [{ ...e, id }];
+      const links = e.links?.flatMap((link) => {
+        const to = idOf(link.to);
+        return to === undefined ? [] : [{ ...link, to }];
+      });
+      return id === undefined ? [] : [{ ...e, id, links }];
     }),
     trains: frame.trains && { ...frame.trains, anchor: idOf(frame.trains.anchor) ?? -1 }
   };
@@ -230,6 +249,8 @@ function entityFromGame(e: GameEntitySample, connectors: Map<number, SignalMap>)
     connectors,
     output: e.output ? signalsFromGame(e.output) : undefined,
     unbuilt: e.ghost ? 'ghost' : e.missing ? 'missing' : undefined,
+    power: e.p,
+    links: e.l && list(e.l).map(([from, to, toConnector]) => ({ from, to, toConnector })),
     disabled: e.disabled,
     color: e.color ? `rgb(${byte(e.color.r)},${byte(e.color.g)},${byte(e.color.b)})` : undefined,
     text: e.text,

@@ -1,6 +1,6 @@
 import { SignalMap, createSignalMap, cloneSignalMap, mergeSignals } from '../types/signal.js';
 import { ConnectorDef, WireConnectorId } from '../graph/connector.js';
-import type { LiveEntity } from '../live.js';
+import type { LiveEntity, WireLink } from '../live.js';
 
 /** Factorio 2.0 16-way direction: north=0, east=4, south=8, west=12. */
 export type Direction = number;
@@ -92,6 +92,10 @@ export abstract class BaseEntity {
   public liveOutput?: SignalMap;
   /** Live view only: the entity is not built in the game. */
   public unbuilt?: 'ghost' | 'missing';
+  /** Live view only: the game says it has no electricity, or not enough. On the board all is powered. */
+  public power?: 'none' | 'low';
+  /** Live view only: its wires in the game. */
+  public links?: WireLink[];
   /** The train model changes what this entity puts out, so its history is not its configuration. */
   public driven = false;
 
@@ -196,6 +200,8 @@ export abstract class BaseEntity {
     this.nextTickOutputs = new Map();
     this.liveOutput = undefined;
     this.unbuilt = undefined;
+    this.power = undefined;
+    this.links = undefined;
   }
 
   /** Extra per-entity simulation state for time travel (e.g. selector random state). */

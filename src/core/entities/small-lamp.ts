@@ -65,7 +65,7 @@ export class SmallLamp extends BaseEntity {
   public showLive(sample: LiveEntity, ctx: SimulationContext): void {
     const ids = this.inputConnectorIds();
     this.connected = ctx.isWired(this.id, ids.red) || ctx.isWired(this.id, ids.green);
-    this.isActive = !sample.unbuilt && sample.disabled !== true;
+    this.isActive = !sample.unbuilt && sample.power !== 'none' && sample.disabled !== true;
     this.activeColor = this.isActive && this.useColors && sample.color ? sample.color : DEFAULT_LAMP_COLOR;
   }
 

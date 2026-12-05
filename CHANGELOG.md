@@ -7,6 +7,8 @@ What changed in the app, newest first. The Factorio mod has its own, in
 ## Unreleased
 
 ### Added
+- Following a circuit shows what has no electricity in the game, dark and labelled, and which wires were removed there, dotted with a cross. (Mod update needed.)
+- **Follow it where it is built** moves your view in the game to the circuit, and the game's chat gets a link to it.
 - A challenge's test can be watched on the board tick by tick, built-in levels too: the fixtures and signals change as the test goes, with each verdict as it is reached.
 - Challenges of your own, made from test bench cases: others get the pieces the tests use, and the tests. Edit them, share them as a link or a file, and import other people's.
 - **Blueprint workbench** (toolbar): opens a blueprint or book from text, a file, the board, a selection or the game, lists what it takes to build, and makes an order: a constant combinator with the amounts, with copies, exclusions, stock to subtract and the wagons and trains it fills.

@@ -16,6 +16,8 @@
 --   status                                 is the recording finished?
 --   result                                 the recorded samples
 --   capture {area}                         what a player's area selection sends to the live bridge
+--   power  {on}                            the test surface's electricity
+--   unwire {a, ca, b, cb}                  cut a wire of the loaded circuit
 --   peek                                   the loaded circuit as it is right now
 --   spy    {on}                            keep what the bridge sends instead of sending it (several apps)
 --   deliver {player, port, message}        a request as if the app next to `player`'s game sent it
@@ -365,6 +367,23 @@ function ops.set(args)
     end
   end
   return { ok = true }
+end
+
+--- Takes away (or gives back) the electricity of the whole test surface.
+function ops.power(args)
+  local surface = game.surfaces[SURFACE]
+  if args.on then surface.create_global_electric_network() else surface.destroy_global_electric_network() end
+  return { ok = true }
+end
+
+--- Cuts one wire between two entities of the loaded circuit.
+function ops.unwire(args)
+  local ends = {}
+  for _, b in pairs(storage.run.built) do
+    if b.n == args.a then ends[1] = b.entity.get_wire_connector(args.ca, false) end
+    if b.n == args.b then ends[2] = b.entity.get_wire_connector(args.cb, false) end
+  end
+  return { ok = ends[1].disconnect_from(ends[2]) }
 end
 
 --- Stands in for the player of a follow request: waits for a blueprint, then reports a build.

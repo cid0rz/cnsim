@@ -252,6 +252,7 @@ panel: <b>Side panel:</b> Inspector, Test bench, Challenges, Game, and Trains wh
 </tbody>
 </table>
 <p>While following, the board shows the game's signals, the analyzer plots them, the inspector reads them and the Trains tab lists the game's trains. Your names, probes and tests stay. A red <b>LIVE</b> badge shows the game's tick.</p>
+<p>What the game says has no electricity is drawn dark and labelled; a combinator in that state does not compute, and what it last put out stays on the wire, as in the game. A wire that has been removed there is drawn dotted with a red cross. <b>Follow it where it is built</b> also moves your view in the game to the circuit, and puts a link to it in the chat. On the board by itself everything is always powered.</p>
 <p>The live view is a window onto the game, not an editor of it: you build and change things <b>in the game</b>, and the app shows the result. Ghosts that get built, entities that are removed, and wires added or taken away appear by themselves, and constant combinators and chests show what they hold. A combinator's <em>settings</em> changed in game are not sent: send or select the circuit again to see them. Editing the board in the app ends the live view (the game is told), and Ctrl+Z brings the board back as it was.</p>
 {{shot live-following | Following the demo: the tick is the game's, the probes plot the game, the trains are where the game has them}}
 {{video clip-live | Clip: the live view while the headless game runs (the trains move along real rails)}}
