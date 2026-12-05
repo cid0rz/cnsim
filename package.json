@@ -5,6 +5,8 @@
   "type": "module",
   "private": true,
   "author": "cid0rz",
+  "homepage": "https://github.com/cid0rz/cnsim",
+  "repository": { "type": "git", "url": "git+https://github.com/cid0rz/cnsim.git" },
   "license": "MIT",
   "engines": {
     "node": ">=22.18"

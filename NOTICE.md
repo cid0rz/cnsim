@@ -17,4 +17,4 @@ Your use of the game and of its content is governed by the [Factorio Terms of Se
 
 ## Third-party libraries
 
-The libraries in `package.json` are installed from npm and keep their own licences. The downloadable release contains the built app, which includes React, lucide-react and pako, so it carries their licence texts in `THIRD-PARTY-LICENSES.txt`.
+The libraries in `package.json` are installed from npm and keep their own licences. The downloadable release contains the built app, which includes React, lucide-react and pako, so it carries their licence texts in `THIRD-PARTY-LICENSES.txt`. The Windows and Linux bundles also contain the official Node.js program, with its licence in `node/LICENSE`.

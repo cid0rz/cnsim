@@ -5,6 +5,8 @@ import path from 'node:path';
 import { BUNDLED, ROOT, appProblems, appVersion, modFiles, modInfo, modProblems, modZip, parseChangelog, thirdPartyLicences } from '../scripts/lib/release.mjs';
 // @ts-expect-error plain script, no types
 import { makeZip, readZip } from '../scripts/lib/zip.mjs';
+// @ts-expect-error plain script, no types
+import { makeTarGz, readTarGz } from '../scripts/lib/tar.mjs';
 import { WANTED_MOD, APP_VERSION, checkMod, compareVersions, parseVersion } from '../src/core/version.js';
 
 /** What gets published, and that the numbers in its parts agree. */
@@ -50,6 +52,18 @@ describe('releases', () => {
     expect(back.map((e) => e.data.toString())).toEqual(files.map((f) => f.data.toString()));
     expect(back.map((e) => e.mode)).toEqual([0o644, 0o644, 0o755]);
     expect(makeZip(files).equals(makeZip(files))).toBe(true);
+  });
+
+  it('writes .tar.gz files that read back exactly, keeping the executable bit', () => {
+    const files = [
+      { name: 'a/one.txt', data: Buffer.from('uno '.repeat(1000)), mode: 0o644 },
+      { name: 'a/empty', data: Buffer.alloc(0), mode: 0o644 },
+      { name: 'a/node/node', data: Buffer.alloc(512, 7), mode: 0o755 }
+    ];
+    const back = readTarGz(makeTarGz(files)) as { name: string; data: Buffer; mode: number }[];
+    expect(back.map((e) => [e.name, e.mode, e.data.toString('hex')])).toEqual(files.map((f) => [f.name, f.mode, f.data.toString('hex')]));
+    expect(makeTarGz(files).equals(makeTarGz(files))).toBe(true);
+    expect(() => makeTarGz([{ name: 'x'.repeat(101), data: Buffer.alloc(0) }])).toThrow(/too long/);
   });
 
   it('reads the changelog format of the mod portal, and says what is wrong', () => {

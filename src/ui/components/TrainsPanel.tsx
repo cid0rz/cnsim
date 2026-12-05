@@ -29,7 +29,7 @@ export const TrainsPanel: React.FC<Props> = ({ world, selectedId, liveTrain, onC
             ? world.liveTrains.length
               ? 'These are the trains in your game, as of the tick shown.'
               : 'The game reports no trains around this circuit.'
-            : 'This version of the mod does not report trains: quit Factorio and run npm run install-mod.'}
+            : 'This version of the mod does not report trains: quit Factorio and update the mod.'}
         </p>
         {world.liveTrains?.map((train) => (
           <LiveTrainCard key={train.id} train={train} selected={train.id === liveTrain} onSelect={() => onSelectLive(train.id)} onShow={() => onShow(train.cars[0])} />

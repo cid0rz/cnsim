@@ -3,6 +3,7 @@
   "version": "0.8.0",
   "title": "CNSim bridge",
   "author": "cid0rz",
+  "homepage": "https://github.com/cid0rz/cnsim",
   "factorio_version": "2.1",
   "description": "Links the CNSim circuit simulator with your game: send circuits both ways, watch live signals and trains, slow down, pause and step. Talks only to this computer. Unofficial: not affiliated with Wube Software.",
   "dependencies": ["base"]

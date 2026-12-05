@@ -1,12 +1,15 @@
 #!/usr/bin/env node
 /**
- * Makes the two things that are published, in release/:
+ * Makes what is published, in release/:
  *
- *   cnsim-bridge_<mod version>.zip   the Factorio mod, as the mod portal and the game want it
- *   cnsim_<app version>.zip          the app: built, with its own small server, needing only Node
+ *   cnsim-bridge_<version>.zip            the Factorio mod, as the mod portal and the game want it
+ *   cnsim_<version>_windows-x64.zip       the app with its own Node.js: nothing to install
+ *   cnsim_<version>_linux-x64.tar.gz      the same for Linux
+ *   cnsim_<version>.zip                   the app alone, for a computer that has Node
  *
- *   npm run package
+ *   npm run package                       (--no-bundles: without the two that hold Node)
  *
+ * The bundles take Node.js from nodejs.org (see lib/node-runtime.mjs).
  * It first checks that versions and changelogs agree, then builds. See RELEASING.md.
  */
 import fs from 'node:fs';
@@ -14,6 +17,8 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { makeZip } from './lib/zip.mjs';
+import { makeTarGz } from './lib/tar.mjs';
+import { NODE_VERSION, nodeRuntime } from './lib/node-runtime.mjs';
 import { ROOT, appProblems, appVersion, modInfo, modProblems, modZip, thirdPartyLicences } from './lib/release.mjs';
 
 const problems = [...modProblems(), ...appProblems()];
@@ -50,44 +55,71 @@ if (server.length !== 1) {
 
 const mod = modZip();
 const version = appVersion();
-const top = `cnsim_${version}`;
-const text = (value, mode) => ({ data: Buffer.from(value), mode });
-const entries = [
-  { name: `${top}/cnsim.mjs`, data: fs.readFileSync(path.join(ROOT, 'release', 'build', 'server', server[0])) },
-  ...built.map((f) => ({ name: `${top}/app/${f}`, data: fs.readFileSync(path.join(ROOT, 'dist', f)) })),
-  { name: `${top}/mod/${mod.name}`, data: mod.data },
-  { name: `${top}/start.sh`, ...text('#!/usr/bin/env bash\n# Starts CNSim: it needs Node.js 22 or newer (https://nodejs.org).\ncd "$(dirname "$0")" || exit 1\ncommand -v node >/dev/null || { echo "Node.js 22 or newer is needed: https://nodejs.org" >&2; exit 1; }\nexec node cnsim.mjs "$@"\n', 0o755) },
-  { name: `${top}/start.bat`, ...text('@echo off\r\ncd /d "%~dp0"\r\nwhere node >nul 2>nul || (echo Node.js 22 or newer is needed: https://nodejs.org & pause & exit /b 1)\r\nnode cnsim.mjs %*\r\nif errorlevel 1 pause\r\n') },
-  { name: `${top}/README.txt`, ...text(readme(version, modInfo().version, JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).homepage)) },
-  { name: `${top}/THIRD-PARTY-LICENSES.txt`, ...text(thirdPartyLicences()) },
-  ...['LICENSE', 'NOTICE.md', 'cnsim.config.example.json', 'CHANGELOG.md'].map((f) => ({ name: `${top}/${f}`, data: fs.readFileSync(path.join(ROOT, f)) }))
+const homepage = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).homepage;
+const text = (name, value, mode) => ({ name, data: Buffer.from(value), mode });
+const common = [
+  { name: 'cnsim.mjs', data: fs.readFileSync(path.join(ROOT, 'release', 'build', 'server', server[0])) },
+  ...built.map((f) => ({ name: `app/${f}`, data: fs.readFileSync(path.join(ROOT, 'dist', f)) })),
+  { name: `mod/${mod.name}`, data: mod.data },
+  text('THIRD-PARTY-LICENSES.txt', thirdPartyLicences()),
+  ...['LICENSE', 'NOTICE.md', 'cnsim.config.example.json', 'CHANGELOG.md'].map((f) => ({ name: f, data: fs.readFileSync(path.join(ROOT, f)) }))
 ];
+// both start scripts use the Node beside them if there is one
+const startSh = text(
+  'start.sh',
+  '#!/usr/bin/env bash\n# Starts CNSim, with the Node.js in this folder or else the installed one (22 or newer).\ncd "$(dirname "$0")" || exit 1\nNODE=./node/node\nif [ ! -x "$NODE" ]; then\n  NODE=node\n  command -v node >/dev/null || { echo "Node.js 22 or newer is needed: https://nodejs.org" >&2; exit 1; }\nfi\nexec "$NODE" cnsim.mjs "$@"\n',
+  0o755
+);
+const startBat = text(
+  'start.bat',
+  ['@echo off', 'cd /d "%~dp0"', 'set "NODE=node\\node.exe"', 'if exist "%NODE%" goto run', 'set "NODE=node"', 'where node >nul 2>nul && goto run', 'echo Node.js 22 or newer is needed: https://nodejs.org', 'pause', 'exit /b 1', ':run', '"%NODE%" cnsim.mjs %*', 'if errorlevel 1 pause', ''].join('\r\n')
+);
+
+/** The files of one download, inside a folder of its name. */
+const inside = (folder, entries) => entries.map((e) => ({ ...e, name: `${folder}/${e.name}` }));
+const readmeFor = (kind) => text('README.txt', readme(kind, version, modInfo().version, homepage));
+const plain = `cnsim_${version}`;
+const made = [mod, { name: `${plain}.zip`, data: makeZip(inside(plain, [...common, startSh, startBat, readmeFor('node')])) }];
+if (!process.argv.includes('--no-bundles')) {
+  const node = await nodeRuntime();
+  const licence = { name: 'node/LICENSE', data: node.licence };
+  const windows = `cnsim_${version}_windows-x64`;
+  made.push({ name: `${windows}.zip`, data: makeZip(inside(windows, [...common, startBat, readmeFor('windows'), { name: 'node/node.exe', data: node.windows }, licence])) });
+  const linux = `cnsim_${version}_linux-x64`;
+  made.push({ name: `${linux}.tar.gz`, data: makeTarGz(inside(linux, [...common, startSh, readmeFor('linux'), { name: 'node/node', data: node.linux, mode: 0o755 }, licence])) });
+}
 
 const out = path.join(ROOT, 'release');
 fs.mkdirSync(out, { recursive: true });
-const app = { name: `${top}.zip`, data: makeZip(entries) };
 const sums = [];
-for (const zip of [mod, app]) {
-  fs.writeFileSync(path.join(out, zip.name), zip.data);
-  sums.push(`${crypto.createHash('sha256').update(zip.data).digest('hex')}  ${zip.name}`);
-  console.log(`${zip.name}  ${(zip.data.length / 1048576).toFixed(2)} MB`);
+for (const file of made) {
+  fs.writeFileSync(path.join(out, file.name), file.data);
+  sums.push(`${crypto.createHash('sha256').update(file.data).digest('hex')}  ${file.name}`);
+  console.log(`${file.name}  ${(file.data.length / 1048576).toFixed(2)} MB`);
 }
 fs.writeFileSync(path.join(out, 'SHA256SUMS.txt'), sums.join('\n') + '\n');
 console.log(`\nWritten to ${out}\n${sums.join('\n')}`);
 
-function readme(appVersion, modVersion, homepage) {
+function readme(kind, appVersion, modVersion, homepage) {
+  const start = {
+    windows: 'Double-click start.bat.\n  Node.js ' + NODE_VERSION + ' is included (node/): nothing to install.',
+    linux: './start.sh   in a terminal.\n  Node.js ' + NODE_VERSION + ' is included (node/): nothing to install.',
+    node: 'Linux / macOS: ./start.sh      Windows: double-click start.bat\n  It needs Node.js 22 or newer (https://nodejs.org), nothing else.'
+  }[kind];
   return `CNSim ${appVersion}: a Factorio circuit network simulator and debugger
 Unofficial fan project, not affiliated with Wube Software. MIT licence (LICENSE, NOTICE.md).
 
 START
-  Linux / macOS:  ./start.sh        Windows:  double-click start.bat
-  (or:  node cnsim.mjs --port 3000 --no-open)
-  It needs Node.js 22 or newer (https://nodejs.org), nothing else. The app opens in your
-  browser, at an address that works on this computer only. Stop it with Ctrl+C.
+  ${start}
+  The app opens in your browser, at an address that works on this computer only.
+  Stop it with Ctrl+C. Options: --port N, --no-open.
 
 FOLLOW YOUR GAME (optional)
-  1. Install the mod "CNSim bridge" (${modVersion}): from the Factorio mod portal, or copy mod/cnsim-bridge_${modVersion}.zip
-     into Factorio's mods folder, with Factorio closed. Enable it under Mods.
+  1. With Factorio closed, copy mod/cnsim-bridge_${modVersion}.zip (do not unzip it) into the mods folder,
+     then enable "CNSim bridge" under Mods in the game:
+       Windows  %APPDATA%\\Factorio\\mods
+       Linux    ~/.factorio/mods
+       macOS    ~/Library/Application Support/factorio/mods
   2. Start Factorio with the launch option:  --enable-lua-udp 34200
      (Steam: Factorio > Properties > Launch options.)
   3. Open the Game tab of the app, then load a game.

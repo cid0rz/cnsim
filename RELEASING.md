@@ -5,12 +5,18 @@
 | Part | Where | File |
 |---|---|---|
 | The Factorio mod **cnsim-bridge** | The **Factorio mod portal** (players install it from the game's Mods menu), and attached to the GitHub release | `cnsim-bridge_<version>.zip` |
-| The **app**, built, with its own small server | **GitHub Releases** | `cnsim_<version>.zip` |
+| The **app**, built, with its own small server and Node.js | **GitHub Releases** | `cnsim_<version>_windows-x64.zip`, `cnsim_<version>_linux-x64.tar.gz` |
+| The app without Node.js | **GitHub Releases** | `cnsim_<version>.zip` |
+| The handbook | **GitHub Pages**, https://cid0rz.github.io/cnsim/ | `docs/cnsim-handbook.html`, published by `.github/workflows/pages.yml` |
 | The source | The GitHub repository | |
 
 The mod portal is for the mod **only**. The app is a web page served on the player's own computer and cannot live there; the portal page says so and links to the releases. Never published: `factorio-mod/test-runner` (the test commands), `docs/private/`, `factorio-assets/` and anything with Factorio's art.
 
-`npm run package` makes both zips in `release/`, with `SHA256SUMS.txt`. The app zip holds the mod zip too, so one download is enough offline. It only needs Node.js 22 or newer on the player's computer, no install step: `./start.sh` (Linux, macOS) or `start.bat` (Windows).
+`npm run package` makes the four downloads in `release/`, with `SHA256SUMS.txt` (`-- --no-bundles` leaves out the two that hold Node). Each app download holds the mod zip too, so one download is enough offline.
+
+The bundles carry the official Node.js named in `scripts/lib/node-runtime.mjs`, downloaded from nodejs.org on first use, checked against its published checksums and kept in `release/cache/`. Node's licence travels with it in `node/LICENSE`. Raise the number there to a newer LTS when you release, and security fixes of Node are a reason to release.
+
+`node scripts/smoke.mjs` unpacks the bundle of the computer it runs on and starts it. `.github/workflows/ci.yml` does that, and the tests, on Linux and Windows at every push.
 
 ## Version numbers
 
@@ -48,13 +54,14 @@ A number that was uploaded cannot be used again, and a bad file cannot be swappe
 1. Choose the new number. Write what changed in `CHANGELOG.md` (newest first, `## x.y.z - YYYY-MM-DD`) and in `factorio-mod/cnsim-bridge/changelog.txt` (say "nothing changed in the mod" if so), and raise `package.json` and `info.json` to it.
 2. `npm test`, then `npm run build`, then `npm run game-test` (needs Factorio 2.1).
 3. `npm run package`. Read the list it prints.
-4. Try what you made, from the zips and not from the source folder:
-   - unzip `cnsim_<version>.zip` somewhere else and run `./start.sh`: the app opens and works;
-   - with Factorio closed, put `cnsim-bridge_<version>.zip` (unzipped or not) in a clean mods folder, start the game with `--enable-lua-udp 34200`, and check that the Game tab turns green and following works.
-5. Commit, tag, push the tags.
-6. **Mod portal** (https://mods.factorio.com, sign in with your Factorio account): the first time, *Add mod* and upload `cnsim-bridge_<version>.zip`; fill in the page with the texts in [factorio-mod/PORTAL.md](factorio-mod/PORTAL.md). Later, upload the new zip as an update on the mod's page; the portal reads the changelog from the zip.
-7. **GitHub**: make a release for the tag and attach both zips and `SHA256SUMS.txt`. Paste the changelog entries as its text.
-8. After the first publication, put the repository address in `info.json` as `"homepage"` and in `package.json`, and give the number a new patch version when you next release.
+4. Try what you made, from the downloads and not from the source folder:
+   - `node scripts/smoke.mjs`, then unpack a bundle somewhere else and start it: the app opens and works;
+   - with Factorio closed, put `cnsim-bridge_<version>.zip` (zipped) in a clean mods folder, start the game with `--enable-lua-udp 34200`, and check that the Game tab turns green and following works.
+5. Commit, tag, push with the tag. Wait for the checks on GitHub to pass, Windows included.
+6. **GitHub**: make a release for the tag and attach the four downloads and `SHA256SUMS.txt` from `release/` (that version's only). Paste the changelog entries as its text.
+7. **Mod portal** (not done yet; https://mods.factorio.com, sign in with your Factorio account): the first time, *Add mod* and upload `cnsim-bridge_<version>.zip`; fill in the page with the texts in [factorio-mod/PORTAL.md](factorio-mod/PORTAL.md). Later, upload the new zip as an update on the mod's page; the portal reads the changelog from the zip. After the first upload, change the "not yet" lines about the mod portal in the README, `factorio-mod/README.md` and the handbook.
+
+The first time only, on GitHub: **Settings → Pages → Source: GitHub Actions**, and **Settings → Code security → Private vulnerability reporting: enable** (SECURITY.md points there).
 
 ## Hosting the app as a web page?
 

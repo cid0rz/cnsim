@@ -9,7 +9,7 @@ What to enter on the mod's page at https://mods.factorio.com when you publish `c
 | Category | Utilities |
 | Tags | the closest of the portal's own list (Circuit network, Trains) |
 | Licence | MIT |
-| Source code / homepage | the repository address |
+| Source code / homepage | https://github.com/cid0rz/cnsim |
 | Thumbnail | the one inside the zip (144 × 144) |
 
 ## Description
@@ -29,7 +29,7 @@ With both:
 
 1. Install this mod and enable it.
 2. Start Factorio with the launch option `--enable-lua-udp 34200`. In Steam: right-click Factorio → Properties → Launch options.
-3. Start the CNSim app and open its **Game** tab.
+3. Start the CNSim app (https://github.com/cid0rz/cnsim/releases) and open its **Game** tab.
 
 ### Good to know
 

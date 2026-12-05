@@ -1,6 +1,6 @@
 ---------------------------------------------------------------------------------------------------
 Version: 0.8.0
-Date: 2026-12-02
+Date: 2026-12-06
   Features:
     - The live view reports what has no electricity and which wires are gone.
     - Following a circuit where it is built moves your view there; the chat gets a link to it.

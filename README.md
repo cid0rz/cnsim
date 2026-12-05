@@ -8,23 +8,33 @@ An unofficial fan project, not affiliated with Wube Software. It runs on your ow
 
 ## Get it
 
-Developed and tested on Linux, in Chrome/Chromium, with Steam's Factorio 2.1. The Windows and macOS paths are included but have not been tried.
+There are two parts: the **app**, which is all you need to simulate, and the optional **mod**, which lets the app follow the game you are playing.
 
-### Download (needs only Node.js)
+### The app
 
-1. Install [Node.js](https://nodejs.org) 22 or newer.
-2. From the **Releases** page of this repository, download `cnsim_<version>.zip` and unzip it.
-3. Run `./start.sh` (Linux, macOS) or double-click `start.bat` (Windows). The app opens in your browser, at an address that works on this computer only. Stop it with Ctrl+C.
+Everything runs on your own computer: you start it and it opens in your browser, at an address that works on this computer only. Stop it with Ctrl+C. Take one of these from the [**Releases**](https://github.com/cid0rz/cnsim/releases) page:
 
-The download holds the built app and its small server, the mod (`mod/`) and a README. Nothing is installed. The server is for this computer only; do not make it reachable from others (see [SECURITY.md](SECURITY.md)).
+| You have | Download | Then | Needs |
+|---|---|---|---|
+| **Windows** (64-bit) | `cnsim_<version>_windows-x64.zip` | Unzip it all (right-click → *Extract All*), double-click `start.bat` | Nothing |
+| **Linux** (64-bit PC) | `cnsim_<version>_linux-x64.tar.gz` | `tar xzf cnsim_*_linux-x64.tar.gz`, then `./start.sh` in the folder | Nothing (glibc, as any common distribution has) |
+| Node.js already, or macOS, ARM… | `cnsim_<version>.zip` (small) | Unzip, `./start.sh` or `start.bat` | [Node.js](https://nodejs.org) 22 or newer |
+
+The first two carry the official Node.js with them. Nothing is installed anywhere: delete the folder and it is gone. `SHA256SUMS.txt` on the release lets you check a download. `--port N` and `--no-open` work with every start script.
+
+Windows may warn about running a downloaded script (*More info* → *Run anyway*): the files are not signed.
+
+Developed and tested on Linux, in Chrome/Chromium, with Steam's Factorio 2.1. The Windows bundle is built and started by an automatic check; using it with the game on Windows, and anything on macOS, has not been tried.
 
 ### From the source
+
+Clone the repository, or take **Source code** from a release (or *Code → Download ZIP*), with [Node.js](https://nodejs.org) 22.18 or newer. The first run needs the internet to fetch the libraries.
 
 ```bash
 ./start.sh       # install if needed, start the app and open the browser (--prod, --port N, --no-open)
 ```
 
-Or step by step:
+Or step by step, which is also the way on Windows:
 
 ```bash
 npm install
@@ -32,14 +42,29 @@ npm run dev         # http://localhost:3000 (this computer only)
 npm test            # engine and challenge tests (vitest)
 npm run build
 npm run game-test   # compare the simulator with your installed game (see below)
-npm run package     # the release zips (see RELEASING.md)
+npm run package     # the release downloads (see RELEASING.md)
 ```
+
+The server is for this computer only; do not make it reachable from others (see [SECURITY.md](SECURITY.md)).
+
+### The mod (to follow your game)
+
+**CNSim bridge** can be installed in these ways. Take the one made for your version of the app.
+
+| Way | How |
+|---|---|
+| From the download | With Factorio closed, copy `mod/cnsim-bridge_<version>.zip`, still zipped, into Factorio's mods folder |
+| From the release page | The same zip is attached on its own |
+| From the source | `npm run install-mod`, with Factorio closed |
+| From the game's *Mods* menu | **Not yet:** the mod is not on the Factorio mod portal. Once it is: *Mods* → *Install* → search **CNSim bridge** |
+
+The mods folder is `%APPDATA%\Factorio\mods` on Windows, `~/.factorio/mods` on Linux and `~/Library/Application Support/factorio/mods` on macOS.
 
 ### Follow your game (optional)
 
 The simulator works without Factorio. To see your running game in it you need the **CNSim bridge** mod and a launch option:
 
-1. **Install the mod:** in the game, *Mods* → search **CNSim bridge** (or from the mod portal, or the zip in the download, or `npm run install-mod`).
+1. **Install the mod** (above) and enable it under *Mods* in the game.
 2. **Start Factorio with** `--enable-lua-udp 34200` (Steam: Properties → Launch options). The game then listens on that port on this computer only.
 3. **Open the app's Game tab**, then load a game. The dot turns green.
 
@@ -53,7 +78,7 @@ The app does not contain the game's art. Where Factorio is installed it reads th
 
 | | |
 |---|---|
-| **[Handbook](docs/cnsim-handbook.html)** | One offline HTML file with pictures and clips: every feature, the architecture and the rail dispatcher 2.0 step by step. Download it and open it in a browser. |
+| **[Handbook](https://cid0rz.github.io/cnsim/)** | Every feature, the architecture and the rail dispatcher 2.0 step by step, with pictures and clips. Also one offline file: [docs/cnsim-handbook.html](docs/cnsim-handbook.html). |
 | [Rail dispatcher 2.0 guide](docs/rail-dispatcher-2.0-guide.md) | Learn the train logistics showcase: how it runs, how every row works, exercises. Also [1.0](docs/rail-dispatcher-1.0-how-it-works.md), the [design](docs/rail-dispatcher-2.0-design.md) and the [plan](docs/rail-dispatcher-2.0-plan.md). |
 | [factorio-mod/README.md](factorio-mod/README.md) | The mod: setup, use, what is tested and what needs a real player |
 | [CHANGELOG.md](CHANGELOG.md) | What changed in the app (the mod has its own, in `factorio-mod/cnsim-bridge/changelog.txt`) |
@@ -206,7 +231,7 @@ factorio-mod/test-runner/      test commands the headless server adds to its cop
 src/minigame/showcase/         the rail dispatcher showcases: circuits, positions, lessons and app entries
 tools/factorio/                headless server, comparison, game data; icon and UDP relay served by Vite
 tools/serve.ts                 the server of a release: the built app, icons and relay, for this computer only
-scripts/                       install-mod, assets, and package (the release zips; scripts/lib has the checks)
+scripts/                       install-mod, assets, package (the release downloads; scripts/lib has the checks) and smoke
 docs/handbook/                 the handbook: chapters, drawings, and the scripts that capture its pictures
 RELEASING.md, CHANGELOG.md     how releases and version numbers work, and what changed
 ```

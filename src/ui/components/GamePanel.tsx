@@ -58,8 +58,7 @@ const Rate: React.FC<NonNullable<Props['rate']>> = ({ every, missed, numbered })
   if (!numbered) {
     return (
       <p className="text-amber-400 leading-relaxed">
-        This mod reports {every > 1 ? `every ${every} ticks` : 'a large circuit only every few ticks'}, so short pulses can be missed. Quit Factorio and run{' '}
-        <Code>npm run install-mod</Code> to receive every tick.
+        This mod reports {every > 1 ? `every ${every} ticks` : 'a large circuit only every few ticks'}, so short pulses can be missed. Update the mod to receive every tick.
       </p>
     );
   }
@@ -109,8 +108,8 @@ export const GamePanel: React.FC<Props> = ({ bridge, watching, tick, rate, pause
         </div>
         {online && status && checkMod(status.mod) === 'older' && (
           <p className="text-amber-400 leading-relaxed">
-            The mod in your game is {status.mod}; this app was made for {WANTED_MOD}. It works, but without what came later. Quit Factorio and update the mod (from the
-            mod portal, or <Code>npm run install-mod</Code>).
+            The mod in your game is {status.mod}; this app was made for {WANTED_MOD}. It works, but without what came later. Quit Factorio and update the mod: the zip in
+            the download's <Code>mod</Code> folder, or <Code>npm run install-mod</Code> from the source.
           </p>
         )}
         {online && status && checkMod(status.mod) === 'newer' && (
@@ -120,14 +119,14 @@ export const GamePanel: React.FC<Props> = ({ bridge, watching, tick, rate, pause
         )}
         {paused && !canResume && (
           <p className="text-zinc-400 leading-relaxed">
-            This mod version cannot hear the app while paused. Continue in the game with <Code>/cnsim-resume</Code>, then quit Factorio and run{' '}
-            <Code>npm run install-mod</Code>.
+            This mod version cannot hear the app while paused. Continue in the game with <Code>/cnsim-resume</Code>, then quit Factorio and update the mod.
           </p>
         )}
         {!online && !paused && (
           <ol className="list-decimal pl-4 space-y-1 text-zinc-400 leading-relaxed">
             <li>
-              Install the mod once with <Code>npm run install-mod</Code> and enable <b>CNSim bridge</b> under Mods.
+              Install the mod once: put the zip from the download's <Code>mod</Code> folder in Factorio's mods folder (from the source,{' '}
+              <Code>npm run install-mod</Code>), and enable <b>CNSim bridge</b> under Mods.
             </li>
             <li>
               In Steam, set Factorio's launch options to <Code>--enable-lua-udp {gamePort}</Code>
@@ -171,7 +170,7 @@ export const GamePanel: React.FC<Props> = ({ bridge, watching, tick, rate, pause
             </p>
             {online && status && !canFollow && (
               <p className="text-amber-400 leading-relaxed">
-                Following needs mod 0.5.0: quit Factorio, run <Code>npm run install-mod</Code> and start it again.
+                Following needs mod 0.5.0: quit Factorio, update the mod and start it again.
               </p>
             )}
           </>

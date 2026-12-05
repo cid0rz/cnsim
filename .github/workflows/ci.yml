@@ -1,0 +1,28 @@
+# Tests, builds the downloads and starts them, on Linux and Windows. The tests that need Factorio
+# are skipped here (npm run game-test, on a computer that has the game).
+name: test
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run package
+      - run: node scripts/smoke.mjs
