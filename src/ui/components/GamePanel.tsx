@@ -108,8 +108,8 @@ export const GamePanel: React.FC<Props> = ({ bridge, watching, tick, rate, pause
         </div>
         {online && status && checkMod(status.mod) === 'older' && (
           <p className="text-amber-400 leading-relaxed">
-            The mod in your game is {status.mod}; this app was made for {WANTED_MOD}. It works, but without what came later. Quit Factorio and update the mod: the zip in
-            the download's <Code>mod</Code> folder, or <Code>npm run install-mod</Code> from the source.
+            The mod in your game is {status.mod}; this app was made for {WANTED_MOD}. It works, but without what came later. Update it under Mods in the game, or with
+            the zip in the download's <Code>mod</Code> folder (from the source, <Code>npm run install-mod</Code>).
           </p>
         )}
         {online && status && checkMod(status.mod) === 'newer' && (
@@ -125,8 +125,8 @@ export const GamePanel: React.FC<Props> = ({ bridge, watching, tick, rate, pause
         {!online && !paused && (
           <ol className="list-decimal pl-4 space-y-1 text-zinc-400 leading-relaxed">
             <li>
-              Install the mod once: put the zip from the download's <Code>mod</Code> folder in Factorio's mods folder (from the source,{' '}
-              <Code>npm run install-mod</Code>), and enable <b>CNSim bridge</b> under Mods.
+              Install the mod once: in the game, <b>Mods</b> → <b>Install</b> → <b>CNSim bridge</b>. Or put the zip from the download's{' '}
+              <Code>mod</Code> folder in Factorio's mods folder (from the source, <Code>npm run install-mod</Code>).
             </li>
             <li>
               In Steam, set Factorio's launch options to <Code>--enable-lua-udp {gamePort}</Code>

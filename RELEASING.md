@@ -59,7 +59,7 @@ A number that was uploaded cannot be used again, and a bad file cannot be swappe
    - with Factorio closed, put `cnsim-bridge_<version>.zip` (zipped) in a clean mods folder, start the game with `--enable-lua-udp 34200`, and check that the Game tab turns green and following works.
 5. Commit, tag, push with the tag. Wait for the checks on GitHub to pass, Windows included.
 6. **GitHub**: make a release for the tag and attach the four downloads and `SHA256SUMS.txt` from `release/` (that version's only). Paste the changelog entries as its text.
-7. **Mod portal** (not done yet; https://mods.factorio.com, sign in with your Factorio account): the first time, *Add mod* and upload `cnsim-bridge_<version>.zip`; fill in the page with the texts in [factorio-mod/PORTAL.md](factorio-mod/PORTAL.md). Later, upload the new zip as an update on the mod's page; the portal reads the changelog from the zip. After the first upload, change the "not yet" lines about the mod portal in the README, `factorio-mod/README.md` and the handbook.
+7. **Mod portal** (https://mods.factorio.com/mod/cnsim-bridge, sign in with your Factorio account): upload the new `cnsim-bridge_<version>.zip` as an update on the mod's page; the portal reads the changelog from the zip. The texts of the page are in [factorio-mod/PORTAL.md](factorio-mod/PORTAL.md).
 
 The first time only, on GitHub: **Settings → Pages → Source: GitHub Actions**, and **Settings → Code security → Private vulnerability reporting: enable** (SECURITY.md points there).
 

@@ -53,10 +53,10 @@ The server is for this computer only; do not make it reachable from others (see 
 
 | Way | How |
 |---|---|
-| From the download | With Factorio closed, copy `mod/cnsim-bridge_<version>.zip`, still zipped, into Factorio's mods folder |
+| **In the game** (easiest) | *Mods* → *Install* → search **CNSim bridge** → install. It comes from the [Factorio mod portal](https://mods.factorio.com/mod/cnsim-bridge) and the game keeps it up to date |
+| From the app download | With Factorio closed, copy `mod/cnsim-bridge_<version>.zip`, still zipped, into Factorio's mods folder |
 | From the release page | The same zip is attached on its own |
 | From the source | `npm run install-mod`, with Factorio closed |
-| From the game's *Mods* menu | **Not yet:** the mod is not on the Factorio mod portal. Once it is: *Mods* → *Install* → search **CNSim bridge** |
 
 The mods folder is `%APPDATA%\Factorio\mods` on Windows, `~/.factorio/mods` on Linux and `~/Library/Application Support/factorio/mods` on macOS.
 

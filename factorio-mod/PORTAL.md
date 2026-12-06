@@ -1,6 +1,6 @@
 # Texts for the Factorio mod portal
 
-What to enter on the mod's page at https://mods.factorio.com when you publish `cnsim-bridge_<version>.zip` (see [RELEASING.md](../RELEASING.md)). The portal takes the title, version, description and changelog from the zip; the rest is typed on the page.
+The texts of the mod's page, https://mods.factorio.com/mod/cnsim-bridge. What to enter there when you publish `cnsim-bridge_<version>.zip` (see [RELEASING.md](../RELEASING.md)). The portal takes the title, version, description and changelog from the zip; the rest is typed on the page.
 
 | Field | Entry |
 |---|---|

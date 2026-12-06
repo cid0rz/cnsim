@@ -115,8 +115,9 @@ START
   Stop it with Ctrl+C. Options: --port N, --no-open.
 
 FOLLOW YOUR GAME (optional)
-  1. With Factorio closed, copy mod/cnsim-bridge_${modVersion}.zip (do not unzip it) into the mods folder,
-     then enable "CNSim bridge" under Mods in the game:
+  1. In the game: Mods > Install > search "CNSim bridge" (https://mods.factorio.com/mod/cnsim-bridge).
+     Or, with Factorio closed, copy mod/cnsim-bridge_${modVersion}.zip (do not unzip it) into the mods folder
+     and enable it under Mods:
        Windows  %APPDATA%\\Factorio\\mods
        Linux    ~/.factorio/mods
        macOS    ~/Library/Application Support/factorio/mods

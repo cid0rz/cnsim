@@ -9,9 +9,9 @@ It is an unofficial mod, not affiliated with or endorsed by Wube Software. MIT l
 You need three things: the mod, a launch option for the game, and the CNSim app running on the same computer.
 
 1. **Install the mod** with Factorio closed, in any one of these ways, then make sure it is enabled under the game's **Mods** menu:
+   - **in the game** (easiest): **Mods** → **Install** → search **CNSim bridge**. It comes from the [Factorio mod portal](https://mods.factorio.com/mod/cnsim-bridge), and the game keeps it up to date;
    - from a CNSim release: put `cnsim-bridge_<version>.zip`, still zipped, in the `mods` folder. It is attached to the release on its own, and the app's downloads hold it in `mod/`;
-   - from the source: `npm run install-mod` copies the mod into the mods folder (run it again after updating the app). It looks in the usual places; pass a folder, or set `FACTORIO_MODS`, if yours is elsewhere;
-   - from the game or the mod portal: **not yet**, the mod has not been published there. Once it is: **Mods** → **Install** → search **CNSim bridge**.
+   - from the source: `npm run install-mod` copies the mod into the mods folder (run it again after updating the app). It looks in the usual places; pass a folder, or set `FACTORIO_MODS`, if yours is elsewhere.
 
    The `mods` folder is `~/.factorio/mods` on Linux, `%APPDATA%\Factorio\mods` on Windows and `~/Library/Application Support/factorio/mods` on macOS.
 
