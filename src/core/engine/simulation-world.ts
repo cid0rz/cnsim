@@ -12,7 +12,8 @@ import { TestBench, createBench, activeCase, injectedAt, injectionsDiffer } from
 import type { Script } from './script.js';
 import { ChallengeDef, readChallenge } from '../challenge-format.js';
 import type { LiveFrame, LiveTrain } from '../live.js';
-import { TrainSystem, TrainSnapshot, DEFAULT_TRAIN_SETTINGS, railDataOf, renumberRailData } from '../trains/train-system.js';
+import { TrainSystem, TrainSnapshot, DEFAULT_TRAIN_SETTINGS, railDataOf, renumberRailData, carPosition } from '../trains/train-system.js';
+import { InserterSystem, InserterSnapshot } from '../trains/inserters.js';
 
 /** Everything needed to restore the simulation to a given tick (configuration excluded). */
 export interface WorldSnapshot {
@@ -22,8 +23,10 @@ export interface WorldSnapshot {
   states: Map<number, unknown>;
   /** Network values reported by the game (live view): they cannot be recomputed from outputs. */
   networks?: Map<string, SignalMap>;
-  /** Where the simulated trains were and what they and the chests they serve held. */
+  /** Where the simulated trains were and what they held. */
   trains?: TrainSnapshot;
+  /** When the inserters that were swinging deliver. */
+  inserters?: InserterSnapshot;
 }
 
 export interface Breakpoint {
@@ -68,6 +71,7 @@ export class SimulationWorld {
   public bench: TestBench = createBench();
   /** Trains following the schedules of the loaded blueprint. */
   public readonly trains = new TrainSystem(this);
+  public readonly inserters = new InserterSystem(this, carPosition);
 
   private nextEntityId = 1;
   private history: WorldSnapshot[] = [];
@@ -162,7 +166,9 @@ export class SimulationWorld {
     if (this.live) this.resetSimulation();
     this.revision++;
     this.wireGraph.markDirty();
+    for (const e of this.entities.values()) e.settingsChanged();
     this.trains.sync();
+    this.inserters.bind();
     this.markDriven();
     for (const e of this.entities.values()) if (e.isStaticSource) e.commitOutputs();
     this.aggregateWireNetworks();
@@ -352,6 +358,7 @@ export class SimulationWorld {
     for (const e of this.entities.values()) e.evaluate(ctx);
     this.updateSinks(ctx);
     this.trains.step(ctx);
+    this.inserters.step(ctx.tick);
     for (const e of this.entities.values()) e.commitOutputs();
     this.currentTick++;
     this.aggregateWireNetworks();
@@ -393,6 +400,8 @@ export class SimulationWorld {
     this.history = [];
     this.wireGraph.markDirty();
     this.trains.reset();
+    this.inserters.reset();
+    this.markDriven();
     this.drive(0, false);
     for (const e of this.entities.values()) if (e.isStaticSource) e.commitOutputs();
     this.aggregateWireNetworks();
@@ -417,7 +426,7 @@ export class SimulationWorld {
       if (s !== undefined) states.set(id, s);
     }
     this.recordedRevision = this.revision;
-    this.history.push({ tick: this.currentTick, rng: this.rngState, outputs, states, trains: this.trains.snapshot() });
+    this.history.push({ tick: this.currentTick, rng: this.rngState, outputs, states, trains: this.trains.snapshot(), inserters: this.inserters.snapshot() });
     if (this.history.length > this.maxHistoryLength) this.history.shift();
   }
 
@@ -425,6 +434,7 @@ export class SimulationWorld {
     this.currentTick = s.tick;
     this.rngState = s.rng;
     this.trains.restore(s.trains);
+    this.inserters.restore(s.inserters);
     this.drive(s.tick, false);
     for (const [id, e] of this.entities) {
       e.setActiveOutputs(s.outputs.get(id) ?? new Map());

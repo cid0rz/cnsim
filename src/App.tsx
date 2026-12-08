@@ -18,6 +18,9 @@ import { EntityConfigModal } from './ui/components/EntityConfigModal.js';
 import { EntityInspector } from './ui/components/EntityInspector.js';
 import { BlueprintModal } from './ui/components/BlueprintModal.js';
 import { BlueprintWorkbench } from './ui/components/workbench/BlueprintWorkbench.js';
+import { VersionBadge } from './ui/components/VersionBadge.js';
+import { LibraryModal } from './ui/components/LibraryModal.js';
+import { addToLibrary, replaceInLibrary } from './core/blueprint/library.js';
 import { MinigamePanel } from './ui/components/MinigamePanel.js';
 import { GamePanel } from './ui/components/GamePanel.js';
 import { ChallengeBanner } from './ui/components/ChallengeBanner.js';
@@ -51,7 +54,7 @@ import { downloadText } from './ui/download.js';
 import { SignalID, signalKey } from './core/types/signal.js';
 import { Direction } from './core/entities/base-entity.js';
 import {
-  Play, Pause, StepForward, StepBack, RotateCcw, FileCode, Package, MousePointer2, Scissors, Undo2, Redo2, Eye, EyeOff, HelpCircle, Trash2, FastForward, Spline, PanelRightClose, PanelRightOpen, Save
+  Play, Pause, StepForward, StepBack, RotateCcw, FileCode, Package, MousePointer2, Scissors, Undo2, Redo2, Eye, EyeOff, HelpCircle, Trash2, FastForward, Spline, PanelRightClose, PanelRightOpen, Save, BookOpen
 } from 'lucide-react';
 
 const SPEEDS = [1, 5, 15, 30, 60, 120, 300, 600, 3000];
@@ -159,6 +162,9 @@ export const App: React.FC = () => {
   const [pauseOnBreakpoint, setPauseOnBreakpoint] = useState(true);
   const [bpOpen, setBpOpen] = useState<null | 'import' | 'export' | 'examples'>(null);
   const [workbenchOpen, setWorkbenchOpen] = useState(false);
+  const [libraryOpen, setLibraryOpen] = useState(false);
+  /** A library entry to open in the workbench. */
+  const [workbenchRequest, setWorkbenchRequest] = useState<{ text: string; seq: number; libraryId?: string }>();
   const [toast, setToast] = useState<{ text: string; kind: 'info' | 'warn' | 'bp' } | null>(null);
   const [focusReq, setFocusReq] = useState(0);
   const [helpOpen, setHelpOpen] = useState(false);
@@ -930,7 +936,16 @@ export const App: React.FC = () => {
         loadCapture(c, true);
         return showToast(`Watching with ${c.owner ?? 'the others'}. Ctrl+Z brings your board back.`);
       }
-      showToast(`${c.id ? `${c.count} entities` : 'A blueprint'} arrived from the game: open the Game tab to load ${c.id ? 'them' : 'it'}`);
+      if (c.id === undefined) {
+        // a blueprint or book held in the game: it goes to the library
+        try {
+          const { entry, existed } = addToLibrary(store, c.bp, 'game', Date.now());
+          return showToast(`“${entry.label}” arrived from the game${existed ? ', already in your library' : ' and is in your library'}: press B to see it`);
+        } catch (e) {
+          return showToast(`A blueprint arrived from the game, but it could not be kept in the library: ${(e as Error).message} Open the Game tab to load it.`, 'warn');
+        }
+      }
+      showToast(`${c.count} entities arrived from the game: open the Game tab to load them`);
     },
     onFollow: (found) => {
       const sent = sentRef.current;
@@ -1033,7 +1048,7 @@ export const App: React.FC = () => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 's') {
         e.preventDefault(); // not the browser's "save page"
-        if (editingId !== null || bpOpen || boardsOpen || workbenchOpen || challengeEditor) return;
+        if (editingId !== null || bpOpen || boardsOpen || workbenchOpen || libraryOpen || challengeEditor) return;
         const known = boardName !== undefined && listSaves(store).some((s) => s.name === boardName);
         const problem = known ? saveBoard(boardName) : undefined;
         if (!known) setBoardsOpen(true);
@@ -1042,7 +1057,7 @@ export const App: React.FC = () => {
       }
       const t = e.target as HTMLElement;
       if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
-      if (editingId !== null || bpOpen || boardsOpen || workbenchOpen || challengeEditor) return;
+      if (editingId !== null || bpOpen || boardsOpen || workbenchOpen || libraryOpen || challengeEditor) return;
       const k = e.key;
       if ((e.ctrlKey || e.metaKey) && k.toLowerCase() === 'z') {
         e.preventDefault();
@@ -1104,6 +1119,7 @@ export const App: React.FC = () => {
       } else if (k === 'w' || k === 'W') cycleWireView();
       else if (k === '?') setHelpOpen((h) => !h);
       else if (k === 'f' || k === 'F') setFocusReq((f) => f + 1);
+      else if (k === 'b' || k === 'B') setLibraryOpen(true);
       else {
         const entry = PALETTE.find((p) => p.hotkey === k);
         if (entry) setTool({ mode: 'place', name: entry.name });
@@ -1120,7 +1136,7 @@ export const App: React.FC = () => {
     const up = (e: KeyboardEvent) => {
       if (e.key !== 'Alt' || !altAlone.current) return;
       altAlone.current = false;
-      if (editingId !== null || bpOpen || boardsOpen || workbenchOpen || challengeEditor) return;
+      if (editingId !== null || bpOpen || boardsOpen || workbenchOpen || libraryOpen || challengeEditor) return;
       e.preventDefault(); // not the browser's menu
       setAltMode((a) => !a);
     };
@@ -1142,7 +1158,7 @@ export const App: React.FC = () => {
     const onPaste = (e: ClipboardEvent) => {
       const t = e.target as HTMLElement;
       if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
-      if (editingId !== null || bpOpen || boardsOpen || workbenchOpen || challengeEditor) return;
+      if (editingId !== null || bpOpen || boardsOpen || workbenchOpen || libraryOpen || challengeEditor) return;
       const text = e.clipboardData?.getData('text') ?? '';
       let fromText: Clip | null = null;
       try {
@@ -1170,7 +1186,10 @@ export const App: React.FC = () => {
             <span className="font-mono font-black text-[10px] text-zinc-950">CN</span>
           </div>
           <div className="leading-tight">
-            <div className="font-bold text-sm">CNSim</div>
+            <div className="flex items-center gap-1.5">
+              <span className="font-bold text-sm">CNSim</span>
+              <VersionBadge store={store} onNewer={(v) => showToast(`CNSim ${v} is out: click the version next to the name for the link`)} />
+            </div>
             <div className="text-[9px] text-zinc-500">Factorio 2.x circuit simulator</div>
           </div>
         </div>
@@ -1245,6 +1264,13 @@ export const App: React.FC = () => {
         </button>
         <button onClick={() => setBpOpen('import')} className="flex items-center gap-1.5 px-3 py-1.5 rounded text-xs bg-zinc-800 hover:bg-zinc-700 border border-zinc-700">
           <FileCode className="w-3.5 h-3.5 text-amber-400" /> Blueprint
+        </button>
+        <button
+          onClick={() => setLibraryOpen(true)}
+          title="Blueprint library (B): blueprints and books sent from the game or kept here"
+          className="flex items-center gap-1.5 px-3 py-1.5 rounded text-xs bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 shrink-0"
+        >
+          <BookOpen className="w-3.5 h-3.5 text-amber-400 shrink-0" /> <span className="hidden xl:inline">Library</span>
         </button>
         <button
           onClick={() => setWorkbenchOpen(true)}
@@ -1589,6 +1615,19 @@ export const App: React.FC = () => {
           return c ? clipToString(c) : null;
         }}
         gameString={bridge.capture?.bp}
+        request={workbenchRequest}
+        onKeep={(text, libraryId) => {
+          try {
+            if (libraryId) {
+              const entry = replaceInLibrary(store, libraryId, text);
+              return { done: `“${entry.label}” is back in the library with the changes.`, libraryId: entry.id };
+            }
+            const { entry, existed } = addToLibrary(store, text, 'workbench', Date.now());
+            return { done: existed ? `“${entry.label}” was already in the library.` : `“${entry.label}” is in the library (B).`, libraryId: entry.id };
+          } catch (e) {
+            return { error: (e as Error).message, done: '', libraryId: libraryId ?? '' };
+          }
+        }}
         onPlace={(text) => {
           setWorkbenchOpen(false);
           startPaste(clipFromText(text));
@@ -1640,6 +1679,34 @@ export const App: React.FC = () => {
           }}
         />
       )}
+      {libraryOpen && (
+        <LibraryModal
+          store={store}
+          boardString={() => (world.entities.size ? world.exportBlueprint(boardName ?? 'CNSim circuit') : null)}
+          onOpenOnBoard={(text) => {
+            setLibraryOpen(false);
+            loadCapture({ bp: text }, false);
+          }}
+          onPlace={(text) => {
+            setLibraryOpen(false);
+            startPaste(clipFromText(text));
+          }}
+          onWorkbench={(text, id) => {
+            setLibraryOpen(false);
+            setWorkbenchRequest((r) => ({ text, libraryId: id, seq: (r?.seq ?? 0) + 1 }));
+            setWorkbenchOpen(true);
+          }}
+          onSendToGame={
+            bridge.online
+              ? (text) => {
+                  setLibraryOpen(false);
+                  askGame({ t: 'blueprint', bp: text });
+                }
+              : undefined
+          }
+          onClose={() => setLibraryOpen(false)}
+        />
+      )}
       {boardsOpen && (
         <BoardsModal store={store} currentName={boardName} current={currentBoard} onSave={saveBoard} onLoad={loadBoard} onClose={() => setBoardsOpen(false)} />
       )}
@@ -1685,6 +1752,7 @@ const HelpOverlay: React.FC<{ onClose: () => void }> = ({ onClose }) => {
     ['Alt or Tab', 'Toggle alt mode (settings & outputs on the board)'],
     ['W', 'Cycle wire display: all / dimmed / focus on selection'],
     ['F', 'Fit view to circuit'],
+    ['B', 'Blueprint library: blueprints and books sent from the game (Ctrl+Alt+V there)'],
     ['Ctrl+Z / Ctrl+Shift+Z', 'Undo / redo'],
     ['Ctrl+S', 'Save the board under its name'],
     ['Shift+drag · Ctrl+click · Ctrl+A', 'Box select · toggle · select all'],

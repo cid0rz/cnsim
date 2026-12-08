@@ -94,7 +94,7 @@ function lessons({ office, stations }: Dispatcher2): TestCase[] {
 
   const exact = lesson('The train loads exactly what was ordered', 1200);
   exact.check(stations.A.watch.loaded, OUT_GREEN, STATION.loaded, '≤', 80, 0, 1200, 'never more than the order');
-  exact.check(stations.A.watch.job, OUT_RED, STATION.amount, '=', 80, 170, 1080, 'A remembers its job until the train leaves');
+  exact.check(stations.A.watch.job, OUT_RED, STATION.amount, '=', 80, 170, 1020, 'A remembers its job until the train leaves');
   exact.check(stations.A.watch.job, OUT_RED, STATION.amount, '=', 0, 1130, 1200, 'and forgets it afterwards');
 
   const supplied = lesson('W ends up with the 120 plates it wants', 4900);

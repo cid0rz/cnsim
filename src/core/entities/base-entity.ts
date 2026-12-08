@@ -204,6 +204,9 @@ export abstract class BaseEntity {
     this.links = undefined;
   }
 
+  /** Called after the entity's settings may have changed (any edit of the board), to drop what it worked out from them. */
+  public settingsChanged(): void {}
+
   /** Extra per-entity simulation state for time travel (e.g. selector random state). */
   public saveState(): unknown {
     return undefined;

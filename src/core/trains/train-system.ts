@@ -1,7 +1,8 @@
 /**
  * Trains without rails: they follow the schedules of the board's blueprint from stop to stop,
- * each trip taking a time in proportion to its distance, and inserters move items between chests
- * and wagons while a train stands. There is no track, so no signals, blocks, collisions or fuel.
+ * each trip taking a time in proportion to its distance, while inserters (inserters.ts) move items
+ * between chests and the wagons of a standing train. There is no track, so no signals, blocks,
+ * collisions or fuel.
  *
  * Everything that moves is kept here, apart from the configuration: a reset puts the trains back
  * where the blueprint has them and the chests back to their set contents.
@@ -9,10 +10,9 @@
 import type { SimulationWorld } from '../engine/simulation-world.js';
 import type { SimulationContext } from '../entities/base-entity.js';
 import { GenericEntity } from '../entities/passive.js';
-import { StorageChest, InventoryItem } from '../entities/storage-chest.js';
-import { bounds, dirVector } from '../geometry.js';
-import { SignalID, SignalMap, addKey, addSignals, normalizeSignal, parseSignalKey, signalKey, sortedKeys } from '../types/signal.js';
-import { ITEM_STACK_SIZES } from '../types/signal-catalog.js';
+import { dirVector } from '../geometry.js';
+import { WAGON_SLOTS, slotsUsed, stackSize } from './inserters.js';
+import { SignalID, SignalMap, addKey, addSignals, normalizeSignal, signalKey } from '../types/signal.js';
 import { RailData, Schedule, ScheduleRecord, TrainSight, bind, evaluateConditions, stationLabel, unknownConditions } from './schedule.js';
 
 export interface TrainSettings {
@@ -33,18 +33,6 @@ const CAR_LENGTH = 7;
 const FIRST_CAR = 3;
 /** The track runs this far to the left of a train stop. */
 const STOP_OFFSET = 2;
-const WAGON_SLOTS = 40;
-const CHEST_SLOTS: Record<string, number> = { 'wooden-chest': 16, 'iron-chest': 32 };
-/** Ticks per swing and items per swing without research. */
-const INSERTERS: Record<string, { swing: number; hand: number; reach?: number }> = {
-  'burner-inserter': { swing: 76, hand: 1 },
-  inserter: { swing: 72, hand: 1 },
-  'long-handed-inserter': { swing: 50, hand: 1, reach: 2 },
-  'fast-inserter': { swing: 26, hand: 1 },
-  'bulk-inserter': { swing: 26, hand: 2 },
-  'stack-inserter': { swing: 26, hand: 6 }
-};
-
 export interface Point {
   x: number;
   y: number;
@@ -106,31 +94,14 @@ export type TrainPlace =
   | { moving: false; cars: Point[]; facing: Point }
   | { moving: true; from: Point; to: Point; at: Point };
 
-interface Transfer {
-  inserter: GenericEntity;
-  chest: StorageChest;
-  car: number;
-  load: boolean;
-}
-
 export interface TrainSnapshot {
   trains: TrainState[];
-  chests: [number, InventoryItem[] | undefined][];
   stops: [number, SignalMap][];
 }
 
 const isStop = (e: unknown): e is GenericEntity => e instanceof GenericEntity && e.name === 'train-stop';
 const stationName = (stop: GenericEntity): string => String(stop.raw.station ?? '');
 const copyState = (s: TrainState): TrainState => ({ ...s, added: [...s.added], cargo: s.cargo.map((c) => ({ ...c })) });
-const stackSize = (key: string) => ITEM_STACK_SIZES[parseSignalKey(key).name] ?? 100;
-const slotsUsed = (items: SignalMap) => Object.keys(items).reduce((n, key) => n + Math.ceil(items[key] / stackSize(key)), 0);
-
-/** How many more of an item fit into a container with this many slots. */
-function room(items: SignalMap, key: string, slots: number): number {
-  const size = stackSize(key);
-  const partly = (size - ((items[key] ?? 0) % size)) % size;
-  return partly + Math.max(0, slots - slotsUsed(items)) * size;
-}
 
 /** Centre of the `car`th car (0 is the front) of a train standing at a stop. */
 export function carPosition(stop: GenericEntity, car: number): Point {
@@ -150,8 +121,6 @@ export class TrainSystem {
   public trains: Train[] = [];
   public states: TrainState[] = [];
   private stops: GenericEntity[] = [];
-  /** Which inserters serve a train at a stop, by `stop:train`. */
-  private transfers = new Map<string, Transfer[]>();
 
   constructor(private world: SimulationWorld) {}
 
@@ -317,7 +286,7 @@ export class TrainSystem {
         if (state.status !== 'moving') state.status = 'idle';
       } else if (state.status === 'idle') state.status = 'no-path'; // it looks for its stop on the next tick
     });
-    this.bindTransfers();
+    this.markStops();
     this.writeStops();
   }
 
@@ -393,50 +362,10 @@ export class TrainSystem {
     return { status, stop: near?.id, left: 0, duration: 0, index, added: [], waited: 0, idle: 0, cargo: train.cars.map(() => ({})) };
   }
 
-  private bindTransfers(): void {
-    this.transfers.clear();
-    for (const e of this.world.entities.values()) e.driven = false;
-    for (const e of this.world.entities.values()) if (e instanceof StorageChest && e.held && !this.active) e.held = undefined;
+  private markStops(): void {
     for (const stop of this.stops) {
       stop.driven = this.active;
       if (!this.active) stop.trainSignals = {};
-    }
-    if (!this.active) return;
-    const chests = Array.from(this.world.entities.values()).filter((e): e is StorageChest => e instanceof StorageChest);
-    const chestAt = (p: Point) =>
-      chests.find((c) => {
-        const b = bounds(c);
-        return p.x > b.x0 && p.x < b.x1 && p.y > b.y0 && p.y < b.y1;
-      });
-    const inserters = Array.from(this.world.entities.values()).filter((e): e is GenericEntity => e instanceof GenericEntity && e.name in INSERTERS);
-    for (const stop of this.stops) {
-      const ahead = dirVector(stop.direction);
-      this.trains.forEach((train, n) => {
-        const list: Transfer[] = [];
-        train.cars.forEach((car, i) => {
-          if (car.name !== 'cargo-wagon') return;
-          const c = carPosition(stop, i);
-          const onWagon = (p: Point) => {
-            const along = (p.x - c.x) * ahead.x + (p.y - c.y) * ahead.y;
-            const across = (p.x - c.x) * -ahead.y + (p.y - c.y) * ahead.x;
-            return Math.abs(along) <= 3 && Math.abs(across) <= 1;
-          };
-          for (const inserter of inserters) {
-            // an inserter's direction points at where it picks up
-            const reach = INSERTERS[inserter.name].reach ?? 1;
-            const to = dirVector(inserter.direction);
-            const pickup = { x: inserter.position.x + to.x * reach, y: inserter.position.y + to.y * reach };
-            const drop = { x: inserter.position.x - to.x * reach, y: inserter.position.y - to.y * reach };
-            const load = onWagon(drop);
-            if (!load && !onWagon(pickup)) continue;
-            const chest = chestAt(load ? pickup : drop);
-            if (!chest) continue;
-            chest.driven = true;
-            list.push({ inserter, chest, car: i, load });
-          }
-        });
-        if (list.length) this.transfers.set(`${stop.id}:${n}`, list);
-      });
     }
   }
 
@@ -512,7 +441,7 @@ export class TrainSystem {
       }
       state.waited++;
       state.idle++;
-      this.transfer(n, ctx.tick);
+      if (state.stop !== undefined && this.world.inserters.serve(state.stop, n, ctx.tick)) state.idle = 0;
       if (state.status === 'waiting') {
         const sight = this.sight(n, ctx);
         // a record without conditions has nothing to wait for
@@ -583,39 +512,12 @@ export class TrainSystem {
     Object.assign(state, { status: 'moving', from: state.stop, target: stop.id, stop: undefined, left: duration, duration });
   }
 
-  /** One swing of every inserter that serves the train where it stands. */
-  private transfer(n: number, tick: number): void {
-    const state = this.states[n];
-    for (const t of this.transfers.get(`${state.stop}:${n}`) ?? []) {
-      const spec = INSERTERS[t.inserter.name];
-      // the first items arrive after a whole swing
-      if ((tick + 1) % spec.swing !== 0 || !t.inserter.conditionMet) continue;
-      const chest: SignalMap = {};
-      for (const item of t.chest.contents()) if (item.signal && item.count > 0) addKey(chest, signalKey(item.signal), item.count);
-      const wagon = state.cargo[t.car];
-      const [from, to, slots] = t.load ? [chest, wagon, WAGON_SLOTS] : [wagon, chest, CHEST_SLOTS[t.chest.name] ?? 48];
-      const key = sortedKeys(from).find((k) => from[k] > 0 && allows(t.inserter, k) && room(to, k, slots) > 0);
-      if (!key) continue;
-      const set = t.inserter.controlValues.stack_control_input_signal;
-      const hand = set !== undefined && set > 0 ? set : t.inserter.raw.override_stack_size ?? spec.hand;
-      const moved = Math.min(hand, from[key], room(to, key, slots));
-      addKey(from, key, -moved);
-      addKey(to, key, moved);
-      t.chest.held = sortedKeys(chest).map((k) => ({ signal: parseSignalKey(k), count: chest[k] }));
-      state.idle = 0;
-    }
-  }
-
   // ------------------------------------------------------------------ time travel
 
   public snapshot(): TrainSnapshot | undefined {
     if (!this.active) return undefined;
-    const chests = new Map<number, InventoryItem[] | undefined>();
-    for (const list of this.transfers.values()) for (const t of list) chests.set(t.chest.id, t.chest.held);
     return {
       trains: this.states.map(copyState),
-      // `held` is replaced on every change, never edited, so it can be shared
-      chests: Array.from(chests),
       stops: this.stops.map((s) => [s.id, s.trainSignals])
     };
   }
@@ -623,10 +525,6 @@ export class TrainSystem {
   public restore(snapshot: TrainSnapshot | undefined): void {
     if (!snapshot || !this.active) return;
     if (snapshot.trains.length === this.states.length) this.states = snapshot.trains.map(copyState);
-    for (const [id, held] of snapshot.chests) {
-      const chest = this.world.getEntity(id);
-      if (chest instanceof StorageChest) chest.held = held;
-    }
     for (const [id, signals] of snapshot.stops) {
       const stop = this.getStop(id);
       if (stop) stop.trainSignals = signals;
@@ -634,13 +532,6 @@ export class TrainSystem {
   }
 }
 
-/** Whether an inserter's filters let an item through. */
-function allows(inserter: GenericEntity, key: string): boolean {
-  const filters: any[] = inserter.raw.use_filters ? inserter.raw.filters ?? [] : [];
-  if (!filters.length) return true;
-  const listed = filters.some((f) => f.name === parseSignalKey(key).name);
-  return inserter.raw.filter_mode === 'blacklist' ? !listed : listed;
-}
 
 /** Which blueprint train data is worth keeping. */
 export function railDataOf(bp: Record<string, unknown>): RailData {

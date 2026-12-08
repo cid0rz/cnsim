@@ -9,7 +9,7 @@ import { ArithmeticCombinator } from '../../core/entities/arithmetic-combinator.
 import { DeciderCombinator, DeciderCondition, DeciderOutput } from '../../core/entities/decider-combinator.js';
 import { SelectorCombinator, SelectorMode, QUALITIES } from '../../core/entities/selector-combinator.js';
 import { SmallLamp, LampColorMode } from '../../core/entities/small-lamp.js';
-import { StorageChest } from '../../core/entities/storage-chest.js';
+import { StorageChest, DEFAULT_DELIVERY_TICKS } from '../../core/entities/storage-chest.js';
 import { DisplayPanel } from '../../core/entities/display-panel.js';
 import { ARITHMETIC_OPS, ArithmeticOp } from '../../core/math/int32.js';
 import { CircuitCondition } from '../../core/math/conditions.js';
@@ -584,8 +584,9 @@ const ChestConfig: React.FC<{ chest: StorageChest; edit: Edit }> = ({ chest, edi
       chest.held = undefined;
     });
   return (
+  <>
   <Box
-    title="Contents (read onto the wire)"
+    title={chest.sendsContents ? 'Contents (read onto the wire)' : 'Contents (not sent to the wire)'}
     right={
       <SmallBtn onClick={() => change(() => chest.inventory.push({ signal: { type: 'item', name: 'iron-plate' }, count: 100 }))}>
         <Plus className="w-3 h-3" /> Add item
@@ -611,6 +612,56 @@ const ChestConfig: React.FC<{ chest: StorageChest; edit: Edit }> = ({ chest, edi
     </div>
     <p className="text-zinc-500">Contents are simulator-only. A blueprint only says which items to put into a chest when it is built.</p>
   </Box>
+  {chest.requests && <RequestsConfig chest={chest} edit={edit} />}
+  </>
+  );
+};
+
+/** What a requester or buffer chest asks for, and how long its deliveries take. */
+const RequestsConfig: React.FC<{ chest: StorageChest; edit: Edit }> = ({ chest, edit }) => {
+  const filters = chest.requestFilters();
+  return (
+    <Box
+      title="Requests"
+      right={
+        <SmallBtn onClick={() => edit(() => chest.addRequest({ type: 'item', name: 'iron-plate' }, 100))}>
+          <Plus className="w-3 h-3" /> Add request
+        </SmallBtn>
+      }
+    >
+      {filters.length === 0 && <p className="text-zinc-500 italic">Nothing requested by hand.</p>}
+      <div className="grid grid-cols-2 gap-2">
+        {filters.map((f, i) => (
+          <div key={i} className="flex items-center gap-1.5 bg-zinc-900 rounded p-1">
+            <SignalPicker
+              value={{ type: 'item', name: f.name, quality: f.quality && f.quality !== 'normal' ? f.quality : undefined }}
+              allowEmpty={false}
+              onChange={(s) => s && s.type === 'item' && edit(() => { f.name = s.name; f.quality = s.quality ?? 'normal'; })}
+            />
+            <NumberInput value={f.count ?? 0} onChange={(n) => edit(() => (f.count = Math.max(0, n)))} className="flex-1 min-w-0" />
+            <button onClick={() => edit(() => chest.removeRequest(f))} className="text-zinc-500 hover:text-red-400 p-1">
+              <Trash2 className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        ))}
+      </div>
+      <label className="flex items-center gap-2 text-zinc-300">
+        <input type="checkbox" checked={chest.requestsFromCircuit} onChange={(e) => edit(() => chest.setCircuit('set_requests', e.target.checked))} /> set requests from the circuit (positive item signals)
+      </label>
+      <label className="flex items-center gap-2 text-zinc-300">
+        <input type="checkbox" checked={chest.sendsContents} onChange={(e) => edit(() => chest.setCircuit('read_contents', e.target.checked))} /> send contents to the circuit
+      </label>
+      {chest.requestsFromCircuit && chest.sendsContents && (
+        <p className="text-amber-400">Both on the same wire: what the chest holds is requested again, so it never stops asking.</p>
+      )}
+      <div className="flex items-center gap-2 text-zinc-300">
+        <span className="flex-1">Delivery time (ticks)</span>
+        <NumberInput value={chest.deliveryTicks ?? DEFAULT_DELIVERY_TICKS} onChange={(n) => edit(() => (chest.deliveryTicks = Math.max(0, Math.round(n))))} className="w-24" />
+      </div>
+      <p className="text-zinc-500">
+        When something is missing, a delivery comes after this time and brings what is missing then, all at once, as a train would. Nothing is simulated in between. 60 ticks are a second.
+      </p>
+    </Box>
   );
 };
 

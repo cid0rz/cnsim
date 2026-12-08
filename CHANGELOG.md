@@ -4,6 +4,18 @@ What changed in the app, newest first. The Factorio mod has its own, in
 [factorio-mod/cnsim-bridge/changelog.txt](factorio-mod/cnsim-bridge/changelog.txt). How the numbers are chosen:
 [RELEASING.md](RELEASING.md).
 
+## Unreleased
+
+### Added
+- The version is shown next to the name, and a click on it can check GitHub for a newer release: it says first that this goes to the internet, and only tells you, with a link. Checking when the app opens, once a day at most, is off unless you turn it on.
+- A blueprint library, opened with B: blueprints and books kept in the browser, shown as a tree with a drawing of each blueprint. A blueprint or book sent from the game with Ctrl+Alt+V is put there, and so can a pasted string or the board. From it a blueprint opens on the board, is placed, goes to the game or opens in the workbench, which can keep the changes back in the library.
+- Requester and buffer chests get what they request, after a delivery time, as a train would bring it: when something is missing, a delivery comes after the chest's own time (10 seconds unless you set it in its window) and brings what is missing then, all at once. They ask for the request sections of the blueprint and, when set to, for the positive item signals on their wire. The chest's window edits the requests, both circuit settings and the time.
+- Inserters move items between two chests too, not only between a chest and a train's wagon.
+
+### Changed
+- A chest set not to send its contents puts nothing on the wire, as in the game.
+- Inserters follow the timing measured in the game: they take the tick items are there and drop half a swing later (a whole swing is 24 ticks for fast inserters, 70 for basic ones), take from the chest's last slot, carry one item a hand without research (five for a stack inserter, which waits for a full hand), keep their items until a wagon comes, and stop where they are when disabled. Trains load and unload a little faster than before.
+
 ## 0.8.0 - 2026-12-06
 
 The first version made for others to download.

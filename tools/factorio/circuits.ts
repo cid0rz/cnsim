@@ -467,6 +467,38 @@ const version21: GameCircuit[] = (
         })
     },
     {
+      name: 'requester chest: contents not sent, requests set by the circuit',
+      ticks: 5,
+      build: () =>
+        world((b) => {
+          for (const [row, control] of [{ read_contents: false, set_requests: true }, { set_requests: true }, { read_contents: false }].entries()) {
+            const orders = b.constant(0, row * 4, [[I('coal'), 8], [I('copper-plate'), -5]]);
+            const chest = b.chest(3, row * 4, [[I('iron-plate'), 7]]);
+            chest.name = 'requester-chest';
+            chest.raw.control_behavior = control;
+            chest.commitOutputs();
+            const lamp = b.lamp(6, row * 4, { first_signal: I('iron-plate'), comparator: '>', constant: 0 });
+            b.wire('red', orders, chest).wire('red', chest, lamp);
+          }
+        })
+    },
+    {
+      name: 'inserters: chest to chest',
+      // the game's fast swings are a fraction of a tick shorter than 24, which shows after about 100 ticks
+      ticks: 100,
+      build: () =>
+        world((b) => {
+          ['inserter', 'fast-inserter', 'long-handed-inserter', 'bulk-inserter', 'stack-inserter', 'fast-inserter'].forEach((name, i) => {
+            const long = name === 'long-handed-inserter';
+            // the last slot goes first: iron, then coal; the last one the other way round
+            const source = b.chest(i * 3, 0, i === 5 ? [[I('iron-plate'), 20], [I('coal'), 3]] : [[I('coal'), 20], [I('iron-plate'), 3]]);
+            b.generic(i * 3, long ? 2 : 1, name);
+            const target = b.chest(i * 3, long ? 4 : 2, []);
+            b.wire('red', source, b.pole(i * 3 + 1, 0)).wire('green', target, b.pole(i * 3 + 1, long ? 4 : 2));
+          });
+        })
+    },
+    {
       name: 'wall gate setting, on by default',
       ticks: 0,
       build: () =>

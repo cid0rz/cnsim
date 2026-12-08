@@ -248,6 +248,7 @@ export function importBlueprint(bp: BlueprintData): ImportResult {
       // should be given when built: those are what it starts with here.
       entity.raw = unmodelledFields(bpe);
       entity.inventory = requestedItems(bpe.items);
+      if (typeof bpe.cnsim?.delivery === 'number') entity.deliveryTicks = Math.max(0, Math.round(bpe.cnsim.delivery));
       entity.commitOutputs();
     } else if (entity instanceof GenericEntity) {
       entity.raw = unmodelledFields(bpe);
@@ -553,6 +554,7 @@ export function exportBlueprint(
       if (e instanceof StorageChest && (e.inventory.length || e.raw.items)) {
         sim.inventory = e.inventory.map((i) => ({ signal: i.signal, count: i.count }));
       }
+      if (e instanceof StorageChest && e.deliveryTicks !== undefined) sim.delivery = e.deliveryTicks;
       if (Object.keys(sim).length) bpe.cnsim = sim;
     }
     return bpe;

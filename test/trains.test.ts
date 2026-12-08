@@ -188,8 +188,10 @@ describe('simulated trains', () => {
     expect(world.currentTick - left).toBe(20);
     expect(train()).toMatchObject({ status: 'waiting', stop: 2 });
     while (train().stop === 2) world.step();
-    expect([cargo(), chest(7)]).toEqual([0, 30]);
+    // the last plate is still in the inserter's hand when the empty train leaves
+    expect([cargo(), chest(7)]).toEqual([0, 29]);
     world.run(21);
+    expect(chest(7)).toBe(30);
     expect(train()).toMatchObject({ stop: 1, index: 0 });
   });
 
@@ -203,12 +205,14 @@ describe('simulated trains', () => {
     world.addWire(9, 2, 6, 2);
     world.getEntity(9)!.commitOutputs();
     world.resetSimulation();
+    // one plate a hand (the override of 2 is more than a fast inserter takes): drops at ticks 14 and 38
     world.run(60);
-    expect(cargo()).toBe(4);
+    expect(cargo()).toBe(2);
     (world.getEntity(9) as any).enabled = false;
     world.touch();
     world.run(200);
-    expect(cargo()).toBeLessThanOrEqual(6);
+    // the third plate stays in the hand, which stopped where it was
+    expect(cargo()).toBe(2);
   });
 
   it('reports the contents and ID of the stopped train and counts trains', () => {
@@ -216,7 +220,7 @@ describe('simulated trains', () => {
     const { world } = line([{ station: 'A', wait_conditions: [timed(80)] }, { station: 'B', wait_conditions: [timed(80)] }], { stopA: { control_behavior: reading }, entities: [command(9, [])], wires: [[1, 1, 9, 1]] });
     const read = () => world.getNetworkSignals(1, 1);
     world.run(60);
-    expect(read()).toEqual({ 'item:iron-plate': 4, 'virtual:signal-I': 1, 'virtual:signal-C': 1 });
+    expect(read()).toEqual({ 'item:iron-plate': 2, 'virtual:signal-I': 1, 'virtual:signal-C': 1 });
     world.run(25);
     expect(read()).toEqual({});
   });
@@ -314,7 +318,7 @@ describe('simulated trains', () => {
     world.run(100);
     const early = world.getHistory()[30];
     expect(world.sampleNetwork(early, 5, 1)['item:iron-plate']).toBe(28);
-    expect(world.getNetworkSignals(5, 1)['item:iron-plate']).toBe(24);
+    expect(world.getNetworkSignals(5, 1)['item:iron-plate']).toBe(25);
   });
 
   it('keeps schedules, settings and emptied chests through save and export', () => {

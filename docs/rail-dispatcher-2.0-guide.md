@@ -87,11 +87,11 @@ The first delivery in CNSim, in ticks (60 ticks are one second):
 | 146 | **The order:** A = 1, W = 2, amount 80, depot 1. It lasts one tick. |
 | 149 | Depot 1 has given its train the letter A. It leaves for `[A] Load`. |
 | about 570 | The train arrives. A's inserters load it. |
-| about 1100 | 80 plates aboard: A raises its white flag and sends the letter W. |
-| about 1700 | The train arrives at `[W] Drop`. |
-| about 2200 | It is empty and goes home. W holds 80 plates. |
-| about 3000 | W still misses 40: as soon as a train is home again, a second order goes out for exactly 40. |
-| about 4600 | W holds 120 plates. |
+| about 1030 | 80 plates aboard: A raises its white flag and sends the letter W. |
+| about 1630 | The train arrives at `[W] Drop`. |
+| about 2100 | It is empty and goes home. W holds 80 plates. |
+| about 2900 | W still misses 40: as soon as a train is home again, a second order goes out for exactly 40. |
+| about 4400 | W holds 120 plates. |
 
 The clock then starts a new cycle every **152 ticks**: 16 ticks for each of the 8 stations, and 24 to decide.
 

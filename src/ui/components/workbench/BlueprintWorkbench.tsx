@@ -27,6 +27,10 @@ export interface WorkbenchProps {
   onPlace: (blueprint: string) => void;
   onOpenOnBoard: (blueprint: string) => void;
   onSendToGame?: (blueprint: string) => void;
+  /** A document to open, from the library; a new `seq` opens it again. */
+  request?: { text: string; seq: number; libraryId?: string };
+  /** Keeps the document in the library, in the place of the entry it came from if there is one. Returns what went wrong, or the message to show. */
+  onKeep?: (blueprint: string, libraryId?: string) => { error?: string; done: string; libraryId: string };
 }
 
 type Tab = 'layout' | 'order' | 'replace' | 'tile' | 'compare' | 'details' | 'text';
@@ -42,7 +46,7 @@ const TABS: [Tab, string][] = [
 /** Edits that can be undone. */
 const HISTORY = 50;
 
-export const BlueprintWorkbench: React.FC<WorkbenchProps> = ({ isOpen, onClose, boardString, selectionString, gameString, onPlace, onOpenOnBoard, onSendToGame }) => {
+export const BlueprintWorkbench: React.FC<WorkbenchProps> = ({ isOpen, onClose, boardString, selectionString, gameString, onPlace, onOpenOnBoard, onSendToGame, request, onKeep }) => {
   const [history, setHistory] = useState<{ past: BlueprintRoot[]; root: BlueprintRoot | null; future: BlueprintRoot[] }>({ past: [], root: null, future: [] });
   const root = history.root;
   /** A part list row being shown in the layout. */
@@ -56,15 +60,18 @@ export const BlueprintWorkbench: React.FC<WorkbenchProps> = ({ isOpen, onClose, 
   const [options, setOptions] = useState<OrderOptions>(NO_ORDER_CHANGES);
   const [train, setTrain] = useState({ quality: 'normal', wagons: 2 });
   const fileRef = useRef<HTMLInputElement>(null);
+  /** The library entry the document was opened from. */
+  const [libraryId, setLibraryId] = useState<string | undefined>();
 
   const nodes = useMemo(() => (root ? listNodes(root) : []), [root]);
   const node: DocumentNode | undefined = nodes.find((n) => n.path.join() === path.join()) ?? nodes[0];
   const contents = useMemo(() => (node?.kind === 'blueprint' ? contentsOf(node.data) : null), [node?.data]);
 
-  const open = (source: string | null | undefined, what: string) => {
+  const open = (source: string | null | undefined, what: string, fromLibrary?: string) => {
     if (!source?.trim()) return setMessage({ text: `There is nothing to open: ${what} is empty.`, bad: true });
     try {
       const next = openDocument(source);
+      setLibraryId(fromLibrary);
       setHistory({ past: [], root: next, future: [] });
       setShown(null);
       setOpened((n) => n + 1);
@@ -77,6 +84,16 @@ export const BlueprintWorkbench: React.FC<WorkbenchProps> = ({ isOpen, onClose, 
     } catch (e) {
       setMessage({ text: (e as Error).message, bad: true });
     }
+  };
+  useEffect(() => {
+    if (request) open(request.text, 'the library entry', request.libraryId);
+  }, [request?.seq]);
+  const keep = () => {
+    if (!root || !onKeep) return;
+    const result = onKeep(documentString(root), libraryId);
+    if (result.error) return setMessage({ text: result.error, bad: true });
+    setLibraryId(result.libraryId);
+    setMessage({ text: result.done });
   };
   const copy = (value: string, what: string) => {
     Promise.resolve(navigator.clipboard?.writeText(value) ?? Promise.reject()).then(
@@ -150,7 +167,14 @@ export const BlueprintWorkbench: React.FC<WorkbenchProps> = ({ isOpen, onClose, 
         <span className="font-semibold text-sm text-amber-400 whitespace-nowrap">Blueprint workbench</span>
         <span className="w-px h-5 bg-zinc-700 mx-1" />
         <span className="text-zinc-500">Open</span>
-        <Button onClick={() => setHistory({ past: [], root: null, future: [] })}>Paste</Button>
+        <Button
+          onClick={() => {
+            setHistory({ past: [], root: null, future: [] });
+            setLibraryId(undefined);
+          }}
+        >
+          Paste
+        </Button>
         <Button onClick={() => fileRef.current?.click()}>File</Button>
         <Button onClick={() => open(boardString(), 'the board')}>Board</Button>
         <Button onClick={() => open(selectionString(), 'the selection')}>Selection</Button>
@@ -180,6 +204,11 @@ export const BlueprintWorkbench: React.FC<WorkbenchProps> = ({ isOpen, onClose, 
               <Redo2 className="w-4 h-4" />
             </Button>
             <Button onClick={() => copy(documentString(root), 'The whole blueprint string')}>Copy string</Button>
+            {onKeep && (
+              <Button onClick={keep} title={libraryId ? 'Puts the changes back in the library, in the place it came from' : 'Adds it to the blueprint library (B)'}>
+                Keep in library
+              </Button>
+            )}
             <Button disabled={!node || node.kind !== 'blueprint' || !node.data.entities?.length} onClick={() => node && onOpenOnBoard(documentString({ blueprint: node.data }))} title="Replaces the board with this blueprint (Ctrl+Z brings it back)">
               Open on board
             </Button>
