@@ -1,4 +1,5 @@
 import { BaseEntity, Direction, SimulationContext } from './base-entity.js';
+import { CURSOR_ITEMS } from '../types/game-data.js';
 import { SignalID, SignalMap, createSignalMap, addKey, mergeSignals, normalizeSignal, parseSignalKey, signalKey, sortedKeys } from '../types/signal.js';
 
 export interface InventoryItem {
@@ -23,6 +24,10 @@ export const REQUESTING_CHESTS = ['requester-chest', 'buffer-chest'];
 /** Ticks from the moment something is missing to its delivery, unless the chest says otherwise: 10 seconds. */
 export const DEFAULT_DELIVERY_TICKS = 600;
 
+const CURSOR = new Set(CURSOR_ITEMS);
+/** Whether robots can bring an item: not the wires, remotes and tools that only live in the cursor. */
+export const deliverable = (name: string | undefined): boolean => !!name && !CURSOR.has(name);
+
 /** One request of a chest: how much of an item it wants to hold. */
 export interface ChestRequest {
   signal: SignalID;
@@ -39,9 +44,10 @@ interface ChestState {
  * A container whose contents are always read onto connected wires (Factorio 2.0 behaviour).
  * Contents are edited by hand in the simulator to act as a test stimulus.
  *
- * Requester and buffer chests also ask for items, like a train delivery would bring them: once
- * something is missing, the delivery comes after the chest's delivery time and brings whatever is
- * missing then. What they ask for is the sum of their request sections plus, when the circuit
+ * Requester and buffer chests also ask for items, as robots would bring them: once something is
+ * missing, the delivery comes after the chest's delivery time and brings what is missing then, taken
+ * from the provider, storage and buffer chests on the board (or from nowhere, with unlimited supply).
+ * Until something can be found, the order waits. What they ask for is the sum of their request sections plus, when the circuit
  * sets the requests, the positive item signals on their wire.
  */
 export class StorageChest extends BaseEntity {
@@ -55,6 +61,13 @@ export class StorageChest extends BaseEntity {
   public deliveryTicks?: number;
   /** The tick at which the delivery now on its way was ordered. */
   public ordered?: number;
+  /** Deliveries come from nowhere, as many as asked: for testing circuits without a network. */
+  public unlimited?: boolean;
+  /**
+   * Takes what can be found of `want` from the chests that supply this one, and returns it. Set when
+   * the board is bound; unset, nothing comes.
+   */
+  public supply?: (want: SignalMap) => SignalMap;
 
   constructor(id: number, position: { x: number; y: number }, direction: Direction = 0, inventory: InventoryItem[] = [], name = 'steel-chest') {
     super(id, name, position, direction);
@@ -165,15 +178,19 @@ export class StorageChest extends BaseEntity {
       this.manual = createSignalMap();
       for (const { filter, section } of this.sectionFilters()) {
         const signal = normalizeSignal({ type: 'item', name: filter?.name, quality: filter?.quality });
-        if (signal && filter.count > 0) addKey(this.manual, signalKey(signal), filter.count * (section.multiplier ?? 1));
+        if (signal && filter.count > 0 && deliverable(signal.name)) addKey(this.manual, signalKey(signal), filter.count * (section.multiplier ?? 1));
       }
     }
     if (!(ctx && this.requestsFromCircuit)) return this.manual;
     const want = { ...this.manual };
     const { red, green } = this.readInputs(ctx);
     const wire = mergeSignals(red, green);
-    // only items count, and only what is above zero
-    for (const key of Object.keys(wire)) if (wire[key] > 0 && parseSignalKey(key).type === 'item') addKey(want, key, wire[key]);
+    // only items count, only what is above zero, and only what robots can carry
+    for (const key of Object.keys(wire)) {
+      if (!(wire[key] > 0)) continue;
+      const signal = parseSignalKey(key);
+      if (signal.type === 'item' && deliverable(signal.name)) addKey(want, key, wire[key]);
+    }
     return want;
   }
 
@@ -203,9 +220,12 @@ export class StorageChest extends BaseEntity {
     }
     if (this.ordered === undefined) this.ordered = ctx.tick;
     if (ctx.tick - this.ordered < (this.deliveryTicks ?? DEFAULT_DELIVERY_TICKS)) return;
+    const got = this.unlimited ? short : (this.supply?.(short) ?? {});
+    // nothing to be found: the order waits
+    if (!Object.keys(got).length) return;
     const now = createSignalMap();
     for (const item of this.contents()) if (item?.signal && item.count > 0) addKey(now, signalKey(item.signal), item.count);
-    for (const key of Object.keys(short)) addKey(now, key, short[key]);
+    for (const key of Object.keys(got)) addKey(now, key, got[key]);
     // `held` is replaced, never edited, so snapshots can share it
     this.held = sortedKeys(now).map((key) => ({ signal: parseSignalKey(key), count: now[key] }));
     this.ordered = undefined;

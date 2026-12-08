@@ -6,12 +6,14 @@ export interface GameInfo {
 }
 
 export interface Prototypes {
-  items: Record<string, { stack: number; weight: number }>;
+  items: Record<string, { stack: number; weight: number; cursor?: boolean }>;
   entities: Record<string, { type: string; w: number; h: number; reach: number; box: number[]; quality_reach?: Record<string, number> }>;
   /** Per signal type and name: [group order, group, subgroup order, subgroup, order]. */
   signals: Record<string, Record<string, string[]>>;
   /** "type:name" of the signals the game does not offer in its menus. */
   hidden: string[] | Record<string, never>;
+  /** Filled barrel item: [base colour r, g, b, flow colour r, g, b] of its fluid, from 0 to 1. */
+  barrels?: Record<string, number[]>;
   /** Per entity and tile: [the item that places it, how many]; and cargo wagon slots per quality. */
   recipes: Record<string, { ingredients: [string, number, boolean][] | Record<string, never>; products: [string, number, boolean][] }>;
   build: { entities: Record<string, [string, number]>; tiles: Record<string, [string, number]>; wagon: Record<string, number>; counted: string[]; sizes: Record<string, [number, number]> };
@@ -80,6 +82,14 @@ export function gameDataSource(info: GameInfo, p: Prototypes): string {
   const items = Object.keys(p.items)
     .sort()
     .map((n) => `  '${n}': [${p.items[n].stack}, ${p.items[n].weight}]`);
+  const cursor = Object.keys(p.items)
+    .filter((n) => p.items[n].cursor)
+    .sort()
+    .map((n) => `  '${n}'`);
+  const round = (v: number) => Math.round(v * 1000) / 1000;
+  const barrels = Object.keys(p.barrels ?? {})
+    .sort()
+    .map((n) => `  '${n}': [${p.barrels![n].map(round).join(', ')}]`);
   const order = signalOrder(p.signals).map((k) => `  '${k}'`);
   const wired = Object.keys(p.entities)
     .filter((n) => p.entities[n].reach > 0)
@@ -108,6 +118,19 @@ export const GAME_DATA_SPACE_AGE = ${info.space_age};
 /** Item name: [stack size, weight in grams]. */
 export const ITEM_DATA: Record<string, [number, number]> = {
 ${items.join(',\n')}
+};
+
+/** Items that only live in the cursor (wires, remotes, copy-paste tools): they cannot be requested or delivered. */
+export const CURSOR_ITEMS: string[] = [
+${cursor.join(',\n')}
+];
+
+/**
+ * Filled barrel item: the colours of its fluid, [base r, g, b, flow r, g, b] from 0 to 1. The game
+ * draws its icon as the empty barrel with a side mask in the base colour and a hoop in the flow colour.
+ */
+export const BARREL_COLORS: Record<string, number[]> = {
+${barrels.join(',\n')}
 };
 
 /** Entity name: longest circuit wire at normal quality, in tiles. */

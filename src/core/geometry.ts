@@ -18,6 +18,16 @@ export function cardinal(dir: Direction): Direction {
   return ((Math.round((dir % 16) / 4) * 4) % 16 + 16) % 16;
 }
 
+/**
+ * Where an inserter facing `dir` picks up and drops, one tile away (times its reach). As measured in
+ * the game, an inserter's direction points at its pickup side: one facing north takes from the north
+ * and drops to the south, in a blueprint as when built.
+ */
+export function inserterEnds(dir: Direction): { pickup: { x: number; y: number }; drop: { x: number; y: number } } {
+  const v = dirVector(dir);
+  return { pickup: v, drop: { x: -v.x, y: -v.y } };
+}
+
 export function dirVector(dir: Direction): { x: number; y: number } {
   switch (cardinal(dir)) {
     case 4:

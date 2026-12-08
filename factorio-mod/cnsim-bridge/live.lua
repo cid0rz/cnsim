@@ -294,21 +294,74 @@ local function look_for_awaited(pending)
   if place then found(pending.surface, pending.listed, place, player, pending.to, pending.bp) end
 end
 
-local function send_held(player)
-  local stack, text = player.cursor_stack, nil
-  if stack and stack.valid_for_read and (stack.is_blueprint or stack.is_blueprint_book) then
-    text = stack.export_stack()
-  elseif player.cursor_record then
-    text = player.cursor_record.export_record()
+--- The blueprint or book a player has open (as an item) or holds, as a string, and its name.
+--- A record open in the blueprint library cannot be read by mods: it has to be picked up.
+local function chosen_blueprint(player)
+  local opened = player.opened_gui_type == defines.gui_type.item and player.opened
+  if opened and opened.object_name == "LuaItemStack" and opened.valid_for_read and (opened.is_blueprint or opened.is_blueprint_book) then
+    return opened.export_stack(), opened.label
   end
-  if not text then return notify(player, "Hold a blueprint (or blueprint book) first.") end
+  local stack = player.cursor_stack
+  if stack and stack.valid_for_read and (stack.is_blueprint or stack.is_blueprint_book) then
+    return stack.export_stack(), stack.label
+  end
+  local record = player.cursor_record
+  if record and record.valid then return record.export_record(), record.label end
+end
+
+local function send_held(player, from_button)
+  local text, label = chosen_blueprint(player)
+  if not text then
+    return notify(player, from_button
+      and "Pick up the blueprint or book first (click it in the library), then press the button. Factorio does not let mods read the library itself."
+      or "Hold a blueprint (or blueprint book) first.")
+  end
   local viewer = viewer_for(player)
+  local what = label and label ~= "" and ("“" .. label .. "”") or "The blueprint"
   if viewer and send({ t = "capture", bp = text }, viewer) then
-    notify(player, "Sent the held blueprint to the app.")
+    notify(player, what .. " is in the CNSim library (B in the app).")
   else
     notify(player, "The app is not connected: open its Game tab, then try again.")
   end
 end
+
+-- A small panel next to the blueprint, book and library windows, with a button that sends there.
+local BUTTON = "cnsim-library-send"
+local PANEL_ANCHORS = { "blueprint_setup_gui", "blueprint_book_gui", "blueprint_library_gui" }
+
+local function add_panels(player)
+  if not (player and player.valid) then return end
+  local relative = player.gui.relative
+  for _, anchor in ipairs(PANEL_ANCHORS) do
+    local name = "cnsim-library-" .. anchor
+    if relative[name] then relative[name].destroy() end
+    local frame = relative.add({
+      type = "frame",
+      name = name,
+      caption = "CNSim",
+      direction = "vertical",
+      anchor = { gui = defines.relative_gui_type[anchor], position = defines.relative_gui_position.right }
+    })
+    frame.add({
+      type = "button",
+      name = BUTTON,
+      caption = "Send to library",
+      tooltip = "Sends the blueprint or book that is open or in your hand to the CNSim app's library. From the blueprint library, pick it up first. To send everything, put it in one book and send that book."
+    })
+  end
+end
+
+local function add_all_panels()
+  for _, player in pairs(game.players) do add_panels(player) end
+end
+live.add_panels = add_panels
+
+script.on_init(add_all_panels)
+script.on_configuration_changed(add_all_panels)
+script.on_event(defines.events.on_player_created, function(event) add_panels(game.get_player(event.player_index)) end)
+script.on_event(defines.events.on_gui_click, function(event)
+  if event.element.valid and event.element.name == BUTTON then send_held(game.get_player(event.player_index), true) end
+end)
 
 --- Reads the watched circuit once and sends the frame to everybody who watches it.
 local function send_frame()

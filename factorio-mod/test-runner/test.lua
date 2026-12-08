@@ -142,6 +142,38 @@ local function recipe_data()
   return found
 end
 
+-- Where the inserters of a blueprint pick up and drop once built, relative to each inserter.
+function ops.inserter_ends(args)
+  local surface = test_surface()
+  local inventory = game.create_inventory(1)
+  local stack = inventory[1]
+  if stack.import_stack(args.bp) < 0 or not stack.is_blueprint then
+    inventory.destroy()
+    return { error = "the game rejected the blueprint" }
+  end
+  local built = stack.build_blueprint({
+    surface = surface, force = FORCE, position = { 0, 0 }, build_mode = defines.build_mode.forced, raw_build = true
+  })
+  local ends = {}
+  for _, e in pairs(built) do
+    -- the test surface gets ghosts: build them
+    if e.valid and e.type == "entity-ghost" then
+      local _, revived = e.revive()
+      e = revived or e
+    end
+    if e.valid and e.type == "inserter" then
+      local p, from, to = e.position, e.pickup_position, e.drop_position
+      ends[#ends + 1] = {
+        name = e.name, x = p.x, y = p.y, direction = e.direction,
+        pickup = { x = from.x - p.x, y = from.y - p.y }, drop = { x = to.x - p.x, y = to.y - p.y }
+      }
+    end
+    if e.valid then e.destroy() end
+  end
+  inventory.destroy()
+  return { ends = ends }
+end
+
 -- Where the game puts the ghosts of a blueprint built facing a direction, relative to the click.
 function ops.build_ghosts(args)
   local surface = test_surface()
@@ -203,7 +235,11 @@ function ops.prototypes()
   end
   local items = {}
   for name, p in pairs(prototypes.item) do
-    if not is_ours(name) then items[name] = { stack = p.stack_size, weight = p.weight } end
+    if not is_ours(name) then
+      -- tools that only live in the cursor (wires, copy-paste...) are never carried by robots
+      local cursor = p.has_flag("only-in-cursor") or nil
+      items[name] = { stack = p.stack_size, weight = p.weight, cursor = cursor }
+    end
   end
   local entities = {}
   for name, p in pairs(prototypes.entity) do
@@ -223,7 +259,15 @@ function ops.prototypes()
       entities[name] = entity
     end
   end
-  return { items = items, entities = entities, signals = signals, hidden = hidden, build = build_data(), recipes = recipe_data() }
+  -- filled barrels: their icon is the empty barrel with two masks in the fluid's colours
+  local barrels = {}
+  for name, fluid in pairs(prototypes.fluid) do
+    if prototypes.item[name .. "-barrel"] then
+      local b, f = fluid.base_color, fluid.flow_color
+      barrels[name .. "-barrel"] = { b.r, b.g, b.b, f.r, f.g, f.b }
+    end
+  end
+  return { items = items, entities = entities, signals = signals, hidden = hidden, barrels = barrels, build = build_data(), recipes = recipe_data() }
 end
 
 function ops.reach(args)

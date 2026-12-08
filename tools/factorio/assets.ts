@@ -17,7 +17,12 @@ export interface Manifest {
   signal: Record<string, string>;
   item: Record<string, string>;
   fluid: Record<string, string>;
+  /** Pictures that icons are made of: the masks of the filled barrels. */
+  layer: Record<string, string>;
 }
+const GROUPS = ['signal', 'item', 'fluid', 'layer'] as const;
+/** The masks the game lays over the empty barrel, in its fluid's colours, to make a filled barrel's icon. */
+export const BARREL_LAYERS = { side: 'barrel-side-mask', hoop: 'barrel-hoop-top-mask' };
 
 export interface AssetSet {
   /** Read from a game installation, from a folder of exported icons, or not at all. */
@@ -64,9 +69,18 @@ export function gameDataFolder(folder: string): string | undefined {
   );
 }
 
-const empty = (): Manifest => ({ signal: {}, item: {}, fluid: {} });
+const empty = (): Manifest => ({ signal: {}, item: {}, fluid: {}, layer: {} });
 const nothing = (note: string): AssetSet => ({ kind: 'none', files: new Map(), note });
 const count = (m: Manifest) => `${Object.keys(m.signal).length} signals, ${Object.keys(m.item).length} items, ${Object.keys(m.fluid).length} fluids`;
+
+/** Every .lua file under a folder. */
+function luaFiles(folder: string): string[] {
+  if (!fs.existsSync(folder)) return [];
+  return fs.readdirSync(folder, { withFileTypes: true }).flatMap((d) => {
+    const p = path.join(folder, d.name);
+    return d.isDirectory() ? luaFiles(p) : d.name.endsWith('.lua') ? [p] : [];
+  });
+}
 
 /** Lists the icons of an installed game (the base game and whichever expansions are there). */
 export function scanGame(data: string): AssetSet {
@@ -83,18 +97,33 @@ export function scanGame(data: string): AssetSet {
     // items, entities, planets, asteroid chunks and qualities: every top-level icon, named after the file
     for (const f of pngs(icons)) manifest.item[f.slice(0, -4)] = use(path.join(icons, f), `${mod}/${f}`);
     for (const f of pngs(path.join(icons, 'fluid'))) manifest.fluid[f.slice(0, -4)] = use(path.join(icons, 'fluid', f), `${mod}/fluid/${f}`);
-    // virtual signals: exact prototype name -> icon file, read from the game's own prototype definitions
-    const definitions = path.join(data, mod, 'prototypes', 'signal.lua');
-    if (!fs.existsSync(definitions)) continue;
-    let lastName: string | null = null;
-    for (const line of fs.readFileSync(definitions, 'utf8').split('\n')) {
-      const n = line.match(/^\s*name = "([^"]+)"/);
-      if (n) lastName = n[1];
-      const i = line.match(/icon = "__([a-z-]+)__\/graphics\/icons\/([A-Za-z0-9_\-/]+\.png)"/);
-      if (i && lastName) {
-        const file = path.join(data, i[1], 'graphics', 'icons', i[2]);
-        if (fs.existsSync(file)) manifest.signal[lastName] = use(file, `${i[1]}/${i[2]}`);
-        lastName = null;
+    for (const mask of Object.values(BARREL_LAYERS)) {
+      const file = path.join(icons, 'fluid', 'barreling', `${mask}.png`);
+      if (fs.existsSync(file)) manifest.layer[mask] = use(file, `${mod}/fluid/barreling/${mask}.png`);
+    }
+    // the prototypes' own `icon`: exact prototype name -> icon file, for virtual signals and for items
+    // whose picture is named otherwise (the empty barrel is empty-barrel.png, guns, walls...)
+    for (const definitions of luaFiles(path.join(data, mod, 'prototypes'))) {
+      const signals = path.basename(definitions) === 'signal.lua';
+      let lastName: string | null = null;
+      let since = 0;
+      for (const line of fs.readFileSync(definitions, 'utf8').split('\n')) {
+        since++;
+        const n = line.match(/^\s*name = "([^"]+)"/);
+        if (n) {
+          lastName = n[1];
+          since = 0;
+        }
+        const i = line.match(/^\s*icon = "__([a-z-]+)__\/graphics\/icons\/([A-Za-z0-9_\-/]+\.png)"/);
+        // an icon a few lines after a name belongs to that prototype
+        if (i && lastName && since < 12) {
+          const file = path.join(data, i[1], 'graphics', 'icons', i[2]);
+          if (fs.existsSync(file)) {
+            if (signals) manifest.signal[lastName] = use(file, `${i[1]}/${i[2]}`);
+            else manifest.item[lastName] ??= use(file, `${i[1]}/${i[2]}`);
+          }
+          lastName = null;
+        }
       }
     }
   }
@@ -112,7 +141,7 @@ export function readPack(folder: string): AssetSet {
   const manifest = empty();
   const files = new Map<string, string>();
   const root = fs.realpathSync(folder) + path.sep;
-  for (const group of ['signal', 'item', 'fluid'] as const) {
+  for (const group of GROUPS) {
     for (const [name, value] of Object.entries(raw?.[group] ?? {})) {
       if (typeof value !== 'string' || !value.endsWith('.png')) continue;
       const file = path.resolve(folder, value);

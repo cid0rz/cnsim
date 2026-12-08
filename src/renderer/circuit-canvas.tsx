@@ -8,7 +8,7 @@ import { StorageChest } from '../core/entities/storage-chest.js';
 import { createEntity } from '../core/entities/factory.js';
 import { WireColor } from '../core/graph/connector.js';
 import { WireConnection } from '../core/graph/wire-network.js';
-import { bounds, footprintFor, snapCenter, pins, pinPosition, dirVector, terminals, gridOf, Pin } from '../core/geometry.js';
+import { bounds, footprintFor, snapCenter, pins, pinPosition, dirVector, inserterEnds, terminals, gridOf, Pin } from '../core/geometry.js';
 import { isActiveAt, checkValue } from '../core/engine/test-bench.js';
 import { canReach, wireSpan } from '../core/wire-reach.js';
 import { Probe, BenchFocus, FOCUS_COLORS } from '../core/probes.js';
@@ -977,8 +977,9 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
     } else if (style === 'inserter') {
       plate(z * 0.14);
       icon(0.7);
-      // pickup -> drop arrow along the facing direction (blueprint direction = drop side)
+      // an arrow on the drop side, pointing where items go, as the game shows it
       ctx.fillStyle = 'rgba(251,191,36,0.9)';
+      const { drop: dv } = inserterEnds(e.direction);
       const tipx = cx0 + dv.x * w * 0.46, tipy = cy0 + dv.y * h * 0.46;
       const L = z * 0.2;
       ctx.beginPath();

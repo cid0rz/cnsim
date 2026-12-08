@@ -9,7 +9,8 @@ import { ArithmeticCombinator } from '../../core/entities/arithmetic-combinator.
 import { DeciderCombinator, DeciderCondition, DeciderOutput } from '../../core/entities/decider-combinator.js';
 import { SelectorCombinator, SelectorMode, QUALITIES } from '../../core/entities/selector-combinator.js';
 import { SmallLamp, LampColorMode } from '../../core/entities/small-lamp.js';
-import { StorageChest, DEFAULT_DELIVERY_TICKS } from '../../core/entities/storage-chest.js';
+import { StorageChest, DEFAULT_DELIVERY_TICKS, deliverable } from '../../core/entities/storage-chest.js';
+import { signalDisplay } from '../../core/types/signal-catalog.js';
 import { DisplayPanel } from '../../core/entities/display-panel.js';
 import { ARITHMETIC_OPS, ArithmeticOp } from '../../core/math/int32.js';
 import { CircuitCondition } from '../../core/math/conditions.js';
@@ -595,7 +596,7 @@ const ChestConfig: React.FC<{ chest: StorageChest; edit: Edit }> = ({ chest, edi
   >
     {chest.held && (
       <p className="text-amber-400">
-        Trains have moved items: it now holds {chest.held.reduce((sum, i) => sum + i.count, 0)}. What you set here is what a reset starts with; changing it also refills the chest now.
+        Inserters or deliveries have moved items: it now holds {chest.held.reduce((sum, i) => sum + i.count, 0)}. What you set here is what a reset starts with; changing it also refills the chest now.
       </p>
     )}
     {chest.inventory.length === 0 && <p className="text-zinc-500 italic">Empty. Add items to use the chest as a test input.</p>}
@@ -645,6 +646,11 @@ const RequestsConfig: React.FC<{ chest: StorageChest; edit: Edit }> = ({ chest, 
           </div>
         ))}
       </div>
+      {filters.some((f) => f.name && !deliverable(f.name)) && (
+        <p className="text-amber-400">
+          {filters.filter((f) => f.name && !deliverable(f.name)).map((f) => signalDisplay({ type: 'item', name: f.name }).label).join(', ')}: only exists in the cursor, so robots never bring it. It is not requested.
+        </p>
+      )}
       <label className="flex items-center gap-2 text-zinc-300">
         <input type="checkbox" checked={chest.requestsFromCircuit} onChange={(e) => edit(() => chest.setCircuit('set_requests', e.target.checked))} /> set requests from the circuit (positive item signals)
       </label>
@@ -658,9 +664,15 @@ const RequestsConfig: React.FC<{ chest: StorageChest; edit: Edit }> = ({ chest, 
         <span className="flex-1">Delivery time (ticks)</span>
         <NumberInput value={chest.deliveryTicks ?? DEFAULT_DELIVERY_TICKS} onChange={(n) => edit(() => (chest.deliveryTicks = Math.max(0, Math.round(n))))} className="w-24" />
       </div>
+      <label className="flex items-center gap-2 text-zinc-300">
+        <input type="checkbox" checked={!!chest.unlimited} onChange={(e) => edit(() => (chest.unlimited = e.target.checked || undefined))} /> unlimited supply (items come from nowhere, for testing circuits)
+      </label>
       <p className="text-zinc-500">
-        When something is missing, a delivery comes after this time and brings what is missing then, all at once, as a train would. Nothing is simulated in between. 60 ticks are a second.
+        When something is missing, a delivery comes after this time and brings what is missing then, all at once, as robots would. It is taken from the active provider, buffer, then the nearest passive provider and storage chests on the board{chest.name === 'buffer-chest' ? ' (not from other buffer chests)' : ''}; until they hold it, the order waits. Nothing is simulated in between. 60 ticks are a second.
       </p>
+      {!chest.unlimited && !chest.supply && (
+        <p className="text-amber-400">No provider, storage or buffer chest on the board: nothing will come. Add one, or tick unlimited supply.</p>
+      )}
     </Box>
   );
 };

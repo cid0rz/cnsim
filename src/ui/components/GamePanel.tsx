@@ -195,7 +195,7 @@ export const GamePanel: React.FC<Props> = ({ bridge, watching, tick, rate, pause
           </>
         ) : (
           <p className="text-zinc-500 leading-relaxed">
-            In game: <Code>Ctrl+Alt+C</Code> (or the shortcut bar button) and drag over a circuit, or hold a blueprint or book and press <Code>Ctrl+Alt+V</Code>: it is kept in the library (<Code>B</Code>).
+            In game: <Code>Ctrl+Alt+C</Code> (or the shortcut bar button) and drag over a circuit, or hold a blueprint or book and press <Code>Ctrl+Alt+V</Code> (or <Code>Send to library</Code> next to the game's blueprint windows): it is kept in the library (<Code>B</Code>).
           </p>
         )}
       </Section>

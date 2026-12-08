@@ -1,8 +1,11 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import fs from 'node:fs';
 import { SimulationWorld } from '../src/core/engine/simulation-world.js';
+import { Builder, I } from '../src/minigame/builder.js';
 import { ENTITY_CATALOG, catalogEntry, isWireable } from '../src/core/entity-catalog.js';
-import { footprintFor } from '../src/core/geometry.js';
+import { footprintFor, inserterEnds } from '../src/core/geometry.js';
+import { INSERTERS } from '../src/core/trains/inserters.js';
+import { signalKey } from '../src/core/types/signal.js';
 import { ITEM_STACK_SIZES, ITEM_WEIGHTS } from '../src/core/types/signal-catalog.js';
 import { startServer, freeUdpPort, GameServer } from '../tools/factorio/server.js';
 import { liveBridgeTests } from './live-bridge.game.js';
@@ -123,6 +126,90 @@ describe.skipIf(!enabled)('simulator against the real game', () => {
       const y0 = Math.min(...list.map((g) => g.y));
       return list.map((g) => `${g.name} ${g.x - x0},${g.y - y0} ${g.direction}`).sort();
     };
+
+    it('requester chests set by the circuit ask for what they hold too, when they read it', async () => {
+      // 25 iron inside, 10 from a combinator: the game asks for 35 (60 when the chest is on both
+      // wires); with read contents off, for 10. The simulator must ask for the same.
+      const cases: [boolean, boolean][] = [[true, false], [true, true], [false, false]];
+      const answers: string[] = [];
+      // the console's first command only warns that commands disable achievements
+      await game.command('/sc rcon.print(1)');
+      for (const [i, [read, both]] of cases.entries()) {
+        const x = 20 + i * 8;
+        const one = (code: string) => game.command('/sc ' + code.replace(/\s*\n\s*/g, ' '));
+        const reply = await one(`
+          local s = game.surfaces[1]
+          local c = s.create_entity{name='requester-chest', position={${x}.5, 40.5}, force='player'}
+          c.insert{name='iron-plate', count=25}
+          local cb = c.get_or_create_control_behavior()
+          cb.set_requests = true
+          cb.read_contents = ${read}
+          local k = s.create_entity{name='constant-combinator', position={${x + 2}.5, 40.5}, force='player'}
+          k.get_or_create_control_behavior().get_section(1).set_slot(1, {value={type='item', name='iron-plate', quality='normal'}, min=10})
+          k.get_wire_connector(defines.wire_connector_id.circuit_red, true).connect_to(c.get_wire_connector(defines.wire_connector_id.circuit_red, true))
+          if ${both} then
+            local p = s.create_entity{name='medium-electric-pole', position={${x}.5, 43.5}, force='player'}
+            c.get_wire_connector(defines.wire_connector_id.circuit_green, true).connect_to(p.get_wire_connector(defines.wire_connector_id.circuit_green, true))
+          end
+          storage.ask = c
+          rcon.print('built')`);
+        expect(reply).toContain('built');
+        // the request follows the wire a few ticks later
+        await new Promise((r) => setTimeout(r, 500));
+        answers.push(
+          await one(`
+            local n = 0
+            for _, f in pairs(storage.ask.get_requester_point().filters or {}) do if f.name == 'iron-plate' then n = n + f.count end end
+            storage.ask.destroy()
+            rcon.print(n)`)
+        );
+      }
+      const ours = cases.map(([read, both]) => {
+        const w = new SimulationWorld();
+        const b = new Builder(w);
+        const chest = b.chest(0, 0, [[I('iron-plate'), 25]]);
+        chest.name = 'requester-chest';
+        chest.raw.control_behavior = read ? { set_requests: true } : { set_requests: true, read_contents: false };
+        b.wire('red', b.constant(2, 0, [[I('iron-plate'), 10]]), chest);
+        if (both) b.wire('green', chest, b.pole(0, 3));
+        chest.deliveryTicks = 1000;
+        w.resetSimulation();
+        w.step();
+        w.step();
+        const ctx = (w as unknown as { makeContext(): Parameters<typeof chest.wanted>[0] }).makeContext();
+        return String(chest.wanted(ctx)[signalKey(I('iron-plate'))] ?? 0);
+      });
+      expect(answers.map((a) => a.trim())).toEqual(['35', '60', '10']);
+      expect(ours).toEqual(answers.map((a) => a.trim()));
+    }, 60000);
+
+    it('inserters pick up and drop on the sides the simulator uses', async () => {
+      // every kind in every direction, as a blueprint the simulator writes
+      const world = new SimulationWorld();
+      const b = new Builder(world);
+      const placed: { name: string; direction: number }[] = [];
+      Object.keys(INSERTERS).forEach((name, i) =>
+        [0, 4, 8, 12].forEach((direction, j) => {
+          b.generic(i * 6, j * 6, name, { dir: direction });
+          placed.push({ name, direction });
+        })
+      );
+      const { ends, error } = await game.call('inserter_ends', { bp: world.exportBlueprint('directions') });
+      expect(error).toBeUndefined();
+      const list = ends as { name: string; direction: number; pickup: { x: number; y: number }; drop: { x: number; y: number } }[];
+      expect(list).toHaveLength(placed.length);
+      const side = (v: { x: number; y: number }) => ({ x: Math.round(v.x), y: Math.round(v.y) });
+      const ours = list.map((e) => {
+        const reach = INSERTERS[e.name].reach ?? 1;
+        const { pickup, drop } = inserterEnds(e.direction);
+        return `${e.name} ${e.direction}: pickup ${pickup.x * reach},${pickup.y * reach} drop ${drop.x * reach},${drop.y * reach}`;
+      });
+      const theirs = list.map((e) => {
+        const p = side(e.pickup), d = side(e.drop);
+        return `${e.name} ${e.direction}: pickup ${p.x},${p.y} drop ${d.x},${d.y}`;
+      });
+      expect(ours.map((s) => s.replace(/-0\b/g, '0'))).toEqual(theirs.map((s) => s.replace(/-0\b/g, '0')));
+    }, 60000);
 
     it('turns a blueprint as the game does', async () => {
       const bp = {

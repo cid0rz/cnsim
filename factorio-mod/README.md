@@ -34,7 +34,7 @@ The mod needs Factorio 2.1. Windows and macOS locations are included but have no
 | Watch the board where it is already built | **Follow it where it is built** |
 | Only put the board into the game | **Only send to my cursor** |
 | Bring a circuit into the app | `Ctrl+Alt+C` (or the shortcut bar button), drag over it, then **Load** in the app |
-| Bring a blueprint into the app | Hold it (item or library) and press `Ctrl+Alt+V` or type `/cnsim-send` |
+| Bring a blueprint into the app | Press **Send to library** in the CNSim panel next to the blueprint, book or library window, or hold it (item or library) and press `Ctrl+Alt+V` or type `/cnsim-send`. It is kept in the app's library (B). From the game's library, pick it up first: mods cannot read the library itself |
 | Watch a selection run | **Load and watch live**: board, inspector, logic analyzer and Trains tab show the game |
 | Slow the game down | Speed buttons in the app |
 | Pause | **Pause game** in the app, a probe breakpoint, `Ctrl+Alt+P` or `/cnsim-pause` |
@@ -68,6 +68,7 @@ The automated test (`npm run game-test`) covers the relay, area capture, live fr
 - [ ] The mod loads in your game, and the shortcut button and `Ctrl+Alt+C` give the selection tool.
 - [ ] Selecting an area prints "Sent N entities to the app" and the app offers to load it.
 - [ ] `Ctrl+Alt+V` sends a held blueprint, from the inventory and from the blueprint library.
+- [ ] The **Send to library** panel shows next to the blueprint, book and library windows; it sends an open blueprint item, and a library record once picked up.
 - [ ] **Only send to my cursor** puts a blueprint in your cursor without adding an item.
 - [ ] **Send board and follow it** does the same, and the app starts following once you place it: as ghosts, and instantly in the map editor.
 - [ ] `Ctrl+Alt+P` and `Ctrl+Alt+O` work, **including while paused**. If they do not, `/cnsim-resume` and `/cnsim-step` do the same.

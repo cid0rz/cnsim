@@ -319,7 +319,7 @@ export const INGAME_TESTS: IngameTest[] = [
     id: '12-footprints-east-rotated',
     title: 'Footprint check, every rotatable entity facing east',
     purpose: 'Size swap and direction convention for rotated entities (direction 4 = east in 2.0), including inserters, belts, splitters, loaders, pumps, tanks, drills.',
-    howTo: ['Same idea as the north test.', 'Check the direction arrows: belts, inserters (drop side), splitters, loaders and underground belts should all face east; the train stop and rail signals should face east too.', 'Report any that are rotated differently (e.g. inserter picks up from the wrong side).'],
+    howTo: ['Same idea as the north test.', 'Check the direction arrows: belts, splitters, loaders and underground belts should all face east; inserters should pick up from the east and drop to the west (direction east is the pickup side); the train stop and rail signals should face east too.', 'Report any that are rotated differently (e.g. inserter picks up from the wrong side).'],
     ticks: 0,
     build: (b) => {
       buildFootprints(b, 4);

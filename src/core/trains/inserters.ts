@@ -2,16 +2,17 @@
  * Inserters that move items: between two chests, and between a chest and a cargo wagon of a train
  * standing at a stop. Nothing else is moved (belts, machines, the ground).
  *
- * As measured in the game (2.1, no research, normal quality): the hand waits over the pickup side,
- * takes its items the tick they are there, drops them half a swing later and is back after the
- * other half. It takes from the last slot that holds something it may move (here: the item added
+ * As measured in the game (2.1, no research, normal quality): an inserter's direction points at its
+ * pickup side. The hand waits there, takes items from the tick after they arrive, drops them half a
+ * swing later and is back after the other half. The newest inserter moves first in a tick, so of
+ * two drops into one chest in the same tick, the older inserter's lies on top. It takes from the last slot that holds something it may move (here: the item added
  * last). Freshly built, it first has to turn to the pickup side. An inserter whose condition
  * is off stops where it is. Without a train, one that loads wagons takes its items and waits.
  */
 import type { SimulationWorld } from '../engine/simulation-world.js';
 import { GenericEntity } from '../entities/passive.js';
 import { StorageChest } from '../entities/storage-chest.js';
-import { bounds, dirVector } from '../geometry.js';
+import { bounds, dirVector, inserterEnds } from '../geometry.js';
 import { SignalMap, addKey, parseSignalKey, signalKey } from '../types/signal.js';
 import { ITEM_STACK_SIZES } from '../types/signal-catalog.js';
 
@@ -75,10 +76,38 @@ export type InserterSnapshot = [number, Hand][];
 
 /** What one end holds and how much room it has, while a swing is being worked out. */
 interface Place {
+  /** The chest or wagon, the same object every tick. */
+  owner: object;
   items: SignalMap;
   slots: number;
   /** Writes `items` back. */
   done(): void;
+}
+
+/** Where robots take what a requester or buffer chest asks for, in the order they look. */
+const REQUESTER_SOURCES = ['active-provider-chest', 'buffer-chest', 'passive-provider-chest', 'storage-chest'];
+const BUFFER_SOURCES = ['active-provider-chest', 'passive-provider-chest', 'storage-chest'];
+
+/** Takes what can be found of `want` from the chests, in their order, and returns what was taken. */
+function takeFrom(sources: StorageChest[], want: SignalMap): SignalMap {
+  const got: SignalMap = {};
+  const left = { ...want };
+  for (const chest of sources) {
+    const items: SignalMap = {};
+    let changed = false;
+    for (const item of chest.contents()) if (item.signal && item.count > 0) addKey(items, signalKey(item.signal), item.count);
+    for (const key of Object.keys(left)) {
+      const n = Math.min(left[key], items[key] ?? 0);
+      if (n <= 0) continue;
+      items[key] -= n;
+      left[key] -= n;
+      got[key] = (got[key] ?? 0) + n;
+      changed = true;
+    }
+    // `held` is replaced, never edited, so snapshots can share it
+    if (changed) chest.held = Object.keys(items).filter((k) => items[k] > 0).map((k) => ({ signal: parseSignalKey(k), count: items[k] }));
+  }
+  return got;
 }
 
 export class InserterSystem {
@@ -86,6 +115,9 @@ export class InserterSystem {
   private hands = new Map<number, Hand>();
   /** Inserters at a train that a train served this tick. */
   private served = new Set<number>();
+  /** What each chest or wagon was given this tick: it cannot be taken before the next. */
+  private fresh = new Map<object, SignalMap>();
+  private freshTick = -1;
 
   constructor(
     private world: SimulationWorld,
@@ -128,23 +160,39 @@ export class InserterSystem {
     this.links = [];
     for (const inserter of entities) {
       if (!(inserter instanceof GenericEntity) || !(inserter.name in INSERTERS)) continue;
-      // an inserter's direction points at where it picks up
       const reach = INSERTERS[inserter.name].reach ?? 1;
-      const to = dirVector(inserter.direction);
-      const from = end({ x: inserter.position.x + to.x * reach, y: inserter.position.y + to.y * reach });
-      const into = end({ x: inserter.position.x - to.x * reach, y: inserter.position.y - to.y * reach });
+      const { pickup, drop } = inserterEnds(inserter.direction);
+      const from = end({ x: inserter.position.x + pickup.x * reach, y: inserter.position.y + pickup.y * reach });
+      const into = end({ x: inserter.position.x + drop.x * reach, y: inserter.position.y + drop.y * reach });
       // something to take from and somewhere to put it, and not from one wagon into another
       if (from && into && ('chest' in from || 'chest' in into)) this.links.push({ inserter, from, to: into });
     }
     for (const id of [...this.hands.keys()]) if (!this.links.some((l) => l.inserter.id === id)) this.hands.delete(id);
     const moved = new Set(this.links.flatMap((l) => [l.from, l.to]).flatMap((e) => ('chest' in e ? [e.chest] : [])));
+    // requests are taken from the chests of the logistic network: the board stands for one network
+    for (const chest of chests) {
+      chest.supply = undefined;
+      if (!chest.requests || chest.unlimited) continue;
+      const kinds = chest.name === 'buffer-chest' ? BUFFER_SOURCES : REQUESTER_SOURCES;
+      const far = (c: StorageChest) => Math.abs(c.position.x - chest.position.x) + Math.abs(c.position.y - chest.position.y);
+      // passive providers and storage chests rank alike: the nearest goes first
+      const rank = (c: StorageChest) => (c.name === 'storage-chest' ? kinds.indexOf('passive-provider-chest') : kinds.indexOf(c.name));
+      const sources = chests.filter((c) => c !== chest && kinds.includes(c.name)).sort((a, b) => rank(a) - rank(b) || far(a) - far(b));
+      if (!sources.length) continue;
+      for (const c of sources) moved.add(c);
+      chest.supply = (want) => takeFrom(sources, want);
+    }
     for (const chest of chests) chest.driven = moved.has(chest) || chest.requests;
   }
 
   /** One tick of every inserter that no standing train served this tick. */
   public step(tick: number): void {
     const place = (e: InserterEnd) => () => ('chest' in e ? this.chestPlace(e.chest) : undefined);
-    for (const link of this.links) if (!this.served.has(link.inserter.id)) this.swing(link, tick, place(link.from), place(link.to));
+    // the game moves the newest inserter first: it decides which of two drops in one tick lies on top
+    for (let i = this.links.length - 1; i >= 0; i--) {
+      const link = this.links[i];
+      if (!this.served.has(link.inserter.id)) this.swing(link, tick, place(link.from), place(link.to));
+    }
     this.served.clear();
   }
 
@@ -153,11 +201,12 @@ export class InserterSystem {
     const train = this.world.trains.trains[n];
     const cargo = this.world.trains.states[n].cargo;
     let moved = false;
-    for (const link of this.links) {
+    for (let i = this.links.length - 1; i >= 0; i--) {
+      const link = this.links[i];
       const wagon = [link.from, link.to].find((e): e is { stop: number; car: number } => 'stop' in e && e.stop === stop);
       if (!wagon || train.cars[wagon.car]?.name !== 'cargo-wagon') continue;
       this.served.add(link.inserter.id);
-      const place = (e: InserterEnd) => (): Place => ('chest' in e ? this.chestPlace(e.chest) : { items: cargo[wagon.car], slots: WAGON_SLOTS, done: () => {} });
+      const place = (e: InserterEnd) => (): Place => ('chest' in e ? this.chestPlace(e.chest) : { owner: cargo[wagon.car], items: cargo[wagon.car], slots: WAGON_SLOTS, done: () => {} });
       if (this.swing(link, tick, place(link.from), place(link.to))) moved = true;
     }
     return moved;
@@ -167,6 +216,7 @@ export class InserterSystem {
     const items: SignalMap = {};
     for (const item of chest.contents()) if (item.signal && item.count > 0) addKey(items, signalKey(item.signal), item.count);
     return {
+      owner: chest,
       items,
       slots: CHEST_SLOTS[chest.name] ?? 48,
       // `held` is replaced on every change, never edited, so snapshots can share it
@@ -188,6 +238,10 @@ export class InserterSystem {
    */
   private swing(link: InserterLink, tick: number, fromPlace: () => Place | undefined, toPlace: () => Place | undefined): boolean {
     const { inserter } = link;
+    if (this.freshTick !== tick) {
+      this.fresh.clear();
+      this.freshTick = tick;
+    }
     const spec = INSERTERS[inserter.name];
     const id = inserter.id;
     let hand: Hand = this.hands.get(id) ?? { ready: spec.first };
@@ -206,6 +260,10 @@ export class InserterSystem {
       if (put <= 0) return false;
       addKey(to.items, hand.key, put);
       to.done();
+      // what is dropped can be taken from the next tick on, as in the game
+      const fresh = this.fresh.get(to.owner) ?? {};
+      fresh[hand.key] = (fresh[hand.key] ?? 0) + put;
+      this.fresh.set(to.owner, fresh);
       this.hands.set(id, put < hand.count ? { ...hand, count: hand.count - put } : { ready: tick + spec.swing - spec.half });
       return true;
     }
@@ -216,10 +274,12 @@ export class InserterSystem {
     const size = this.handSize(inserter);
     // from the last slot, as the game does; only what the other side has room for, unless that is a wagon still to come
     const fits = (k: string) => !to || room(to.items, k, to.slots) > 0;
-    const key = 'key' in hand ? hand.key : Object.keys(from.items).reverse().find((k) => from.items[k] > 0 && allows(inserter, k) && fits(k));
-    if (!key || !(from.items[key] > 0)) return false;
+    const dropped = this.fresh.get(from.owner);
+    const there = (k: string) => (from.items[k] ?? 0) - (dropped?.[k] ?? 0);
+    const key = 'key' in hand ? hand.key : Object.keys(from.items).reverse().find((k) => there(k) > 0 && allows(inserter, k) && fits(k));
+    if (!key || !(there(key) > 0)) return false;
     const have = 'key' in hand ? hand.count : 0;
-    const take = Math.min(size - have, from.items[key]);
+    const take = Math.min(size - have, there(key));
     addKey(from.items, key, -take);
     from.done();
     const count = have + take;
@@ -233,6 +293,8 @@ export class InserterSystem {
 
   public restore(snapshot: InserterSnapshot | undefined): void {
     this.hands = new Map(snapshot ?? []);
+    this.fresh.clear();
+    this.freshTick = -1;
   }
 
   /** Where an inserter's hand is, for showing it. */

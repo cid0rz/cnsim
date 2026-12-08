@@ -4,7 +4,7 @@ import { Builder, I, V } from '../src/minigame/builder.js';
 import { StorageChest, DEFAULT_DELIVERY_TICKS } from '../src/core/entities/storage-chest.js';
 import { getSignal, signalKey } from '../src/core/types/signal.js';
 
-/** A requester chest asking for 100 iron plates by hand, with a delivery time of 10 ticks. */
+/** A requester chest asking for 100 iron plates by hand, with a delivery time of 10 ticks and unlimited supply. */
 function board(setup?: (chest: StorageChest, b: Builder) => void) {
   const w = new SimulationWorld();
   const b = new Builder(w);
@@ -12,6 +12,7 @@ function board(setup?: (chest: StorageChest, b: Builder) => void) {
   chest.name = 'requester-chest';
   chest.raw.request_filters = { sections: [{ index: 1, filters: [{ index: 1, name: 'iron-plate', quality: 'normal', comparator: '=', count: 100 }] }] };
   chest.deliveryTicks = 10;
+  chest.unlimited = true;
   setup?.(chest, b);
   w.resetSimulation();
   return { w, b, chest };
@@ -192,5 +193,116 @@ describe('requester chests', () => {
     expect(chest.raw.control_behavior).toEqual({ set_requests: true });
     chest.removeRequest(chest.requestFilters()[0]);
     expect(chest.requestList()).toEqual([]);
+  });
+});
+
+describe('requests taken from the logistic network on the board', () => {
+  /** A requester for 100 iron plates (delivery time 10) and the chests it can take from. */
+  function network(sources: [string, number, number, number][], o: { buffer?: boolean } = {}) {
+    const w = new SimulationWorld();
+    const b = new Builder(w);
+    const chest = b.chest(0, 0, []);
+    chest.name = o.buffer ? 'buffer-chest' : 'requester-chest';
+    chest.raw.request_filters = { sections: [{ index: 1, filters: [{ index: 1, name: 'iron-plate', quality: 'normal', comparator: '=', count: 100 }] }] };
+    chest.deliveryTicks = 10;
+    const made = sources.map(([name, x, y, n]) => {
+      const c = b.chest(x, y, n ? [[I('iron-plate'), n]] : []);
+      c.name = name;
+      return c;
+    });
+    w.resetSimulation();
+    return { w, chest, made };
+  }
+  const total = (w: SimulationWorld) => [...w.entities.values()].reduce((n, e) => n + (e instanceof StorageChest ? have(e) : 0), 0);
+
+  it('bring nothing without a chest to take from: the order waits, as in the game', () => {
+    const { w, chest } = network([]);
+    run(w, 100);
+    expect(have(chest)).toBe(0);
+    expect(chest.ordered).toBe(0);
+  });
+
+  it('take what is there, and the rest when it comes', () => {
+    const { w, chest, made } = network([['passive-provider-chest', 5, 0, 60]]);
+    run(w, 11);
+    expect([have(chest), have(made[0])]).toEqual([60, 0]);
+    made[0].held = [{ signal: I('iron-plate'), count: 70 }];
+    run(w, 11);
+    expect([have(chest), have(made[0])]).toEqual([100, 30]);
+  });
+
+  it('take from active providers first, then buffers, then the nearest passive provider or storage', () => {
+    const { w, chest, made } = network([
+      ['storage-chest', 2, 0, 50],
+      ['passive-provider-chest', 9, 0, 50],
+      ['buffer-chest', 20, 0, 30],
+      ['active-provider-chest', 30, 0, 40]
+    ]);
+    run(w, 11);
+    expect(have(chest)).toBe(100);
+    expect(made.map((c) => have(c))).toEqual([20, 50, 0, 0]);
+  });
+
+  it('buffer chests do not take from other buffer chests', () => {
+    const { w, chest, made } = network([['buffer-chest', 3, 0, 50]], { buffer: true });
+    run(w, 30);
+    expect([have(chest), have(made[0])]).toEqual([0, 50]);
+  });
+
+  it('never make items: emptied by an inserter, the requester only passes on what the network had', () => {
+    const { w, chest } = network([['passive-provider-chest', 5, 0, 120]]);
+    const b = new Builder(w);
+    b.generic(0, 1, 'fast-inserter');
+    const out = b.chest(0, 2, []);
+    w.resetSimulation();
+    const start = total(w);
+    for (let t = 0; t < 3000; t++) {
+      w.step();
+      const inHand = [...w.entities.values()].reduce((n, e) => {
+        const hand = w.inserters.handOf(e.id);
+        return n + (hand && 'count' in hand ? hand.count : 0);
+      }, 0);
+      expect(total(w) + inHand).toBe(start);
+    }
+    expect(have(out)).toBe(120);
+    expect(have(chest)).toBe(0);
+  });
+
+  it('come from nowhere with unlimited supply, which export and import keep', () => {
+    const { w, chest } = network([]);
+    chest.unlimited = true;
+    w.touch();
+    run(w, 11);
+    expect(have(chest)).toBe(100);
+    const copy = new SimulationWorld();
+    copy.deserialize(w.serialize());
+    expect(([...copy.entities.values()][0] as StorageChest).unlimited).toBe(true);
+    expect(w.exportBlueprint('x')).not.toContain('unlimited');
+  });
+});
+
+describe('items robots cannot carry', () => {
+  it('are not requested: wires, remotes and tools only live in the cursor', () => {
+    const { w, chest } = board((c) => {
+      c.raw.request_filters.sections[0].filters.push(
+        { index: 2, name: 'red-wire', quality: 'normal', comparator: '=', count: 400 },
+        { index: 3, name: 'spidertron-remote', quality: 'normal', comparator: '=', count: 1 }
+      );
+    });
+    expect(Object.keys(chest.wanted())).toEqual([signalKey(I('iron-plate'))]);
+    run(w, 30);
+    expect([have(chest), have(chest, 'red-wire'), have(chest, 'spidertron-remote')]).toEqual([100, 0, 0]);
+    expect(chest.ordered).toBeUndefined();
+  });
+
+  it('are not requested from the circuit either', () => {
+    const { w, chest } = board((c, b) => {
+      c.raw.request_filters = { sections: [] };
+      c.raw.control_behavior = { set_requests: true, read_contents: false };
+      const k = b.constant(2, 0, [[I('green-wire'), 50], [I('copper-cable'), 40]]);
+      b.wire('red', k, c);
+    });
+    run(w, 30);
+    expect([have(chest, 'green-wire'), have(chest, 'copper-cable')]).toEqual([0, 40]);
   });
 });

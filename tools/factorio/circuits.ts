@@ -499,6 +499,50 @@ const version21: GameCircuit[] = (
         })
     },
     {
+      name: 'inserters: chains in every direction, shared and nearly full chests',
+      // basic and long-handed swings are whole ticks, so the game and the simulator agree for long
+      ticks: 400,
+      build: () =>
+        world((b) => {
+          // a chain source → inserter → chest → inserter → chest laid out along where items go
+          const along: [number, number][] = [[0, 1], [-1, 0], [0, -1], [1, 0]];
+          along.forEach(([dx, dy], i) => {
+            const [ox, oy] = [10 + i * 12 - dx * 2, 10 - dy * 2];
+            // items go along (dx, dy), so the inserters face back, at their pickup side
+            const dir = dx === 1 ? 12 : dx === -1 ? 4 : dy === 1 ? 0 : 8;
+            const name = i % 2 ? 'long-handed-inserter' : 'inserter';
+            const step = i % 2 ? 2 : 1;
+            const chests = [0, 2, 4].map((k) => b.chest(ox + dx * k * step, oy + dy * k * step, k === 0 ? [[I('iron-plate'), 30], [I('copper-plate'), 5]] : []));
+            [1, 3].forEach((k) => b.generic(ox + dx * k * step, oy + dy * k * step, name, { dir }));
+            chests.forEach((c, k) => b.wire('red', c, b.pole(ox + dx * k * step + (dy ? 1 : 0), oy + dy * k * step + (dx ? 1 : 0))));
+          });
+          // two inserters fill one chest from opposite sides, a third empties it
+          const left = b.chest(0, 30, [[I('coal'), 40]]);
+          b.generic(1, 30, 'inserter', { dir: 12 });
+          const middle = b.chest(2, 30, []);
+          b.generic(3, 30, 'inserter', { dir: 4 });
+          const right = b.chest(4, 30, [[I('stone'), 40]]);
+          b.generic(2, 31, 'inserter', { dir: 0 });
+          const below = b.chest(2, 32, []);
+          [left, middle, right, below].forEach((c, k) => b.wire('red', c, b.pole(k * 2, 34)));
+          // the same, with the right one built first: the game moves the newest first, so the older one's item lies on top
+          const left2 = b.chest(8, 30, [[I('coal'), 40]]);
+          const right2 = b.chest(12, 30, [[I('stone'), 40]]);
+          b.generic(11, 30, 'inserter', { dir: 4 });
+          b.generic(9, 30, 'inserter', { dir: 12 });
+          const middle2 = b.chest(10, 30, []);
+          b.generic(10, 31, 'inserter', { dir: 0 });
+          const below2 = b.chest(10, 32, []);
+          [left2, middle2, right2, below2].forEach((c, k) => b.wire('red', c, b.pole(8 + k * 2, 34)));
+          // a wooden chest with room for 10 more plates: the hand keeps the rest
+          const source = b.chest(20, 30, [[I('iron-plate'), 50]]);
+          b.generic(20, 31, 'inserter', { dir: 0 });
+          const full = b.chest(20, 32, [...Array.from({ length: 15 }, () => [I('stone'), 50] as [SignalID, number]), [I('iron-plate'), 90]]);
+          full.name = 'wooden-chest';
+          b.wire('red', source, b.pole(21, 30)).wire('green', full, b.pole(21, 32));
+        })
+    },
+    {
       name: 'wall gate setting, on by default',
       ticks: 0,
       build: () =>

@@ -350,6 +350,34 @@ export const ITEM_DATA: Record<string, [number, number]> = {
   'yumako-seed': [10, 10000]
 };
 
+/** Items that only live in the cursor (wires, remotes, copy-paste tools): they cannot be requested or delivered. */
+export const CURSOR_ITEMS: string[] = [
+  'artillery-targeting-remote',
+  'copper-wire',
+  'copy-paste-tool',
+  'cut-paste-tool',
+  'discharge-defense-remote',
+  'green-wire',
+  'red-wire',
+  'spidertron-remote'
+];
+
+/**
+ * Filled barrel item: the colours of its fluid, [base r, g, b, flow r, g, b] from 0 to 1. The game
+ * draws its icon as the empty barrel with a side mask in the base colour and a hoop in the flow colour.
+ */
+export const BARREL_COLORS: Record<string, number[]> = {
+  'crude-oil-barrel': [0, 0, 0, 0.5, 0.5, 0.5],
+  'fluoroketone-cold-barrel': [0, 0.3, 0.15, 0.1, 0.7, 0.4],
+  'fluoroketone-hot-barrel': [0.3, 0.3, 0.1, 0.4, 0.7, 0.35],
+  'heavy-oil-barrel': [0.5, 0.13, 0, 0.85, 0.6, 0.3],
+  'light-oil-barrel': [0.57, 0.33, 0, 1, 0.73, 0.07],
+  'lubricant-barrel': [0.15, 0.32, 0.03, 0.43, 0.75, 0.31],
+  'petroleum-gas-barrel': [0.3, 0.1, 0.3, 0.8, 0.8, 0.8],
+  'sulfuric-acid-barrel': [0.75, 0.65, 0.1, 0.7, 1, 0.1],
+  'water-barrel': [0, 0.34, 0.6, 0.7, 0.7, 0.7]
+};
+
 /** Entity name: longest circuit wire at normal quality, in tiles. */
 export const WIRE_REACH: Record<string, number> = {
   'accumulator': 9,

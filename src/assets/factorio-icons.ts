@@ -1,5 +1,6 @@
 import type React from 'react';
 import type { SignalID } from '../core/types/signal.js';
+import { BARREL_COLORS } from '../core/types/game-data.js';
 
 /**
  * Optional Factorio icons, served by the app's server under factorio/ from the user's own game or
@@ -10,9 +11,13 @@ interface Manifest {
   signal: Record<string, string>;
   item: Record<string, string>;
   fluid: Record<string, string>;
+  /** Pictures that icons are made of: the masks of the filled barrels. */
+  layer?: Record<string, string>;
 }
 
 let manifest: Manifest | null = null;
+/** Icons drawn here from layers, as picture data, by item name: the filled barrels. */
+const composed = new Map<string, string>();
 const BASE = `${import.meta.env.BASE_URL}factorio/`;
 
 /** Entities whose icon file is named after something else. */
@@ -35,6 +40,53 @@ export async function loadAssetManifest(): Promise<void> {
   } catch {
     manifest = null;
   }
+  if (manifest) await composeBarrels(manifest).catch(() => undefined);
+}
+
+const loaded = (url: string) =>
+  new Promise<HTMLImageElement>((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = reject;
+    img.src = url;
+  });
+
+/**
+ * The game makes a filled barrel's icon from the empty barrel, a side mask tinted with its fluid's
+ * base colour and a hoop mask tinted with its flow colour, both at 75% (base/data-updates.lua).
+ * Drawn once, as a 120x64 sheet like the game's own icons (the 64px picture on the left).
+ */
+async function composeBarrels(m: Manifest): Promise<void> {
+  const side = m.layer?.['barrel-side-mask'];
+  const hoop = m.layer?.['barrel-hoop-top-mask'];
+  const barrel = m.item.barrel;
+  if (!side || !hoop || !barrel || typeof document === 'undefined') return;
+  const [base, sideMask, hoopMask] = await Promise.all([barrel, side, hoop].map((p) => loaded(BASE + p)));
+  const tinted = (mask: HTMLImageElement, r: number, g: number, b: number) => {
+    const c = document.createElement('canvas');
+    c.width = c.height = 64;
+    const ctx = c.getContext('2d')!;
+    ctx.drawImage(mask, 0, 0, 64, 64, 0, 0, 64, 64);
+    // the game multiplies the mask by the tint; keep the mask's own shape
+    ctx.globalCompositeOperation = 'multiply';
+    ctx.fillStyle = `rgb(${r * 255}, ${g * 255}, ${b * 255})`;
+    ctx.fillRect(0, 0, 64, 64);
+    ctx.globalCompositeOperation = 'destination-in';
+    ctx.drawImage(mask, 0, 0, 64, 64, 0, 0, 64, 64);
+    return c;
+  };
+  for (const [name, [br, bg, bb, fr, fg, fb]] of Object.entries(BARREL_COLORS)) {
+    if (m.item[name]) continue;
+    const c = document.createElement('canvas');
+    c.width = 120;
+    c.height = 64;
+    const ctx = c.getContext('2d')!;
+    ctx.drawImage(base, 0, 0, 64, 64, 0, 0, 64, 64);
+    ctx.globalAlpha = 0.75;
+    ctx.drawImage(tinted(sideMask, br, bg, bb), 0, 0);
+    ctx.drawImage(tinted(hoopMask, fr, fg, fb), 0, 0);
+    composed.set(name, c.toDataURL('image/png'));
+  }
 }
 
 export function hasIcons(): boolean {
@@ -45,6 +97,7 @@ export function signalIconUrl(id?: SignalID): string | undefined {
   if (!manifest || !id) return undefined;
   const group = id.type === 'fluid' ? manifest.fluid : id.type === 'virtual' ? manifest.signal : manifest.item;
   const name = id.type === 'quality' ? `quality-${id.name}` : id.name;
+  if (id.type !== 'virtual' && id.type !== 'fluid' && composed.has(name)) return composed.get(name);
   const p = group[name] ?? (id.type === 'virtual' || id.type === 'fluid' ? undefined : manifest.item[ENTITY_ICON_ALIAS[name]]);
   return p ? BASE + p : undefined;
 }
@@ -58,6 +111,7 @@ export function qualityIconUrl(quality: string): string | undefined {
 
 export function entityIconUrl(name: string): string | undefined {
   if (!manifest) return undefined;
+  if (composed.has(name)) return composed.get(name);
   const p = manifest.item[name] ?? manifest.item[ENTITY_ICON_ALIAS[name]];
   return p ? BASE + p : undefined;
 }

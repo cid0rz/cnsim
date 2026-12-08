@@ -187,7 +187,7 @@ export const LibraryModal: React.FC<Props> = ({ store, boardString, onOpenOnBoar
           <nav aria-label="Library" className="w-72 shrink-0 border-r border-zinc-800 overflow-y-auto py-1">
             {!entries.length && (
               <p className="text-zinc-500 p-3 leading-relaxed">
-                The library is empty. In Factorio, pick up a blueprint or a book (from your library too) and press <b className="text-zinc-300">Ctrl+Alt+V</b> while the app is connected: it lands here. You can also paste a string or add the board.
+                The library is empty. In Factorio, open a blueprint or a book and press <b className="text-zinc-300">Send to library</b> next to its window, or hold it and press <b className="text-zinc-300">Ctrl+Alt+V</b>, while the app is connected: it lands here. From the game's library, pick it up first. You can also paste a string or add the board.
               </p>
             )}
             {entries.map((e) => {
@@ -307,7 +307,7 @@ export const LibraryModal: React.FC<Props> = ({ store, boardString, onOpenOnBoar
         </div>
         <div className="px-4 py-1.5 border-t border-zinc-800 text-[10px] text-zinc-500 flex gap-3">
           <span className="flex-1">
-            Kept in this browser. In Factorio, Ctrl+Alt+V sends the blueprint or book in your hand here; Factorio's own library file cannot be read.
+            Kept in this browser. In Factorio, Send to library (next to the blueprint windows) or Ctrl+Alt+V sends a blueprint or book here; Factorio's own library file cannot be read.
           </span>
           <span className={used > BROWSER_ROOM * 0.6 ? 'text-amber-400' : ''}>{(used / 1_000_000).toFixed(used < 100_000 ? 2 : 1)} of about {BROWSER_ROOM / 1_000_000} MB used</span>
         </div>

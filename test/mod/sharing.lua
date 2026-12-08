@@ -17,7 +17,18 @@ local sent, handlers, players, registry
 
 local function player(index, name, admin, force)
   local p = { index = index, name = name, admin = admin, connected = true, valid = true, force = { name = force or "player" } }
-  p.print = function() end
+  p.printed = {}
+  p.print = function(text) p.printed[#p.printed + 1] = type(text) == "table" and table.concat(text, "", 2) or text end
+  -- the relative GUI: frames by name, each with its children
+  local relative = {}
+  setmetatable(relative, { __index = { add = function(spec)
+    local frame = { spec = spec, children = {} }
+    frame.destroy = function() relative[spec.name] = nil end
+    frame.add = function(child) frame.children[#frame.children + 1] = child; return child end
+    rawset(relative, spec.name, frame)
+    return frame
+  end } })
+  p.gui = { relative = relative }
   return p
 end
 
@@ -26,8 +37,14 @@ local function start()
   sent, handlers, registry = {}, {}, {}
   players = { player(1, "Ana", true), player(2, "Beto", false), player(3, "Cleo", false), player(4, "Dan", false, "enemy") }
   _G.storage = {}
-  _G.defines = { events = setmetatable({}, { __index = function(_, name) return name end }) }
-  _G.script = { on_event = function(event, handler) handlers[event] = handler end, active_mods = { base = "2.1", ["cnsim-bridge"] = "test" } }
+  local named = function() return setmetatable({}, { __index = function(_, name) return name end }) end
+  _G.defines = { events = named(), gui_type = named(), relative_gui_type = named(), relative_gui_position = named() }
+  _G.script = {
+    on_event = function(event, handler) handlers[event] = handler end,
+    on_init = function(handler) handlers.on_init = handler end,
+    on_configuration_changed = function(handler) handlers.on_configuration_changed = handler end,
+    active_mods = { base = "2.1", ["cnsim-bridge"] = "test" }
+  }
   _G.commands = { add_command = function() end }
   -- messages travel as handles to Lua tables, so that their fields can be checked
   _G.helpers = {
@@ -52,6 +69,7 @@ local function start()
     connected_players = players,
     forces = {},
     surfaces = {},
+    players = players,
     get_player = function(i) return players[i] end,
     is_multiplayer = function() return true end
   }
@@ -250,5 +268,44 @@ tick()
 check(storage.live == nil, "what an earlier version kept is forgotten")
 request(2, { t = "hello" })
 check(storage.live and storage.live.version == 2, "and the bridge starts afresh")
+
+-- the "Send to library" button next to the blueprint windows
+local function blueprint_item(text, label)
+  return { object_name = "LuaItemStack", valid_for_read = true, is_blueprint = true, label = label, export_stack = function() return text end }
+end
+local function click(index)
+  handlers.on_gui_click({ player_index = index, element = { valid = true, name = "cnsim-library-send" } })
+end
+hello_all()
+handlers.on_init()
+local frames_of_2 = 0
+for name, frame in pairs(players[2].gui.relative) do
+  if name:match("^cnsim%-library%-") then
+    frames_of_2 = frames_of_2 + 1
+    check(frame.children[1].name == "cnsim-library-send", "each panel has the button")
+  end
+end
+check(frames_of_2 == 3, "every player gets a panel next to the blueprint, book and library windows")
+handlers.on_configuration_changed()
+local again = 0
+for name in pairs(players[2].gui.relative) do if name:match("^cnsim%-library%-") then again = again + 1 end end
+check(again == 3, "an update of the mod does not add the panels twice")
+
+players[2].opened_gui_type, players[2].opened = "item", blueprint_item("open book", "Trains")
+click(2)
+local got = first(took(2), "capture")
+check(got and got.bp == "open book" and got.id == nil, "the button sends the blueprint that is open to that player's app")
+check(players[2].printed[#players[2].printed]:find("Trains", 1, true), "and says which one went")
+check(#took(3) == 0, "nobody else gets it")
+
+players[3].opened_gui_type, players[3].opened = "blueprint_library", nil
+players[3].cursor_record = { valid = true, label = "Mall", export_record = function() return "library record" end }
+click(3)
+got = first(took(3), "capture")
+check(got and got.bp == "library record", "from the library, the record picked up is sent")
+
+players[2].opened_gui_type, players[2].opened = "blueprint_library", nil
+click(2)
+check(#took(2) == 0 and players[2].printed[#players[2].printed]:find("Pick up", 1, true), "with nothing open or held, the player is told to pick it up")
 
 os.exit(failures == 0 and 0 or 1)

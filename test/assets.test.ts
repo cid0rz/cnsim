@@ -25,7 +25,12 @@ const game = () =>
     'data/base/graphics/icons/iron-plate.png': 'iron',
     'data/base/graphics/icons/fluid/water.png': 'water',
     'data/base/graphics/icons/signal/signal_A.png': 'A',
-    'data/base/prototypes/signal.lua': '  name = "signal-A",\n  icon = "__base__/graphics/icons/signal/signal_A.png",\n'
+    'data/base/prototypes/signal.lua': '  name = "signal-A",\n  icon = "__base__/graphics/icons/signal/signal_A.png",\n',
+    // an item whose picture is named otherwise, and the masks a filled barrel's icon is made of
+    'data/base/graphics/icons/fluid/barreling/empty-barrel.png': 'barrel',
+    'data/base/graphics/icons/fluid/barreling/barrel-side-mask.png': 'side',
+    'data/base/graphics/icons/fluid/barreling/barrel-hoop-top-mask.png': 'hoop',
+    'data/base/prototypes/item.lua': '  {\n    type = "item",\n    name = "barrel",\n    icon = "__base__/graphics/icons/fluid/barreling/empty-barrel.png",\n  },\n  {\n    name = "iron-plate",\n    icon = "__base__/graphics/icons/somewhere-else.png",\n  },\n'
   });
 const configured = (assets: string) => folder({ [CONFIG_FILE]: JSON.stringify({ assets }) });
 
@@ -36,8 +41,10 @@ describe('where the icons come from', () => {
     expect(set.kind).toBe('game');
     expect(set.manifest).toEqual({
       signal: { 'signal-A': 'icons/base/signal/signal_A.png' },
-      item: { 'iron-plate': 'icons/base/iron-plate.png' },
-      fluid: { water: 'icons/base/fluid/water.png' }
+      // a picture named after the item comes first; otherwise the prototype's own icon
+      item: { 'iron-plate': 'icons/base/iron-plate.png', barrel: 'icons/base/fluid/barreling/empty-barrel.png' },
+      fluid: { water: 'icons/base/fluid/water.png' },
+      layer: { 'barrel-side-mask': 'icons/base/fluid/barreling/barrel-side-mask.png', 'barrel-hoop-top-mask': 'icons/base/fluid/barreling/barrel-hoop-top-mask.png' }
     });
     expect(set.files.get('icons/base/iron-plate.png')).toBe(path.join(install, 'data/base/graphics/icons/iron-plate.png'));
   });
@@ -53,6 +60,8 @@ describe('where the icons come from', () => {
     const set = resolveAssets(project, [game()]);
     expect(set.kind).toBe('pack');
     expect(fs.readFileSync(set.files.get(set.manifest!.item['iron-plate'])!, 'utf8')).toBe('iron');
+    // the barrel masks travel with an export
+    expect(fs.readFileSync(set.files.get(set.manifest!.layer['barrel-side-mask'])!, 'utf8')).toBe('side');
   });
 
   it('falls back to an export in the project when there is no game', () => {

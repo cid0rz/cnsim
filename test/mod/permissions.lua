@@ -28,8 +28,14 @@ local function start(multiplayer, list)
   sent, handlers, players = {}, {}, {}
   for i, admin in ipairs(list) do players[i] = player(i, admin) end
   _G.storage = {}
-  _G.defines = { events = setmetatable({}, { __index = function(_, name) return name end }) }
-  _G.script = { on_event = function(event, handler) handlers[event] = handler end, active_mods = { base = "2.1", ["cnsim-bridge"] = "test" } }
+  local named = function() return setmetatable({}, { __index = function(_, name) return name end }) end
+  _G.defines = { events = named(), gui_type = named(), relative_gui_type = named(), relative_gui_position = named() }
+  _G.script = {
+    on_event = function(event, handler) handlers[event] = handler end,
+    on_init = function(handler) handlers.on_init = handler end,
+    on_configuration_changed = function(handler) handlers.on_configuration_changed = handler end,
+    active_mods = { base = "2.1", ["cnsim-bridge"] = "test" }
+  }
   _G.commands = { add_command = function() end }
   _G.helpers = {
     -- messages travel as Lua tables here: the "JSON" of a packet is just its message type
