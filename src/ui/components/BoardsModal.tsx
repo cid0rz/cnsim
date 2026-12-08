@@ -2,6 +2,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Download, FolderOpen, Save, Trash2, X } from 'lucide-react';
 import { deleteSave, listSaves, SavedBoard, Store } from '../../core/board-store.js';
 import { boardFileName, downloadText } from '../download.js';
+import type { Measure } from '../../core/metrics.js';
+import { FiguresSection } from './MetricsCard.js';
 
 interface Props {
   store: Store;
@@ -13,13 +15,15 @@ interface Props {
   onSave: (name: string) => string | undefined;
   /** Replaces the board on screen; throws when the text is not a board. */
   onLoad: (data: string, name?: string) => void;
+  /** Measures the board on screen; unset when it is empty. */
+  figures?: () => Measure;
   onClose: () => void;
 }
 
 const button = 'flex items-center gap-1.5 px-2.5 py-1 rounded bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 disabled:opacity-40';
 
 /** Named saves in the browser, and boards as files. */
-export const BoardsModal: React.FC<Props> = ({ store, currentName, current, onSave, onLoad, onClose }) => {
+export const BoardsModal: React.FC<Props> = ({ store, currentName, current, onSave, onLoad, figures, onClose }) => {
   const [name, setName] = useState(currentName ?? '');
   const [error, setError] = useState<string | null>(null);
   const [, setChanges] = useState(0);
@@ -107,6 +111,7 @@ export const BoardsModal: React.FC<Props> = ({ store, currentName, current, onSa
               }}
             />
           </div>
+          {figures && <FiguresSection compute={figures} of={null} title="Figures of the board on screen: size, timing and run cost" />}
           <p className="text-zinc-500">Saved boards live in this browser and keep the circuit, test cases, probes and breakpoints. A file is a copy you can keep or move elsewhere.</p>
           {error && <p className="text-red-400">{error}</p>}
         </div>

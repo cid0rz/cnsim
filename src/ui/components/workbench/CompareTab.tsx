@@ -1,6 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { wireKey } from '../../../core/blueprint/workbench/board-sync.js';
-import { applyAll, applyHunk, changesOf, Hunk } from '../../../core/blueprint/workbench/diff.js';
+import { applyAll, applyEntityChange, applyHunk, changesOf, Hunk } from '../../../core/blueprint/workbench/diff.js';
+import { PinMenu } from '../PinMenu.js';
 import { DocumentNode, listNodes, openDocument } from '../../../core/blueprint/workbench/document.js';
 import { layoutOf } from '../../../core/blueprint/workbench/layout.js';
 import { WireConnection } from '../../../core/graph/wire-network.js';
@@ -28,6 +29,8 @@ export const CompareTab: React.FC<Props> = ({ node, others, onChange }) => {
   const [mode, setMode] = useState<'boards' | 'text'>('boards');
   const [edited, setEdited] = useState<Record<string, string>>({});
   const camera = useRef({ x: 0, y: 0, zoom: 16 });
+  /** The right-clicked entity, by its number in this blueprint (an added one by the number it gets). */
+  const [menu, setMenu] = useState<{ n: number; x: number; y: number } | null>(null);
 
   const use = (source: string) => {
     try {
@@ -97,6 +100,26 @@ export const CompareTab: React.FC<Props> = ({ node, others, onChange }) => {
     }
   };
   const forget = (id: string) => setEdited(({ [id]: _, ...rest }) => rest);
+  const kindOf = (n: number) => (changes.added.has(n) ? 'added' : changes.removed.has(n) ? 'removed' : changes.changed.has(n) ? 'modified' : null);
+  const openMenu = (n: number, x: number, y: number) => {
+    if (kindOf(n)) setMenu({ n, x, y });
+  };
+  const menuItems = () => {
+    if (!menu) return [];
+    const kind = kindOf(menu.n);
+    const label = kind === 'added' ? 'Add it here' : kind === 'removed' ? 'Remove it here' : 'Set it up as in the other';
+    return [
+      {
+        label,
+        hint: kind ?? undefined,
+        run: () => {
+          setMenu(null);
+          const result = applyEntityChange(node.data, changes, menu.n);
+          if (result) apply(() => result.bp, result.done);
+        }
+      }
+    ];
+  };
 
   return (
     <div className="flex-1 min-h-0 flex flex-col gap-2">
@@ -122,21 +145,22 @@ export const CompareTab: React.FC<Props> = ({ node, others, onChange }) => {
         </Button>
       </div>
       {error && <p className="text-red-400 shrink-0">{error}</p>}
+      {menu && <PinMenu x={menu.x} y={menu.y} title={`#${menu.n}: ${kindOf(menu.n)} in “${second.label}”`} items={menuItems()} onClose={() => setMenu(null)} />}
 
       {mode === 'boards' ? (
         <>
           <div className="flex-1 min-h-0 flex gap-2">
             <div className="flex-1 min-w-0 flex flex-col gap-1">
               <span className="text-zinc-400 truncate">
-                This blueprint · <span style={{ color: REMOVED }}>removed</span> and <span style={{ color: CHANGED }}>modified</span> marked
+                This blueprint · <span style={{ color: REMOVED }}>removed</span> and <span style={{ color: CHANGED }}>modified</span> marked · right-click one to take the change
               </span>
-              <BlueprintBoard bp={node.data} view={camera} fitBounds={area} tint={tints.here} wireTint={wireTint(changes.wiresRemoved, REMOVED)} />
+              <BlueprintBoard bp={node.data} view={camera} fitBounds={area} tint={tints.here} wireTint={wireTint(changes.wiresRemoved, REMOVED)} onEntityMenu={openMenu} />
             </div>
             <div className="flex-1 min-w-0 flex flex-col gap-1">
               <span className="text-zinc-400 truncate">
                 {second.label} · <span style={{ color: ADDED }}>added</span> and <span style={{ color: CHANGED }}>modified</span> marked
               </span>
-              <BlueprintBoard bp={changes.other} view={camera} fitBounds={area} tint={tints.there} wireTint={wireTint(changes.wiresAdded, ADDED)} />
+              <BlueprintBoard bp={changes.other} view={camera} fitBounds={area} tint={tints.there} wireTint={wireTint(changes.wiresAdded, ADDED)} onEntityMenu={openMenu} />
             </div>
           </div>
           {comparison.items.length > 0 && (

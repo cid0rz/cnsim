@@ -21,10 +21,12 @@ interface Props {
   tint?: Map<number, string>;
   wireTint?: (wire: WireConnection) => string | undefined;
   view?: React.MutableRefObject<{ x: number; y: number; zoom: number }>;
+  /** An entity was right-clicked: its number in the blueprint, and where in the window. */
+  onEntityMenu?: (n: number, x: number, y: number) => void;
 }
 
 /** A blueprint on a board, to look at: drag to pan, scroll to zoom, hover to read. */
-export const BlueprintBoard: React.FC<Props> = ({ bp, fitKey, fitBounds, tint, wireTint, view }) => {
+export const BlueprintBoard: React.FC<Props> = ({ bp, fitKey, fitBounds, tint, wireTint, view, onEntityMenu }) => {
   const world = useMemo(() => boardWorld(bp), [bp]);
   const layout = useMemo(() => layoutOf(bp), [bp]);
   return (
@@ -53,6 +55,7 @@ export const BlueprintBoard: React.FC<Props> = ({ bp, fitKey, fitBounds, tint, w
         onEdit={nothing}
         onBeforeChange={nothing}
         onChange={nothing}
+        onEntityMenu={onEntityMenu}
       />
     </div>
   );

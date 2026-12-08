@@ -1,9 +1,15 @@
 import React, { useEffect, useState } from 'react';
-import { ChallengeReport, StoredChallenge, runChallenge, setupChallenge } from '../../core/challenge.js';
+import { ChallengeReport, StoredChallenge, measureSolution, runChallenge, setupChallenge } from '../../core/challenge.js';
+import type { SolutionStats } from '../../core/metrics.js';
+import { SolutionCard } from './MetricsCard.js';
+import { SolutionActions } from './SolutionActions.js';
+import { makeSolution, slotOf, SolutionSlot } from '../../core/solution-file.js';
+import { downloadSolution } from '../solution-download.js';
+import type { Store } from '../../core/board-store.js';
 import { CustomChallenges } from './CustomChallenges.js';
 import { checkWords, stimulusWords } from './challenge-words.js';
 import { SimulationWorld } from '../../core/engine/simulation-world.js';
-import { PUZZLE_LEVELS, setupLevel, runLevelTest, TestReport } from '../../minigame/puzzle-definitions.js';
+import { PUZZLE_LEVELS, setupLevel, runLevelTest, measureLevel, TestReport } from '../../minigame/puzzle-definitions.js';
 import { SOLUTIONS } from '../../minigame/solutions.js';
 import { Builder } from '../../minigame/builder.js';
 import { CheckCircle2, XCircle, Lightbulb, Play, RotateCcw, Trophy, Eye, StepForward } from 'lucide-react';
@@ -24,25 +30,12 @@ interface Props {
   onDownload: (c: StoredChallenge) => void;
   onDelete: (c: StoredChallenge) => void;
   onImport: (text: string) => string | undefined;
+  store: Store;
+  /** A picture of the whole board. */
+  boardPicture: () => Promise<Blob | null>;
 }
 
 const STORAGE_KEY = 'cnsim.solved';
-const BEST_KEY = 'cnsim.best';
-
-interface Best {
-  combinators: number;
-  entities: number;
-  /** Worst-case reaction time in ticks (undefined when no output reacted). */
-  latency?: number;
-}
-
-function loadBest(): Record<string, Best> {
-  try {
-    return JSON.parse(localStorage.getItem(BEST_KEY) ?? '{}');
-  } catch {
-    return {};
-  }
-}
 
 function loadSolved(): string[] {
   try {
@@ -53,13 +46,14 @@ function loadSolved(): string[] {
 }
 
 export const MinigamePanel: React.FC<Props> = (props) => {
-  const { world, onBeforeChange, onLevelLoaded, activeLevel, onStep, stepping, mine, onNew, onEditChallenge, onShare, onDownload, onDelete, onImport } = props;
+  const { world, onBeforeChange, onLevelLoaded, activeLevel, onStep, stepping, mine, onNew, onEditChallenge, onShare, onDownload, onDelete, onImport, store, boardPicture } = props;
+  /** The board's revision when the tests last ran. */
+  const [checked, setChecked] = useState<number | null>(null);
   const [custom, setCustom] = useState<ChallengeReport | null>(null);
   const [solved, setSolved] = useState<string[]>(loadSolved);
   const [hintsShown, setHintsShown] = useState(0);
   const [report, setReport] = useState<TestReport | null>(null);
-  const [best, setBest] = useState<Record<string, Best>>(loadBest);
-  const [stats, setStats] = useState<Best | null>(null);
+  const [stats, setStats] = useState<SolutionStats | null>(null);
   const level = PUZZLE_LEVELS.find((l) => l.id === activeLevel) ?? null;
   const own = world.challengeDef && world.challengeDef.id === activeLevel ? world.challengeDef : null;
 
@@ -68,6 +62,7 @@ export const MinigamePanel: React.FC<Props> = (props) => {
     setReport(null);
     setStats(null);
     setCustom(null);
+    setChecked(null);
   }, [activeLevel]);
 
   const start = (id: string) => {
@@ -78,31 +73,8 @@ export const MinigamePanel: React.FC<Props> = (props) => {
     onLevelLoaded();
   };
 
-  /** Remembers a solved challenge, and the smallest and fastest solution of it. */
-  const record = (id: string, passed: boolean, latency?: number) => {
-    // what the player built (fixtures are locked and excluded)
-    const built = Array.from(world.entities.values()).filter((e) => !e.locked);
-    const cur: Best = { combinators: built.filter((e) => e.isCombinator).length, entities: built.length, latency };
-    setStats(passed ? cur : null);
-    if (passed) {
-      const prev = best[id];
-      const smaller = !prev || cur.combinators < prev.combinators || (cur.combinators === prev.combinators && cur.entities < prev.entities);
-      const lat = [cur.latency, prev?.latency].filter((v): v is number => v !== undefined);
-      const merged: Best = {
-        combinators: smaller ? cur.combinators : prev!.combinators,
-        entities: smaller ? cur.entities : prev!.entities,
-        latency: lat.length ? Math.min(...lat) : undefined
-      };
-      if (!prev || merged.combinators !== prev.combinators || merged.entities !== prev.entities || merged.latency !== prev.latency) {
-        const next = { ...best, [id]: merged };
-        setBest(next);
-        try {
-          localStorage.setItem(BEST_KEY, JSON.stringify(next));
-        } catch {
-          /* ignore */
-        }
-      }
-    }
+  /** Remembers a solved challenge. */
+  const record = (id: string, passed: boolean) => {
     if (passed && !solved.includes(id)) {
       const next = [...solved, id];
       setSolved(next);
@@ -115,13 +87,16 @@ export const MinigamePanel: React.FC<Props> = (props) => {
   };
 
   const verify = () => {
+    setChecked(world.revision);
     if (level) {
       const r = runLevelTest(world, level);
       setReport(r);
-      record(level.id, r.passed, r.latency?.worst);
+      setStats(measureLevel(world, level, r));
+      record(level.id, r.passed);
     } else if (own) {
       const r = runChallenge(world, own);
       setCustom(r);
+      setStats(measureSolution(world, own, r));
       record(own.id, r.passed);
     }
   };
@@ -134,6 +109,31 @@ export const MinigamePanel: React.FC<Props> = (props) => {
   };
 
   const idx = level ? PUZZLE_LEVELS.indexOf(level) : -1;
+
+  const current = checked !== null && checked === world.revision;
+  const actions = (challengeId: string, title: string, challenge: Parameters<typeof makeSolution>[1]) => (
+    <SolutionActions
+      store={store}
+      challengeId={challengeId}
+      current={current}
+      passed={current && !!stats?.correct}
+      onDownload={async () => {
+        const file = makeSolution(world, challenge, stats!, Date.now());
+        await downloadSolution(title, file, stats!, await boardPicture());
+      }}
+      makeSlot={() => slotOf(world, stats!, Date.now())}
+      onLoad={(slot: SolutionSlot) => {
+        if (world.entities.size > 0 && !confirm('Load this solution? The current board will be replaced (Ctrl+Z restores it).')) return;
+        onBeforeChange();
+        world.deserialize(slot.board);
+        setReport(null);
+        setCustom(null);
+        setStats(null);
+        setChecked(null);
+        onLevelLoaded();
+      }}
+    />
+  );
 
   return (
     <div className="p-3 space-y-3 text-zinc-100">
@@ -264,13 +264,10 @@ export const MinigamePanel: React.FC<Props> = (props) => {
           {custom && (
             <div className={`rounded border p-2 text-[11px] ${custom.passed ? 'bg-emerald-900/20 border-emerald-700/50' : 'bg-red-900/20 border-red-800/50'}`}>
               <div className="font-semibold">{custom.passed ? '✅ All tests passed!' : '❌ Not yet'}</div>
-              {custom.passed && stats && (
-                <div className="text-zinc-300">
-                  Your solution: <b>{stats.combinators}</b> combinator{stats.combinators === 1 ? '' : 's'}, {stats.entities} entit{stats.entities === 1 ? 'y' : 'ies'}
-                </div>
-              )}
             </div>
           )}
+          {custom && stats && <SolutionCard stats={stats} />}
+          {actions(own.id, own.title, { def: own })}
         </div>
       )}
 
@@ -343,18 +340,6 @@ export const MinigamePanel: React.FC<Props> = (props) => {
           {report && (
             <div className={`rounded border p-2 text-[11px] space-y-0.5 ${report.passed ? 'bg-emerald-900/20 border-emerald-700/50' : 'bg-red-900/20 border-red-800/50'}`}>
               <div className="font-semibold mb-1">{report.passed ? '✅ All tests passed!' : '❌ Not yet'}</div>
-              {report.passed && stats && (
-                <div className="text-zinc-300 mb-1">
-                  Your solution: <b>{stats.combinators}</b> combinator{stats.combinators === 1 ? '' : 's'}, {stats.entities} entit{stats.entities === 1 ? 'y' : 'ies'}
-                  {best[level.id] && <span className="text-zinc-500"> · best {best[level.id].combinators} / {best[level.id].entities}</span>}
-                  {stats.latency !== undefined && (
-                    <div title="Ticks between an input change and the first reaction of an output, worst case over the test">
-                      Reaction time: <b>{stats.latency}</b> tick{stats.latency === 1 ? '' : 's'} ({(stats.latency / 60).toFixed(2)} s)
-                      {best[level.id]?.latency !== undefined && <span className="text-zinc-500"> · best {best[level.id].latency}</span>}
-                    </div>
-                  )}
-                </div>
-              )}
               {report.log.map((l, i) => (
                 <div key={i} className="flex gap-1.5">
                   {l.ok ? <CheckCircle2 className="w-3 h-3 text-emerald-400 shrink-0 mt-0.5" /> : <XCircle className="w-3 h-3 text-red-400 shrink-0 mt-0.5" />}
@@ -370,6 +355,8 @@ export const MinigamePanel: React.FC<Props> = (props) => {
               )}
             </div>
           )}
+          {report && stats && <SolutionCard stats={stats} />}
+          {actions(level.id, level.title, { builtin: level.id, title: level.title })}
           <p className="text-[10px] text-zinc-600">Run tests works on a copy of your board. Step shows the test on the board itself.</p>
         </div>
       )}

@@ -186,3 +186,34 @@ export function applyAll(bp: Json, hunks: Hunk[], edited: Record<string, string>
   const order = { changed: 0, added: 1, removed: 2, wires: 3 };
   return [...hunks].sort((a, b) => order[a.kind] - order[b.kind]).reduce((now, hunk) => applyHunk(now, hunk, edited[hunk.id]), bp);
 }
+
+/**
+ * One entity's change from the other blueprint, as a right click on it applies it: the entity is
+ * added, removed or set up as there, and its wires follow (those to entities not here wait until
+ * they are added too). Undefined when the entity is the same in both.
+ */
+export function applyEntityChange(bp: Json, changes: Changes, n: number): { bp: Json; done: string } | undefined {
+  const hunk = changes.hunks.find((h) => h.n === n && h.kind !== 'wires');
+  const wires = changes.hunks.find((h) => h.kind === 'wires');
+  if (!hunk && !wires?.lines.some((l) => touches(l, n))) return undefined;
+  let out = hunk ? applyHunk(bp, hunk) : bp;
+  if (wires && blueprintMajorVersion(out) >= 2) {
+    const here = new Set((out.entities ?? []).map((e: Json) => e.entity_number));
+    const lines = wires.lines.filter((l) => {
+      if (!touches(l, n)) return false;
+      if (l[0] === '-') return true;
+      const w = JSON.parse(l.slice(1));
+      return here.has(w[0]) && here.has(w[2]);
+    });
+    if (lines.length) out = applyHunk(out, { ...wires, lines });
+  }
+  const verb = !hunk ? 'Rewired' : hunk.kind === 'added' ? 'Added' : hunk.kind === 'removed' ? 'Removed' : 'Set up as there';
+  return { bp: out, done: `${verb}: ${hunk?.title ?? `#${n}`}. Undo brings it back.` };
+}
+
+/** Whether a line of the wires hunk joins entity `n`. */
+function touches(line: string, n: number): boolean {
+  if (line[0] !== '+' && line[0] !== '-') return false;
+  const w = JSON.parse(line.slice(1));
+  return w[0] === n || w[2] === n;
+}

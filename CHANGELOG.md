@@ -4,6 +4,22 @@ What changed in the app, newest first. The Factorio mod has its own, in
 [factorio-mod/cnsim-bridge/changelog.txt](factorio-mod/cnsim-bridge/changelog.txt). How the numbers are chosen:
 [RELEASING.md](RELEASING.md).
 
+## Unreleased
+
+### Added
+- In the workbench's side-by-side comparison, right-clicking an added, removed or modified entity takes that change into this blueprint, with its wires, and the boards show it at once.
+- W, A, S and D move the view of the board, as in the game. The wire display now cycles with Shift+W.
+- A solution's figures, shown after **Run tests** in every challenge: whether it passes the tests (correctness), still passes them started a few ticks later (robustness) and settles after every input change (stability); what was built (combinators, entities, area, wires); reaction and settling time; and run cost, the signals the combinators read per tick. They are statistics, not a score.
+- A measure tool (the calculator, or M): drag over part of the board, or click an entity, for its size, settling time and run cost, run with the active test case or by itself. The library shows them for each blueprint, and Boards for the board about to be saved.
+- A stopwatch (T): click an input pin, then an output pin, for the ticks a change at the input takes to change the output: the fewest combinators in between, and measured by running the board twice, once with each change of the input held back a tick, so that the change's own effect is found even beside a clock.
+- **Download the solution**, once a challenge's tests pass: a zip with a picture of the figures, a picture of the board, and the challenge with the solution, which another CNSim opens with Import under Challenges.
+- **Saved solutions**: three places for each challenge to keep a solution that passes, and load it again.
+
+### Changed
+- The challenge results no longer keep a best combinator count and reaction time: the figures above take their place.
+- The wire cutter is no longer in the toolbar; X still takes it.
+- The Blueprint button is gone: the library (B) does what it did. **Export the board** at its top gives the board as a string for the game; strings come in with Ctrl+V or the library's **Paste a string**.
+
 ## 0.9.0 - 2026-12-08
 
 ### Added

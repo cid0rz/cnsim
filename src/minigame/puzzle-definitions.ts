@@ -7,6 +7,7 @@ import { Builder, V, I } from './builder.js';
 import { GenericEntity } from '../core/entities/passive.js';
 import { createBench } from '../core/engine/test-bench.js';
 import type { Drive } from '../core/engine/script.js';
+import { HOLD, Recorder, SolutionStats, buildStats, costOf, robustDelays } from '../core/metrics.js';
 
 export interface TestReport {
   passed: boolean;
@@ -45,6 +46,8 @@ export class Tester {
   public latencies: number[] = [];
   private pendingSince: number | null = null;
   private lastPrint = '';
+  /** Called after every tick the test runs and every change it makes to a fixture. */
+  public onTick?: () => void;
   constructor(public world: SimulationWorld) {}
 
   /**
@@ -52,13 +55,17 @@ export class Tester {
    * out, so the reaction time counts only what the player's circuit adds.
    */
   private fingerprint(): string {
+    return this.outputs().join('|');
+  }
+  /** The same, fixture by fixture. */
+  public outputs(): string[] {
     const parts: string[] = [];
     for (const e of this.world.entities.values()) {
       if (!e.locked || e.isStaticSource) continue;
       const input = this.world.getEntityInput(e.id);
       parts.push(`${e.id}:${e instanceof SmallLamp ? e.stateFor(input) : JSON.stringify(input)}`);
     }
-    return parts.join('|');
+    return parts;
   }
   private beginInputChange() {
     this.lastPrint = this.fingerprint();
@@ -83,6 +90,7 @@ export class Tester {
     c.sections = [{ enabled: true, filters: filters.map(([signal, count]) => ({ signal, count })) }];
     this.world.touch();
     this.endInputChange();
+    this.onTick?.();
   }
   setChest(id: number, items: [SignalID, number][]) {
     const c = this.world.getEntity(id);
@@ -92,6 +100,7 @@ export class Tester {
     c.inventory = items.map(([signal, count]) => ({ signal, count }));
     this.world.touch();
     this.endInputChange();
+    this.onTick?.();
   }
   run(ticks: number) {
     for (let i = 0; i < ticks; i++) {
@@ -104,6 +113,7 @@ export class Tester {
           this.lastPrint = fp;
         }
       }
+      this.onTick?.();
     }
   }
   /** Signal value read by a fixture (red + green input). */
@@ -631,19 +641,56 @@ export function setupLevel(world: SimulationWorld, level: PuzzleLevel) {
   world.resetSimulation();
 }
 
-/** Runs a level's test on a copy of the board, without the player's own stimuli. */
-function testRun(world: SimulationWorld, level: PuzzleLevel): Tester {
+/**
+ * Runs a level's test on a copy of the board, without the player's own stimuli: `delay` ticks
+ * after the start, and with `watch` set up on the tester before it begins.
+ */
+function testRun(world: SimulationWorld, level: PuzzleLevel, delay = 0, watch?: (t: Tester) => void): Tester {
   const clone = world.clone();
   clone.bench = createBench();
   clone.touch();
   clone.resetSimulation();
   const t = new Tester(clone);
+  watch?.(t);
   try {
+    if (delay) t.run(delay);
     level.test(t);
   } catch (e: any) {
     t.check(false, e?.message ?? String(e));
   }
   return t;
+}
+
+/**
+ * The figures about a solution of a level: whether it passes the test, still does when it starts
+ * later, and settles; what was built; how fast it answers and what it costs, watching the fixtures
+ * the circuit feeds.
+ */
+export function measureLevel(world: SimulationWorld, level: PuzzleLevel, report: TestReport = runLevelTest(world, level)): SolutionStats {
+  const built = Array.from(world.entities.values()).filter((e) => !e.locked).map((e) => e.id);
+  const build = buildStats(world, built, true);
+  let rec: Recorder | undefined;
+  // the inputs left as the test leaves them for a while, to show whether the outputs settle
+  const held: PuzzleLevel = { ...level, test: (t) => (level.test(t), t.run(HOLD)) };
+  testRun(world, held, 0, (t) => {
+    t.world.maxHistoryLength = 2;
+    const r = new Recorder(() => String(t.changes.length), () => t.outputs(), costOf(t.world, built));
+    rec = r;
+    r.sample(0);
+    t.onTick = () => r.sample(t.world.currentTick);
+  });
+  let robust: SolutionStats['robust'];
+  if (report.passed) {
+    const delays = robustDelays(level.id);
+    robust = { passed: true, delays };
+    for (const delay of delays) {
+      if (!testRun(world, level, delay).passed) {
+        robust = { passed: false, delays, failed: { delay } };
+        break;
+      }
+    }
+  }
+  return { correct: report.passed, robust, build, timing: rec?.stats() };
 }
 
 export function runLevelTest(world: SimulationWorld, level: PuzzleLevel): TestReport {

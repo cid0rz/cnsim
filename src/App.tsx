@@ -54,8 +54,14 @@ import { downloadText } from './ui/download.js';
 import { SignalID, signalKey } from './core/types/signal.js';
 import { Direction } from './core/entities/base-entity.js';
 import {
-  Play, Pause, StepForward, StepBack, RotateCcw, FileCode, Package, MousePointer2, Scissors, Undo2, Redo2, Eye, EyeOff, HelpCircle, Trash2, FastForward, Spline, PanelRightClose, PanelRightOpen, Save, BookOpen
+  Play, Pause, StepForward, StepBack, RotateCcw, Package, MousePointer2, Undo2, Redo2, Eye, EyeOff, HelpCircle, Trash2, FastForward, Spline, PanelRightClose, PanelRightOpen, Save, BookOpen, Calculator, Timer
 } from 'lucide-react';
+import { stopwatch, StopwatchResult } from './core/stopwatch.js';
+import { isSolutionText, readSolution } from './core/solution-file.js';
+import { StopwatchPanel } from './ui/components/StopwatchPanel.js';
+import { pinLabel } from './ui/components/TestBenchPanel.js';
+import { Measure, measureArea } from './core/metrics.js';
+import { MeasurePanel } from './ui/components/MetricsCard.js';
 
 const SPEEDS = [1, 5, 15, 30, 60, 120, 300, 600, 3000];
 const PANEL_KEY = 'cnsim.panel';
@@ -92,6 +98,13 @@ export const App: React.FC = () => {
   /** Set while the board cannot keep up with `tps`. */
   const [reached, setReached] = useState<number>();
   const [tool, setTool] = useState<Tool>({ mode: 'select' });
+  /** What the measure tool last measured, and its figures. */
+  /** Draws the whole board on a picture of its own; set by the board. */
+  const boardPicture = useRef<(() => Promise<Blob | null>) | null>(null);
+  const [measured, setMeasured] = useState<{ ids: number[]; measure: Measure } | null>(null);
+  type Pin = { entityId: number; connectorId: number };
+  /** What the stopwatch last timed: from which pin to which, and what it found. */
+  const [timed, setTimed] = useState<{ from: Pin; to: Pin; result: StopwatchResult } | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [placeDir, setPlaceDir] = useState<Direction>(4);
   const [selectedId, setSelectedIdRaw] = useState<number | null>(null);
@@ -110,6 +123,38 @@ export const App: React.FC = () => {
     setWireId(null);
     setSelectedIdRaw(id);
     setSelection(id === null ? [] : [id]);
+  };
+  /** Measures entities of the board and shows what was found, picking them. */
+  const measure = (ids: number[]) => {
+    if (!ids.length) {
+      setMeasured(null);
+      showToast('Nothing there to measure: drag a rectangle over a circuit, or click an entity.', 'warn');
+      return;
+    }
+    setTimed(null);
+    setMeasured({ ids, measure: measureArea(world, ids) });
+    selectMany(ids);
+  };
+  /** Times two pins with the stopwatch and shows what was found. */
+  const time = (from: Pin, to: Pin) => {
+    setMeasured(null);
+    setTimed({ from, to, result: stopwatch(world, from, to) });
+  };
+  /** A pin clicked with the stopwatch: the input first, then the output. */
+  const stopwatchPin = (entityId: number, connectorId: number) => {
+    if (tool.mode !== 'stopwatch') return;
+    if (!tool.from) {
+      setTimed(null);
+      setTool({ mode: 'stopwatch', from: { entityId, connectorId } });
+      return;
+    }
+    time(tool.from, { entityId, connectorId });
+    setTool({ mode: 'stopwatch' });
+  };
+  /** Takes the measure tool; what is selected is measured at once. */
+  const takeMeasureTool = () => {
+    setTool({ mode: 'measure' });
+    if (selection.length) measure(selection);
   };
   const selectMany = (ids: number[]) => {
     setLiveTrain(null);
@@ -762,7 +807,47 @@ export const App: React.FC = () => {
     editedChallenge.current = c.def.id;
     setChallengeEditor({ existing: c });
   };
+  /** A solution someone sent: its challenge is kept, and the solution put on the board to run. */
+  const importSolution = (text: string): string | undefined => {
+    let file;
+    try {
+      file = readSolution(text);
+    } catch (e) {
+      return (e as Error).message;
+    }
+    const builtin = 'builtin' in file.challenge ? PUZZLE_LEVELS.find((l) => l.id === (file.challenge as { builtin: string }).builtin) : undefined;
+    if ('builtin' in file.challenge && !builtin) return `This solution is for “${file.challenge.title}”, a challenge this CNSim does not have. A newer version may.`;
+    const def = 'def' in file.challenge ? receiveChallenge(store, file.challenge.def, Date.now()) : undefined;
+    refreshChallenges();
+    const title = builtin?.title ?? def!.title;
+    if (world.entities.size > 0 && !confirm(`Open this solution of “${title}”? The current board will be replaced (Ctrl+Z restores it).`)) return undefined;
+    pushBoardUndo();
+    stopShowing();
+    try {
+      world.deserialize(file.board);
+    } catch {
+      return 'The board in this solution cannot be opened.';
+    }
+    if (def) {
+      world.challenge = def.id;
+      world.challengeDef = def;
+      // the pieces the challenge gives are as it has them, whatever the file says
+      restoreFixtures(world, def);
+    } else {
+      world.challengeDef = undefined;
+      world.challenge = builtin!.id;
+    }
+    world.resetSimulation();
+    setProbes([]);
+    setSelectedId(null);
+    setBoardName(undefined);
+    setFocusReq((f) => f + 1);
+    rerender();
+    showToast(`A solution of “${title}” is on the board: Run tests to see its figures`);
+    return undefined;
+  };
   const importChallenge = (text: string): string | undefined => {
+    if (isSolutionText(text)) return importSolution(text);
     try {
       const def = receiveChallenge(store, parseChallenge(text), Date.now());
       refreshChallenges();
@@ -1096,12 +1181,18 @@ export const App: React.FC = () => {
       }
       else if (k === 'Escape' || k === 'q' || k === 'Q') {
         if (tool.mode === 'select' && (selection.length || wireId)) setSelectedId(null);
+        if (k === 'Escape') {
+          setMeasured(null);
+          setTimed(null);
+        }
         setTool({ mode: 'select' });
       }
       else if (k === 'v' || k === 'V') setTool({ mode: 'select' });
       else if (k === '1') setTool({ mode: 'wire', color: 'red' });
       else if (k === '2') setTool({ mode: 'wire', color: 'green' });
       else if (k === 'x' || k === 'X') setTool({ mode: 'cutter' });
+      else if (k === 'm' || k === 'M') takeMeasureTool();
+      else if (k === 't' || k === 'T') setTool({ mode: 'stopwatch' });
       else if (k === 'r' || k === 'R') {
         if (tool.mode === 'place') setPlaceDir((d) => (d + (e.shiftKey ? 12 : 4)) % 16);
         else if (selection.length > 1 && (!under || selection.includes(under.id))) rotateSelection(e.shiftKey);
@@ -1116,7 +1207,8 @@ export const App: React.FC = () => {
       } else if (k === 'Tab') {
         e.preventDefault();
         setAltMode((a) => !a);
-      } else if (k === 'w' || k === 'W') cycleWireView();
+      } else if (e.shiftKey && e.code === 'KeyW') cycleWireView();
+      // W, A, S and D move the view (the board's canvas listens for them)
       else if (k === '?') setHelpOpen((h) => !h);
       else if (k === 'f' || k === 'F') setFocusReq((f) => f + 1);
       else if (k === 'b' || k === 'B') setLibraryOpen(true);
@@ -1246,7 +1338,7 @@ export const App: React.FC = () => {
           <HBtn onClick={() => setAltMode(!altMode)} title="Alt mode: show settings and outputs on the board (Tab)" active={altMode}>
             {altMode ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
           </HBtn>
-          <HBtn onClick={cycleWireView} title={`Wire display: ${wireView} (W cycles all / dimmed / focus)`} active={wireView !== 'normal'}>
+          <HBtn onClick={cycleWireView} title={`Wire display: ${wireView} (Shift+W cycles all / dimmed / focus)`} active={wireView !== 'normal'}>
             <Spline className={`w-4 h-4 ${wireView === 'focus' ? 'text-sky-300' : ''}`} />
           </HBtn>
         </div>
@@ -1261,9 +1353,6 @@ export const App: React.FC = () => {
         </button>
         <button onClick={() => setBpOpen('examples')} className="px-3 py-1.5 rounded text-xs bg-zinc-800 hover:bg-zinc-700 border border-zinc-700">
           Examples
-        </button>
-        <button onClick={() => setBpOpen('import')} className="flex items-center gap-1.5 px-3 py-1.5 rounded text-xs bg-zinc-800 hover:bg-zinc-700 border border-zinc-700">
-          <FileCode className="w-3.5 h-3.5 text-amber-400" /> Blueprint
         </button>
         <button
           onClick={() => setLibraryOpen(true)}
@@ -1317,8 +1406,11 @@ export const App: React.FC = () => {
           <ToolBtn active={tool.mode === 'wire' && tool.color === 'green'} onClick={() => setTool({ mode: 'wire', color: 'green' })} title="Green wire (2 or Alt+G) — click pin after pin">
             <span className="w-4 h-1.5 rounded-full bg-emerald-500 rotate-[-30deg]" />
           </ToolBtn>
-          <ToolBtn active={tool.mode === 'cutter'} onClick={() => setTool({ mode: 'cutter' })} title="Wire cutter (X) — click a wire or terminal">
-            <Scissors className="w-4 h-4" />
+          <ToolBtn active={tool.mode === 'measure'} onClick={takeMeasureTool} title="Measure (M) — drag a rectangle over a circuit, or click an entity: its size, timing and run cost. With entities selected, measures them at once">
+            <Calculator className="w-4 h-4" />
+          </ToolBtn>
+          <ToolBtn active={tool.mode === 'stopwatch'} onClick={() => setTool({ mode: 'stopwatch' })} title="Stopwatch (T) — click an input pin, then an output pin: how many ticks a change at the input takes to change the output">
+            <Timer className="w-4 h-4" />
           </ToolBtn>
           <div className="w-8 h-px bg-zinc-800 my-1" />
           {PALETTE.map((p) => (
@@ -1352,6 +1444,7 @@ export const App: React.FC = () => {
         <main className="flex-1 flex flex-col min-w-0">
           <div className="flex-1 relative min-h-0">
             <CircuitCanvas
+              keyPan={!(editingId !== null || bpOpen || boardsOpen || workbenchOpen || libraryOpen || challengeEditor || helpOpen)}
               world={world}
               tool={tool}
               placeDirection={placeDir}
@@ -1377,6 +1470,16 @@ export const App: React.FC = () => {
               onPinMenu={(entityId, connectorId, x, y) => setPinMenu({ entityId, connectorId, x, y })}
               onStartWire={(color) => setTool({ mode: 'wire', color })}
               onEntityMenu={(entityId, x, y) => setEntityMenu({ entityId, x, y })}
+              onMeasure={measure}
+              snapshot={boardPicture}
+              onStopwatchPin={stopwatchPin}
+              markedPins={
+                tool.mode === 'stopwatch' && tool.from
+                  ? [{ ...tool.from, color: '#34d399', label: 'in' }]
+                  : timed
+                    ? [{ ...timed.from, color: '#34d399', label: 'in' }, { ...timed.to, color: '#fb7185', label: 'out' }]
+                    : undefined
+              }
               onCopySettings={takeSettings}
               onPasteSettings={giveSettings}
               hovered={hoveredId}
@@ -1402,6 +1505,25 @@ export const App: React.FC = () => {
                 </button>
               </div>
             )}
+            {timed && (
+              <StopwatchPanel
+                from={`${pieceName(world, timed.from.entityId)}, ${pinLabel(world, timed.from.entityId, timed.from.connectorId)}`}
+                to={`${pieceName(world, timed.to.entityId)}, ${pinLabel(world, timed.to.entityId, timed.to.connectorId)}`}
+                result={timed.result}
+                onAgain={() => (world.getEntity(timed.from.entityId) && world.getEntity(timed.to.entityId) ? time(timed.from, timed.to) : setTimed(null))}
+                onClose={() => setTimed(null)}
+              />
+            )}
+            {tool.mode === 'stopwatch' && (
+              <div className="absolute top-2 left-2 z-20 flex items-center gap-3 rounded-lg border border-sky-500/70 bg-zinc-900/95 px-3 py-1.5 text-xs text-sky-200 shadow-lg">
+                <Timer className="w-3.5 h-3.5" />
+                <span>{tool.from ? 'Now click the output pin' : 'Stopwatch: click the input pin'}</span>
+                <button onClick={() => setTool({ mode: 'select' })} className="px-2 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200">
+                  Done (Esc)
+                </button>
+              </div>
+            )}
+            {measured && <MeasurePanel measure={measured.measure} onAgain={() => measure(measured.ids.filter((id) => world.getEntity(id)))} onClose={() => setMeasured(null)} />}
             <ChallengeBanner world={world} onOpen={() => openTab('challenges')} onLeave={leaveChallenge} />
             <LongWireNotice world={world} onShow={selectMany} />
             {challengeBar()}
@@ -1583,6 +1705,8 @@ export const App: React.FC = () => {
                   refreshChallenges();
                 }}
                 onImport={importChallenge}
+                store={store}
+                boardPicture={() => boardPicture.current?.() ?? Promise.resolve(null)}
                 onBeforeChange={pushBoardUndo}
                 onLevelLoaded={() => {
                   setPlaying(false);
@@ -1704,11 +1828,23 @@ export const App: React.FC = () => {
                 }
               : undefined
           }
+          onExportBoard={() => {
+            setLibraryOpen(false);
+            setBpOpen('export');
+          }}
           onClose={() => setLibraryOpen(false)}
         />
       )}
       {boardsOpen && (
-        <BoardsModal store={store} currentName={boardName} current={currentBoard} onSave={saveBoard} onLoad={loadBoard} onClose={() => setBoardsOpen(false)} />
+        <BoardsModal
+          store={store}
+          currentName={boardName}
+          current={currentBoard}
+          onSave={saveBoard}
+          onLoad={loadBoard}
+          figures={world.entities.size ? () => measureArea(world, Array.from(world.entities.keys())) : undefined}
+          onClose={() => setBoardsOpen(false)}
+        />
       )}
       {helpOpen && <HelpOverlay onClose={() => setHelpOpen(false)} />}
     </div>
@@ -1740,6 +1876,8 @@ const HelpOverlay: React.FC<{ onClose: () => void }> = ({ onClose }) => {
     [', or ←', 'Step backward (time travel)'],
     ['Click a pin · 1 / 2 · Alt+R / Alt+G', 'Wire in hand: click pin after pin; right-click puts it away'],
     ['X', 'Wire cutter'],
+    ['M', 'Measure: drag over a circuit, or click an entity'],
+    ['T', 'Stopwatch: click an input pin, then an output pin'],
     ['3 – 0', 'Place combinators, lamp, display, chest, pole'],
     ['R / Shift+R', 'Rotate what is under the pointer, the selection or the placement'],
     ['Shift+right click / Shift+click', 'Copy / paste the settings of an entity'],
@@ -1750,7 +1888,8 @@ const HelpOverlay: React.FC<{ onClose: () => void }> = ({ onClose }) => {
     ['Right-click an entity', 'Menu: configure, rotate, copy, delete…'],
     ['Del · right-click a wire', 'Remove the selection · the wire'],
     ['Alt or Tab', 'Toggle alt mode (settings & outputs on the board)'],
-    ['W', 'Cycle wire display: all / dimmed / focus on selection'],
+    ['W A S D', 'Move the view, as in the game'],
+    ['Shift+W', 'Cycle wire display: all / dimmed / focus on selection'],
     ['F', 'Fit view to circuit'],
     ['B', 'Blueprint library: blueprints and books sent from the game (Ctrl+Alt+V there)'],
     ['Ctrl+Z / Ctrl+Shift+Z', 'Undo / redo'],

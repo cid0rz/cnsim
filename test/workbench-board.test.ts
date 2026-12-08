@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { rotateEntities } from '../src/core/blueprint/workbench/arrange.js';
 import { commitBoard, openBoardView, readBoard } from '../src/core/blueprint/workbench/board-sync.js';
 import { contentsOf } from '../src/core/blueprint/workbench/contents.js';
-import { applyAll, applyHunk, changesOf, lineDiff } from '../src/core/blueprint/workbench/diff.js';
+import { applyAll, applyEntityChange, applyHunk, changesOf, lineDiff } from '../src/core/blueprint/workbench/diff.js';
 import { NO_ORDER_CHANGES, orderLines, orderPlan } from '../src/core/blueprint/workbench/order.js';
 import { rotateGroup } from '../src/core/engine/clipboard.js';
 import { SimulationWorld } from '../src/core/engine/simulation-world.js';
@@ -170,6 +170,27 @@ describe('changes as text', () => {
     expect(applyHunk(bp(), added, '').entities).toHaveLength(4);
     const wires = changesOf(bp(), other()).hunks[3];
     expect(() => applyHunk(bp(), wires)).toThrow(/apply its change first/);
+  });
+  it('one entity at a time, as a right click on it applies it, with its wires', () => {
+    let now = bp();
+    // the new lamp comes with its wire to the combinator, which is here
+    const added = applyEntityChange(now, changesOf(now, other()), 10)!;
+    expect(added.done).toMatch(/^Added: #10 small-lamp/);
+    expect(added.bp.entities.find((e: any) => e.entity_number === 10)).toMatchObject({ name: 'small-lamp', position: { x: 12.5, y: 0.5 } });
+    expect(added.bp.wires).toContainEqual([2, 3, 10, 1]);
+    now = added.bp;
+    // the pole goes, and its copper wire with it
+    const removed = applyEntityChange(now, changesOf(now, other()), 9)!;
+    expect(removed.bp.entities.some((e: any) => e.entity_number === 9)).toBe(false);
+    expect(removed.bp.wires).toEqual([[1, 1, 2, 1], [2, 3, 10, 1]]);
+    now = removed.bp;
+    // set up as there: only that entity changes
+    const set = applyEntityChange(now, changesOf(now, other()), 1)!;
+    expect(set.bp.entities[0].player_description).toBe('Source');
+    now = set.bp;
+    // nothing is left to take, and an entity that is the same has nothing to apply
+    expect(changesOf(now, other()).hunks).toEqual([]);
+    expect(applyEntityChange(now, changesOf(now, other()), 2)).toBeUndefined();
   });
 });
 

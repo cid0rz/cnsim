@@ -2,7 +2,8 @@
  * Making, sharing and playing the challenges people make out of test bench cases.
  */
 import { SimulationWorld } from './engine/simulation-world.js';
-import { CaseResult, TestCase, createBench, newId, runCase } from './engine/test-bench.js';
+import { CaseResult, TestCase, caseLength, checkValue, createBench, injectedAt, newId, runCase } from './engine/test-bench.js';
+import { HOLD, Recorder, SolutionStats, buildStats, costOf, mergeTiming, printSignals, robustDelays } from './metrics.js';
 import { ChallengeDef, ChallengeInfo, readChallenge } from './challenge-format.js';
 import { decodeShare, encodeShare } from './share.js';
 import type { Store } from './board-store.js';
@@ -109,6 +110,63 @@ export interface ChallengeReport {
 export function runChallenge(player: SimulationWorld, def: ChallengeDef): ChallengeReport {
   const cases = def.cases.map((c) => (player.entities.size ? runCase(challengeBoard(player, def, c), c.id) : { caseId: c.id, passed: false, results: [] }));
   return { passed: cases.every((c) => c.passed), cases };
+}
+
+/** A test case started `delay` ticks later: nothing comes in before. */
+export function shiftCase(c: TestCase, delay: number): TestCase {
+  const later = (t: number | undefined) => (t === undefined ? undefined : t + delay);
+  return {
+    ...c,
+    id: `${c.id}+${delay}`,
+    duration: c.duration + delay,
+    stimuli: c.stimuli.map((s) => ({ ...s, schedule: { ...s.schedule, from: s.schedule.from + delay, to: later(s.schedule.to) } })),
+    checks: c.checks.map((k) => ({ ...k, from: k.from + delay, to: later(k.to) }))
+  };
+}
+
+/**
+ * The figures about a solution: whether it passes the tests, still does when they start later, and
+ * settles; what it is built of; how fast it answers and what it costs to run, over the tests.
+ */
+export function measureSolution(player: SimulationWorld, def: ChallengeDef, report: ChallengeReport = runChallenge(player, def)): SolutionStats {
+  const built = Array.from(player.entities.values()).filter((e) => !e.locked).map((e) => e.id);
+  const build = buildStats(player, built, true);
+  if (!player.entities.size) return { correct: false, build };
+  const timing = mergeTiming(
+    def.cases.map((c) => {
+      const board = challengeBoard(player, def, c);
+      board.maxHistoryLength = 2;
+      board.resetSimulation();
+      const checks = c.checks.filter((k) => k.enabled);
+      const rec = new Recorder(
+        () => [...injectedAt(c, board.currentTick)].map(([pin, m]) => `${pin}:${printSignals(m)}`).sort().join(';'),
+        () => checks.map((k) => String(checkValue(board, k))),
+        costOf(board, built)
+      );
+      rec.sample(0);
+      const length = caseLength(c) + HOLD;
+      for (let i = 1; i <= length; i++) {
+        board.step();
+        rec.sample(i);
+      }
+      return rec.stats();
+    })
+  );
+  let robust: SolutionStats['robust'];
+  if (report.passed) {
+    const delays = robustDelays(def.id);
+    robust = { passed: true, delays };
+    out: for (const delay of delays) {
+      for (const c of def.cases) {
+        const later = shiftCase(c, delay);
+        if (!runCase(challengeBoard(player, def, later), later.id).passed) {
+          robust = { passed: false, delays, failed: { delay, test: c.name } };
+          break out;
+        }
+      }
+    }
+  }
+  return { correct: report.passed, robust, build, timing };
 }
 
 /** Whether the fixtures alone already pass: a puzzle with nothing to solve. */

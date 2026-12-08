@@ -55,7 +55,11 @@ export type Tool =
   | { mode: 'wire'; color: WireColor }
   | { mode: 'cutter' }
   | { mode: 'place'; name: string }
-  | { mode: 'paste' };
+  | { mode: 'paste' }
+  /** Drag a rectangle, or click an entity, to measure what is in it. */
+  | { mode: 'measure' }
+  /** Click an input pin, then an output pin, to time how long one takes to change the other. */
+  | { mode: 'stopwatch'; from?: { entityId: number; connectorId: number } };
 
 /** normal: all wires; dim: faded unless highlighted; focus: only wires of the selected/hovered entity. */
 export type WireView = 'normal' | 'dim' | 'focus';
@@ -101,6 +105,14 @@ interface CircuitCanvasProps {
   onStartWire?: (color: WireColor) => void;
   /** An entity was right-clicked with the select tool, at this point of the window. */
   onEntityMenu?: (entityId: number, x: number, y: number) => void;
+  /** The entities in a rectangle dragged, or under a click, with the measure tool. */
+  onMeasure?: (ids: number[]) => void;
+  /** A pin clicked with the stopwatch. */
+  onStopwatchPin?: (entityId: number, connectorId: number) => void;
+  /** Set to a function drawing the whole board, fitted, on a picture of its own (the view does not move). */
+  snapshot?: React.MutableRefObject<(() => Promise<Blob | null>) | null>;
+  /** Pins ringed in a colour, with a word over them (the stopwatch's input and output). */
+  markedPins?: { entityId: number; connectorId: number; color: string; label: string }[];
   /** Shift+right click and Shift+left click on an entity, as in the game. */
   onCopySettings?: (entityId: number) => void;
   onPasteSettings?: (entityId: number) => void;
@@ -112,6 +124,8 @@ interface CircuitCanvasProps {
   selectedWireId?: string | null;
   /** Look and select, nothing can be changed. */
   readOnly?: boolean;
+  /** W, A, S and D move the view while held, as they move the player in the game. */
+  keyPan?: boolean;
   /** A camera shared with other boards, so that they pan and zoom together. */
   view?: React.MutableRefObject<{ x: number; y: number; zoom: number }>;
   /** What a fit shows, in tiles, instead of the entities. */
@@ -181,13 +195,15 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
   const cam = props.view ?? ownCam;
   const size = useRef({ w: 800, h: 600 });
   const mouse = useRef({ x: -1000, y: -1000, inside: false });
+  /** A picture of the board is being drawn: no minimap, pointer or ghosts. */
+  const capturing = useRef(false);
   const hoverRef = useRef<Hover>(null);
   const wireStart = useRef<PinHit | null>(null);
   const drag = useRef<
     | { type: 'pan'; sx: number; sy: number; cx: number; cy: number; button: number; moved: boolean; wire?: string }
     | { type: 'move'; entity: BaseEntity; ox: number; oy: number; moved: boolean; started: boolean; sx: number; sy: number; wire?: string }
     | { type: 'group'; ids: number[]; start: { x: number; y: number }; orig: Map<number, { x: number; y: number }>; dx: number; dy: number; started: boolean; moved: boolean }
-    | { type: 'box'; x0: number; y0: number; x1: number; y1: number; additive: boolean }
+    | { type: 'box'; x0: number; y0: number; x1: number; y1: number; additive: boolean; measure?: boolean }
     | { type: 'mini' }
     | { type: 'settings'; done: Set<number> }
     | { type: 'locked'; sx: number; sy: number }
@@ -270,7 +286,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
     let best: PinHit | null = null;
     let bestD = Infinity;
     const picking = tool.mode === 'pick' ? tool.request : undefined;
-    const pinTargets = z >= DETAIL_ZOOM || tool.mode === 'wire' || picking ? world.entities.values() : [];
+    const pinTargets = z >= DETAIL_ZOOM || tool.mode === 'wire' || tool.mode === 'stopwatch' || picking ? world.entities.values() : [];
     const away = world.trains.carIds();
     for (const e of pinTargets) {
       if (away.has(e.id)) continue;
@@ -354,11 +370,50 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
     return false;
   };
 
+  // ---------------------------------------------------------------- moving with the keys
+  /** The movement keys held now (W, A, S, D), and when the view last moved. */
+  const held = useRef(new Set<string>());
+  const lastMove = useRef(0);
+  useEffect(() => {
+    const MOVE = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD']);
+    const down = (e: KeyboardEvent) => {
+      if (!propsRef.current.keyPan || !MOVE.has(e.code) || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
+      if (!held.current.size) lastMove.current = performance.now();
+      held.current.add(e.code);
+    };
+    const up = (e: KeyboardEvent) => held.current.delete(e.code);
+    const away = () => held.current.clear();
+    window.addEventListener('keydown', down);
+    window.addEventListener('keyup', up);
+    window.addEventListener('blur', away);
+    return () => {
+      window.removeEventListener('keydown', down);
+      window.removeEventListener('keyup', up);
+      window.removeEventListener('blur', away);
+    };
+  }, []);
+  /** Moves the view for the keys held: about 12 tiles a second, never slower than 300 pixels. */
+  const moveWithKeys = (now: number) => {
+    const keys = held.current;
+    if (!keys.size) return;
+    if (!propsRef.current.keyPan) return keys.clear();
+    const dt = Math.min(0.1, (now - lastMove.current) / 1000);
+    lastMove.current = now;
+    const dx = (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0);
+    const dy = (keys.has('KeyS') ? 1 : 0) - (keys.has('KeyW') ? 1 : 0);
+    if (!dx && !dy) return;
+    const speed = (Math.max(300, cam.current.zoom * 12) * dt) / Math.hypot(dx, dy);
+    cam.current = { ...cam.current, x: cam.current.x - dx * speed, y: cam.current.y - dy * speed };
+  };
+
   // ---------------------------------------------------------------- drawing
   useEffect(() => {
     let raf = 0;
     const draw = () => {
       raf = requestAnimationFrame(draw);
+      moveWithKeys(performance.now());
       const c = canvasRef.current;
       if (!c) return;
       const ctx = c.getContext('2d')!;
@@ -369,6 +424,40 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
     raf = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(raf);
   }, []);
+
+  // ---------------------------------------------------------------- picture of the board
+  if (props.snapshot)
+    props.snapshot.current = () => {
+      const world = propsRef.current.world;
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (const e of world.entities.values()) {
+        const b = bounds(e);
+        x0 = Math.min(x0, b.x0); y0 = Math.min(y0, b.y0); x1 = Math.max(x1, b.x1); y1 = Math.max(y1, b.y1);
+      }
+      if (!Number.isFinite(x0)) return Promise.resolve(null);
+      const tw = x1 - x0 + 4, th = y1 - y0 + 4;
+      const perTile = Math.max(12, Math.min(64, 2000 / tw, 1400 / th));
+      const w = Math.max(480, Math.ceil(tw * perTile)), h = Math.max(320, Math.ceil(th * perTile));
+      const picture = document.createElement('canvas');
+      picture.width = w;
+      picture.height = h;
+      const kept = { size: size.current, cam: cam.current, props: propsRef.current, inside: mouse.current.inside };
+      size.current = { w, h };
+      cam.current = fitCamera(world, w, h);
+      propsRef.current = { ...kept.props, selection: [], selectedId: null, markedPins: undefined, pointed: null, tool: { mode: 'select' } };
+      mouse.current.inside = false;
+      capturing.current = true;
+      try {
+        render(picture.getContext('2d')!);
+      } finally {
+        size.current = kept.size;
+        cam.current = kept.cam;
+        propsRef.current = kept.props;
+        mouse.current.inside = kept.inside;
+        capturing.current = false;
+      }
+      return new Promise((done) => picture.toBlob(done, 'image/png'));
+    };
 
   // ---------------------------------------------------------------- minimap
   const MINI = { w: 170, h: 116, margin: 10 };
@@ -595,6 +684,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
       });
     });
 
+    if (capturing.current) return;
     drawMinimap(ctx);
     drawPointed(ctx);
 
@@ -603,8 +693,8 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
     if (dg?.type === 'box') {
       const a = toScreen(Math.min(dg.x0, dg.x1), Math.min(dg.y0, dg.y1));
       const b = toScreen(Math.max(dg.x0, dg.x1), Math.max(dg.y0, dg.y1));
-      ctx.fillStyle = 'rgba(56,189,248,0.12)';
-      ctx.strokeStyle = '#38bdf8';
+      ctx.fillStyle = dg.measure ? 'rgba(245,158,11,0.12)' : 'rgba(56,189,248,0.12)';
+      ctx.strokeStyle = dg.measure ? '#f59e0b' : '#38bdf8';
       ctx.lineWidth = 1;
       ctx.setLineDash([4, 3]);
       ctx.fillRect(a.x, a.y, b.x - a.x, b.y - a.y);
@@ -1280,9 +1370,12 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
       const s = toScreen(pin.x, pin.y);
       const wired = !!world.wireGraph.getNetworkForNode(e.id, pin.connectorId);
       const hovered = hv?.type === 'pin' && hv.hit.entity.id === e.id && hv.hit.pin.connectorId === pin.connectorId;
-      const start = wireStart.current?.entity.id === e.id && wireStart.current.pin.connectorId === pin.connectorId;
+      const start =
+        (wireStart.current?.entity.id === e.id && wireStart.current.pin.connectorId === pin.connectorId) ||
+        (tool.mode === 'stopwatch' && tool.from?.entityId === e.id && tool.from.connectorId === pin.connectorId);
+      const marked = propsRef.current.markedPins?.find((m) => m.entityId === e.id && m.connectorId === pin.connectorId);
       const usable = tool.mode === 'pick' ? !tool.request.lampOnly || e.kind === 'lamp' : tool.mode !== 'wire' || tool.color === pin.color;
-      if (z < DETAIL_ZOOM && tool.mode !== 'wire' && tool.mode !== 'pick' && !hovered) continue;
+      if (z < DETAIL_ZOOM && tool.mode !== 'wire' && tool.mode !== 'pick' && tool.mode !== 'stopwatch' && !hovered && !marked) continue;
       const rr = r * (hovered || start ? 1.45 : 1);
       ctx.save();
       ctx.globalAlpha = usable ? 1 : 0.35;
@@ -1306,6 +1399,18 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
         ctx.strokeStyle = '#fff';
         ctx.lineWidth = 1.5;
         ctx.stroke();
+      }
+      if (marked) {
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, rr + 5, 0, Math.PI * 2);
+        ctx.strokeStyle = marked.color;
+        ctx.lineWidth = 2.5;
+        ctx.stroke();
+        ctx.fillStyle = marked.color;
+        ctx.font = `bold ${Math.max(10, rr * 1.6)}px sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'bottom';
+        ctx.fillText(marked.label, s.x, s.y - rr - 6);
       }
       ctx.restore();
     }
@@ -1528,6 +1633,11 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
       }
     }
 
+    if (ev.button === 0 && tool.mode === 'measure') {
+      const m0 = toWorld(p.x, p.y);
+      drag.current = { type: 'box', x0: m0.x, y0: m0.y, x1: m0.x, y1: m0.y, additive: false, measure: true };
+      return;
+    }
     if (ev.button === 0 && ev.shiftKey && tool.mode === 'select' && !hit) {
       const m0 = toWorld(p.x, p.y);
       drag.current = { type: 'box', x0: m0.x, y0: m0.y, x1: m0.x, y1: m0.y, additive: ev.ctrlKey || ev.metaKey };
@@ -1574,6 +1684,11 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
       return;
     }
 
+    if (tool.mode === 'stopwatch') {
+      if (hit?.type === 'pin') propsRef.current.onStopwatchPin?.(hit.hit.entity.id, hit.hit.pin.connectorId);
+      else drag.current = { type: 'pan', sx: p.x, sy: p.y, cx: cam.current.x, cy: cam.current.y, button: 0, moved: false };
+      return;
+    }
     if (tool.mode === 'pick') {
       // a pin is the answer; anything else only moves the view
       if (hit?.type === 'pin') propsRef.current.onPickPin?.(hit.hit.entity.id, hit.hit.pin.connectorId);
@@ -1780,6 +1895,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
           return b.x0 < x1 && b.x1 > x0 && b.y0 < y1 && b.y1 > y0;
         })
         .map((e) => e.id);
+      if (d.measure) return propsRef.current.onMeasure?.(ids);
       propsRef.current.onSelectMany(d.additive ? Array.from(new Set([...propsRef.current.selection, ...ids])) : ids);
       return;
     }
@@ -1795,7 +1911,12 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
         propsRef.current.onPinMenu?.(hit.hit.entity.id, hit.hit.pin.connectorId, ev.clientX, ev.clientY);
         return;
       }
-      if (propsRef.current.readOnly) return;
+      if (propsRef.current.readOnly) {
+        // a board only to look at can still offer a menu for its entities, pins included
+        const entity = hit?.type === 'entity' ? hit.entity : hit?.type === 'pin' ? hit.hit.entity : undefined;
+        if (entity) propsRef.current.onEntityMenu?.(entity.id, ev.clientX, ev.clientY);
+        return;
+      }
       if (hit?.type === 'wire') {
         onBeforeChange();
         world.removeWire(hit.wire.id);
@@ -1846,7 +1967,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
   }, [props.tool, props.clip]);
 
   const cursor =
-    props.tool.mode === 'place' || props.tool.mode === 'paste' ? 'copy' : props.tool.mode === 'wire' || props.tool.mode === 'pick' ? 'crosshair' : props.tool.mode === 'cutter' ? 'not-allowed' : hover?.type === 'pin' && !props.readOnly ? 'crosshair' : hover?.type === 'train' ? 'pointer' : hover?.type === 'entity' ? (props.readOnly ? 'default' : 'move') : hover?.type === 'wire' && props.onSelectWire ? 'pointer' : hover?.type === 'wire' && overEntity ? 'move' : 'default';
+    props.tool.mode === 'place' || props.tool.mode === 'paste' ? 'copy' : props.tool.mode === 'wire' || props.tool.mode === 'pick' || props.tool.mode === 'measure' || props.tool.mode === 'stopwatch' ? 'crosshair' : props.tool.mode === 'cutter' ? 'not-allowed' : hover?.type === 'pin' && !props.readOnly ? 'crosshair' : hover?.type === 'train' ? 'pointer' : hover?.type === 'entity' ? (props.readOnly ? 'default' : 'move') : hover?.type === 'wire' && props.onSelectWire ? 'pointer' : hover?.type === 'wire' && overEntity ? 'move' : 'default';
 
   return (
     <div ref={containerRef} className="relative w-full h-full overflow-hidden" onContextMenu={(e) => e.preventDefault()}>

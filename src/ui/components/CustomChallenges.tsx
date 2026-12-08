@@ -1,3 +1,5 @@
+import { readZip } from '../../core/zip.js';
+import { SOLUTION_ENTRY } from '../../core/solution-file.js';
 import React, { useState } from 'react';
 import { StoredChallenge } from '../../core/challenge.js';
 import { CheckCircle2, Link2, Download, Pencil, Trash2, Plus, Upload } from 'lucide-react';
@@ -92,13 +94,30 @@ export const CustomChallenges: React.FC<Props> = ({ challenges, activeId, solved
               Open a file…
               <input
                 type="file"
-                accept=".json,.txt,application/json"
+                accept=".json,.txt,.zip,application/json,application/zip"
                 className="hidden"
                 onChange={(e) => {
                   const file = e.target.files?.[0];
                   e.target.value = '';
                   if (!file) return;
-                  if (file.size > 4 * 1048576) return setProblem('That file is too large to be a challenge.');
+                  if (file.size > 8 * 1048576) return setProblem('That file is too large to be a challenge.');
+                  if (/\.zip$/i.test(file.name)) {
+                    // a downloaded solution: the challenge and the solution are in it
+                    file.arrayBuffer().then(
+                      (buffer) => {
+                        try {
+                          const inside = readZip(new Uint8Array(buffer));
+                          const entry = inside.get(SOLUTION_ENTRY) ?? [...inside].find(([name]) => /\.json$/i.test(name))?.[1];
+                          if (!entry) return setProblem('There is no challenge or solution in this zip.');
+                          take(new TextDecoder().decode(entry));
+                        } catch (err) {
+                          setProblem((err as Error).message);
+                        }
+                      },
+                      () => setProblem('The file could not be read.')
+                    );
+                    return;
+                  }
                   file.text().then(take, () => setProblem('The file could not be read.'));
                 }}
               />

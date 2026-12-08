@@ -66,9 +66,9 @@ npm run dev                # http://localhost:3000, reachable from this computer
 {{marked hero | The app, here running the 2.0 demo with the Trains tab open
 time: <b>Time controls:</b> step back, Run/Pause, step 1, step 60, reset, speed, and the current tick.
 edit: <b>Undo, redo, Alt mode</b> (settings and outputs on the board) and <b>wire display</b>.
-files: <b>Boards</b> (save and open), <b>Examples</b>, <b>Blueprint</b> (import and export), <b>Share</b>, clear, and help.
+files: <b>Boards</b> (save and open), <b>Examples</b>, <b>Library</b> (blueprints, import and export), <b>Share</b>, clear, and help.
 tools: <b>Toolbar:</b> select, red wire, green wire, wire cutter, the nine most used parts and “⋯” for the whole catalogue.
-board: <b>The board.</b> Drag the background to pan, turn the wheel to zoom (1% to 333%), press <kbd>F</kbd> to fit.
+board: <b>The board.</b> Drag the background or hold <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> to pan, turn the wheel to zoom (1% to 333%), press <kbd>F</kbd> to fit.
 minimap: <b>Minimap</b>, on large boards.
 analyzer: <b>Logic analyzer:</b> one trace per probe.
 panel: <b>Side panel:</b> Inspector, Test bench, Challenges, Game, and Trains when the board has trains. It folds away.
@@ -85,6 +85,7 @@ panel: <b>Side panel:</b> Inspector, Test bench, Challenges, Game, and Trains wh
 <tr><td><kbd>Q</kbd></td><td>Pipette: take one like the entity under the pointer; otherwise empty the hand</td></tr>
 <tr><td>Click a pin</td><td>Take the wire of its colour in hand, from there</td></tr>
 <tr><td><kbd>1</kbd> <kbd>2</kbd> or <kbd>Alt</kbd>+<kbd>R</kbd> <kbd>Alt</kbd>+<kbd>G</kbd> · <kbd>X</kbd></td><td>Red wire, green wire · wire cutter</td></tr>
+<tr><td><kbd>M</kbd></td><td>Measure: drag over a circuit, or click an entity</td></tr>
 <tr><td><kbd>3</kbd> to <kbd>0</kbd></td><td>Place a part from the toolbar</td></tr>
 <tr><td><kbd>R</kbd> · <kbd>Shift</kbd>+<kbd>R</kbd></td><td>Rotate what is under the pointer, the selection or the part being placed, either way</td></tr>
 <tr><td><kbd>E</kbd> <kbd>Enter</kbd>, double-click</td><td>Settings of the selected entity</td></tr>
@@ -93,7 +94,8 @@ panel: <b>Side panel:</b> Inspector, Test bench, Challenges, Game, and Trains wh
 <tr><td><kbd>Del</kbd> · right-click a wire</td><td>Remove the selection · the wire</td></tr>
 <tr><td>Click a wire</td><td>Its whole network in the side panel</td></tr>
 <tr><td>Right-click a pin</td><td>Inspect, plot, inject a stimulus or add a check</td></tr>
-<tr><td><kbd>Alt</kbd> or <kbd>Tab</kbd> · <kbd>W</kbd></td><td>Alt mode · cycle the wire display</td></tr>
+<tr><td><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd></td><td>Move the view, as in the game</td></tr>
+<tr><td><kbd>Alt</kbd> or <kbd>Tab</kbd> · <kbd>Shift</kbd>+<kbd>W</kbd></td><td>Alt mode · cycle the wire display</td></tr>
 <tr><td><kbd>F</kbd> · <kbd>?</kbd></td><td>Fit the circuit in view · help</td></tr>
 <tr><td><kbd>B</kbd></td><td>The blueprint library</td></tr>
 <tr><td><kbd>Ctrl</kbd>+<kbd>Z</kbd> · <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> or <kbd>Ctrl</kbd>+<kbd>Y</kbd></td><td>Undo · redo</td></tr>
@@ -136,12 +138,29 @@ panel: <b>Side panel:</b> Inspector, Test bench, Challenges, Game, and Trains wh
 
 <h2>Blueprints, boards and sharing</h2>
 <h3>Blueprints</h3>
-<p><b>Blueprint → Import</b> takes a Factorio 2.0 or 1.1 string (a book asks which entry) or raw blueprint JSON. <b>Export</b> writes a 2.0 string for the game's <kbd>Ctrl</kbd>+<kbd>V</kbd>. Entities the simulator does not model are re-exported with their settings unchanged. Chest contents are not part of a blueprint.</p>
+<p>A Factorio 2.0 or 1.1 string, or raw blueprint JSON, comes onto the board with <kbd>Ctrl</kbd>+<kbd>V</kbd>, or through the library (<b>Paste a string</b>, then <b>Open on board</b>; a book shows its entries). <b>Export the board</b> at the top of the library writes a 2.0 string for the game's <kbd>Ctrl</kbd>+<kbd>V</kbd>. Entities the simulator does not model are re-exported with their settings unchanged. Chest contents are not part of a blueprint.</p>
 <div class="pair">
 {{shot blueprint-import | Import}}
 {{shot blueprint-export | Export}}
 </div>
 <p>Because strings and links can come from anyone, CNSim refuses one that unpacks to more than 32 MB, or holds more than 100,000 entities or 300,000 wires, and says so. The largest showcase is 0.3 MB.</p>
+<h3>Measuring a circuit</h3>
+<p>The calculator in the toolbar, or <kbd>M</kbd>, measures part of the board: drag a rectangle over a circuit, or click an entity. With entities already selected, it measures them at once. A panel over the board lists:</p>
+<ul>
+<li><b>Built</b>: combinators (constant ones included), entities, the area of the rectangle around them in tiles, and wires.</li>
+<li><b>Timing</b>: the <b>settling time</b>, the ticks until the outputs stop changing after an input change or after the start, so a circuit that sets itself up shows how long it takes to be steady; the period when they <b>repeat</b> as a clock does; and <b>one-tick values</b>, outputs that lasted a single tick before settling, which are glitches or pulses made on purpose.</li>
+<li><b>Run cost</b>: the signals the combinators read in a tick, added up, on average and at most. The more there are, the more the game has to work.</li>
+</ul>
+<p>The board runs on a copy from the start: with the test bench's active case when its stimuli are on, otherwise by itself for ten seconds. <b>Again</b> measures the same entities after a change. The same figures are in the <a href="#the-blueprint-library">library</a> for each blueprint, and in <b>Boards</b> for the board you are about to save. They are figures to compare, not a score.</p>
+
+<h3>The stopwatch</h3>
+<p>The stopwatch in the toolbar, or <kbd>T</kbd>, times how long a change at one pin takes to change another. Click the input pin, then the output pin; the two stay ringed, <b>in</b> and <b>out</b>, and a panel gives two answers:</p>
+<ul>
+<li><b>Through the wiring</b>: the fewest combinators a signal crosses from the input's wire to the output's, a tick each. It is the fastest the circuit can be, whatever the signals.</li>
+<li><b>Measured</b>: the board runs on a copy, with the active test case when its stimuli are on, or by itself. For each change of the input, a second copy runs exactly the same, except that the change is held back for one tick. The first tick the output differs between the two copies is when that change reached it. Comparing the copies finds the change's own effect even when other signals keep changing too, as with a clock on the same wire. The slowest and fastest times are given, and how many changes reached the output at all.</li>
+</ul>
+<p>When the input never changes in the run, what it carries is taken away for one tick, at tick 60, and that is timed. When nothing ever comes in, put a stimulus on the pin in the test bench. Pick the next two pins to time again; <kbd>Esc</kbd> puts the stopwatch away. The wire cutter is no longer in the toolbar: <kbd>X</kbd> still takes it.</p>
+
 <h3>Boards</h3>
 <p>The board is saved automatically in the browser. <b>Boards</b> saves it under a name, downloads it as a file or opens one. A saved board keeps the circuit, test cases, probes, breakpoints and chest contents. <b>Share</b> copies a link that contains all of that; opening someone's link first keeps a copy of your own board among the saves.</p>
 {{shot boards 500 | Named boards and files}}
@@ -152,6 +171,7 @@ panel: <b>Side panel:</b> Inspector, Test bench, Challenges, Game, and Trains wh
 <h2>The blueprint library</h2>
 <p><kbd>B</kbd>, or <b>Library</b> in the toolbar, opens the blueprints and books kept in this browser, newest first. Books unfold into a tree; a blueprint shows a drawing and its parts. From there a blueprint opens on the board, goes in your hand to place, goes to your cursor in the game, or the whole entry opens in the workbench, where <b>Keep in library</b> puts the changes back in its place.</p>
 <p>Things get there three ways: <b>Paste a string</b>, <b>Add the board</b>, and from the game. With the app connected (Game tab), open a blueprint or a book in Factorio and press <b>Send to library</b> in the small CNSim panel next to its window, or hold it and press <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>V</kbd>. In the game's blueprint library, click the blueprint or book to pick it up, then press the button: mods cannot read the library itself. The same string twice is kept once.</p>
+<p>A blueprint picked in the library shows its <b>figures</b>: size, timing, run cost and stability, measured as it runs by itself (see <a href="#measuring-a-circuit">Measuring a circuit</a>). A book shows how many combinators and entities its blueprints hold in all.</p>
 <div class="note">CNSim cannot open Factorio's own library, and there is no button to send all of it: the game keeps it in a private file format, and mods cannot list it. To bring a whole library over, put it in one book in the game and send that book.</div>
 <h2>The blueprint workbench</h2>
 <p><b>Workbench</b> in the toolbar opens a full-screen view for a whole blueprint or book, from pasted text, a file, the board, the selection or the last capture from the game. It works on the blueprint's JSON: tiles, icons, book structure and anything CNSim does not know are kept. Nothing touches your board unless you use <b>Place on board</b> or <b>Open on board</b>.</p>
@@ -162,7 +182,7 @@ panel: <b>Side panel:</b> Inspector, Test bench, Challenges, Game, and Trains wh
 <tr><td>Order</td><td>What to send: the items ready made, or the ingredients for crafting at the other end, down to plates or ores, item by item if you like. Stock you already have is taken off at every level. The result is a constant combinator with the amounts, with copies, exclusions, additions by hand and the wagons and trains it fills. Copy it, place it on the board or send it to your cursor in the game. Recipes are the game's, without productivity; fluids are listed apart.</td></tr>
 <tr><td>Replace</td><td>Entities, tiles, modules and contents, recipes, signals or quality, everywhere; remove modules, tiles, descriptions, wires or every entity of a kind.</td></tr>
 <tr><td>Repeat</td><td>A grid of copies with gaps. Wires stay within each copy.</td></tr>
-<tr><td>Compare</td><td>Against another blueprint. <b>Side by side</b> marks what was added (green), removed (red) and modified (amber), entities and wires. <b>Text changes</b> lists each difference as lines removed and added; a change can be edited and applied to this blueprint, one at a time or all together. Tiles, labels and schedules are not compared there.</td></tr>
+<tr><td>Compare</td><td>Against another blueprint. <b>Side by side</b> marks what was added (green), removed (red) and modified (amber), entities and wires; right-click one of them to take that change into this blueprint, with its wires. <b>Text changes</b> lists each difference as lines removed and added; a change can be edited and applied to this blueprint, one at a time or all together. Tiles, labels and schedules are not compared there.</td></tr>
 <tr><td>Details</td><td>Name, description, icons; reorder, extract or remove book entries.</td></tr>
 <tr><td>Text</td><td>The entry's JSON. A mistake is reported with its line and changes nothing.</td></tr>
 </table>
@@ -182,7 +202,7 @@ panel: <b>Side panel:</b> Inspector, Test bench, Challenges, Game, and Trains wh
 <h2>Debugging</h2>
 <h3>Inspector, Alt mode and wires</h3>
 {{shot debug-inspector | A named combinator selected: its explanation, its rule, and the signals on every network, with buttons to plot (graph), inject (⚡) or check (✓) each pin}}
-<p><b>Alt mode</b> (<kbd>Tab</kbd>) writes each entity's settings and outputs on the board, as the game's Alt key does. <kbd>W</kbd> cycles the wires: all, dimmed, or only those of the selected or hovered entity.</p>
+<p><b>Alt mode</b> (<kbd>Tab</kbd>) writes each entity's settings and outputs on the board, as the game's Alt key does. <kbd>Shift</kbd>+<kbd>W</kbd> cycles the wires: all, dimmed, or only those of the selected or hovered entity.</p>
 <div class="pair">
 {{shot alt-on | Alt mode on}}
 {{shot alt-off | Alt mode off}}
@@ -297,6 +317,15 @@ panel: <b>Side panel:</b> Inspector, Test bench, Challenges, Game, and Trains wh
 <h3>Challenges</h3>
 <p>Each level places locked fixtures and states a goal. A badge over the board names the active level, hints can be revealed one at a time, tests run on a copy of your board, and a reference solution is available.</p>
 <p><b>Step</b> shows a test on the board itself, tick by tick: the fixtures change as the test sets them, the wires and the analyzer follow, and each verdict appears as it is reached. The bar over the board can run to the next check, go back, or play; clicking a line of a report jumps to that moment. Changing your circuit meanwhile runs the test again up to the same tick.</p>
+<p>After <b>Run tests</b>, the solution's figures are shown under the report, for built-in levels and your own challenges alike. They are statistics, not a rank:</p>
+<ul>
+<li><b>Correctness</b>: it passes the tests.</li>
+<li><b>Robustness</b>: it still passes them when they start 1, 2, 7 and 60 ticks later, and once more at a time that comes from the challenge's name. A solution that only works at a given tick, timed by a clock rather than by its inputs, fails here.</li>
+<li><b>Stability</b>: after every input change, and once the test is over, the outputs the tests look at settle, or repeat as a clock does.</li>
+<li>What you built (fixtures left out); the reaction time, from a change the tests make to the first change of what they check; and the settling time and run cost over the tests, as the measure tool gives them.</li>
+</ul>
+<p>Once the tests pass, <b>Download the solution</b> saves a zip with a picture of these figures, a picture of the board, and the challenge with your solution. Anyone can open the zip, or the <code>solution.cnsim.json</code> in it, with <b>Import</b> under Challenges: the challenge is added and the solution is put on the board, ready to run. Built-in levels travel by name, your own challenges whole; the figures are measured again on their side.</p>
+<p><b>Saved solutions</b> keeps up to three solutions of each challenge in this browser. <b>Save</b> keeps the board on screen once its tests pass; <b>Load</b> puts one back on the board to run or change.</p>
 <div class="pair">
 {{shot challenges | The list of levels}}
 {{shot challenge-level | A level loaded, with its locked output pole}}

@@ -1,11 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, BookOpen, ChevronDown, ChevronRight, Copy, FileText, Gamepad2, Package, Plus, Trash2, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, BookOpen, Upload, ChevronDown, ChevronRight, Copy, FileText, Gamepad2, Package, Plus, Trash2, X } from 'lucide-react';
 import type { Store } from '../../core/board-store.js';
 import { encodeBlueprintString } from '../../core/blueprint/decoder.js';
 import { DocumentNode, listNodes, openDocument, Path } from '../../core/blueprint/workbench/document.js';
 import { layoutOf } from '../../core/blueprint/workbench/layout.js';
 import { addToLibrary, LibraryEntry, LibrarySource, librarySize, listLibrary, moveInLibrary, removeFromLibrary } from '../../core/blueprint/library.js';
 import { Item, itemLabel } from './workbench/shared.js';
+import { measureBlueprint } from '../../core/metrics.js';
+import { FiguresSection } from './MetricsCard.js';
 
 interface Props {
   store: Store;
@@ -19,6 +21,8 @@ interface Props {
   onWorkbench: (text: string, id: string) => void;
   /** Puts a blueprint or book in the player's cursor in Factorio; unset while the game is not connected. */
   onSendToGame?: (text: string) => void;
+  /** Shows the board as a blueprint string to copy into the game. */
+  onExportBoard: () => void;
   onClose: () => void;
 }
 
@@ -66,8 +70,21 @@ const partsOf = (bp: any): [string, number][] => {
   return [...count].sort((a, b) => b[1] - a[1]);
 };
 
+const COMBINATOR = /^(arithmetic|decider|selector|constant)-combinator$/;
+
+/** What the blueprints of a book hold, all together. */
+const BookTotals: React.FC<{ nodes: DocumentNode[] }> = ({ nodes }) => {
+  const prints = nodes.filter((n) => n.kind === 'blueprint');
+  const entities = prints.flatMap((n) => (n.data.entities ?? []) as { name: string }[]);
+  return (
+    <p className="text-zinc-400">
+      {prints.length} blueprint{prints.length === 1 ? '' : 's'} with <b className="text-zinc-200">{entities.filter((e) => COMBINATOR.test(e.name)).length}</b> combinators and {entities.length} entities in all. Pick one for its figures.
+    </p>
+  );
+};
+
 /** The app's own blueprint library (B): what was sent from the game, pasted or kept from the board. */
-export const LibraryModal: React.FC<Props> = ({ store, boardString, onOpenOnBoard, onPlace, onWorkbench, onSendToGame, onClose }) => {
+export const LibraryModal: React.FC<Props> = ({ store, boardString, onOpenOnBoard, onPlace, onWorkbench, onSendToGame, onExportBoard, onClose }) => {
   const [changes, setChanges] = useState(0);
   const entries = useMemo(() => listLibrary(store), [store, changes]);
   const [picked, setPicked] = useState<{ id: string; path: Path } | null>(() => (entries[0] ? { id: entries[0].id, path: [] } : null));
@@ -153,6 +170,9 @@ export const LibraryModal: React.FC<Props> = ({ store, boardString, onOpenOnBoar
           <div className="flex-1" />
           <button className={button} onClick={() => { setAdding((a) => !a); setTimeout(() => area.current?.focus()); }}>
             <Plus className="w-3.5 h-3.5" /> Paste a string
+          </button>
+          <button className={button} onClick={onExportBoard} title="The board as a blueprint string, to paste into the game">
+            <Upload className="w-3.5 h-3.5" /> Export the board
           </button>
           <button className={button} onClick={() => add(boardString(), 'board')} title="Keeps the board on screen as a blueprint">
             <Plus className="w-3.5 h-3.5" /> Add the board
@@ -289,6 +309,8 @@ export const LibraryModal: React.FC<Props> = ({ store, boardString, onOpenOnBoar
                     {parts.length > 24 && <li className="text-zinc-500">and {parts.length - 24} more kinds</li>}
                   </ul>
                 )}
+                {hasEntities && <FiguresSection compute={() => measureBlueprint(node.data)} of={node.data} defaultOpen title="Figures: size, timing and run cost" />}
+                {node.kind === 'blueprint_book' && <BookTotals nodes={inside} />}
                 {node.kind === 'blueprint_book' && (
                   <ul className="space-y-0.5">
                     {inside.map((n) => (
