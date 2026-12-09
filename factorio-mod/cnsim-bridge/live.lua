@@ -356,9 +356,38 @@ local function add_all_panels()
 end
 live.add_panels = add_panels
 
-script.on_init(add_all_panels)
-script.on_configuration_changed(add_all_panels)
-script.on_event(defines.events.on_player_created, function(event) add_panels(game.get_player(event.player_index)) end)
+--- Where the app is downloaded: the mod does nothing alone.
+local RELEASES = "https://github.com/cid0rz/cnsim/releases"
+
+--- Tells a player, once for each version of the mod, that the app it works with is a separate download.
+local function welcome(player)
+  if not (player and player.valid and player.connected) then return end
+  local version = script.active_mods["cnsim-bridge"] or "?"
+  local seen = storage.welcomed
+  if not seen then
+    seen = {}
+    storage.welcomed = seen
+  end
+  if seen[player.index] == version then return end
+  seen[player.index] = version
+  notify(player, "CNSim bridge " .. version .. " is installed. It works with the CNSim app: download the matching version (" .. version .. ") from " .. RELEASES .. " . This is said once for each version of the mod.")
+end
+live.welcome = welcome
+
+local function start_up()
+  add_all_panels()
+  for _, player in pairs(game.players) do welcome(player) end
+end
+
+script.on_init(start_up)
+script.on_configuration_changed(start_up)
+script.on_event(defines.events.on_player_created, function(event)
+  local player = game.get_player(event.player_index)
+  add_panels(player)
+  welcome(player)
+end)
+-- a player coming back to a game that had the mod already: said at their first join with a new version
+script.on_event(defines.events.on_player_joined_game, function(event) welcome(game.get_player(event.player_index)) end)
 script.on_event(defines.events.on_gui_click, function(event)
   if event.element.valid and event.element.name == BUTTON then send_held(game.get_player(event.player_index), true) end
 end)

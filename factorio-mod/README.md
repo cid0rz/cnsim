@@ -6,7 +6,7 @@ It is an unofficial mod, not affiliated with or endorsed by Wube Software. MIT l
 
 ## Setup
 
-You need three things: the mod, a launch option for the game, and the CNSim app running on the same computer.
+You need three things: the mod, a launch option for the game, and the CNSim app running on the same computer. The mod does nothing alone: the first time a player starts a game with a version of it, the chat reminds them to download the matching app from [GitHub](https://github.com/cid0rz/cnsim/releases).
 
 1. **Install the mod** with Factorio closed, in any one of these ways, then make sure it is enabled under the game's **Mods** menu:
    - **in the game** (easiest): **Mods** → **Install** → search **CNSim bridge**. It comes from the [Factorio mod portal](https://mods.factorio.com/mod/cnsim-bridge), and the game keeps it up to date;
@@ -66,6 +66,7 @@ Hotkeys can be changed under Settings → Controls.
 The automated test (`npm run game-test`) covers the relay, area capture, live frames, finding and following the app's board, live trains, every tick arriving and matching the paused game, ghosts being built, settings changed in game, pausing, resuming from the app, exact stepping and slow motion against a headless game. It has no player, so these are **untested**:
 
 - [ ] The mod loads in your game, and the shortcut button and `Ctrl+Alt+C` give the selection tool.
+- [ ] The first time you start a game with a new version of the mod, the chat says to download the matching CNSim app from GitHub (once for each player and each version).
 - [ ] Selecting an area prints "Sent N entities to the app" and the app offers to load it.
 - [ ] `Ctrl+Alt+V` sends a held blueprint, from the inventory and from the blueprint library.
 - [ ] The **Send to library** panel shows next to the blueprint, book and library windows; it sends an open blueprint item, and a library record once picked up.

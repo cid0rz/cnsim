@@ -286,7 +286,22 @@ for name, frame in pairs(players[2].gui.relative) do
   end
 end
 check(frames_of_2 == 3, "every player gets a panel next to the blueprint, book and library windows")
+-- the notice about the app: once for each player and each version of the mod
+local function says_app(index)
+  local n = 0
+  for _, line in ipairs(players[index].printed) do if line:find("github.com/cid0rz/cnsim/releases", 1, true) then n = n + 1 end end
+  return n
+end
+check(says_app(2) == 1 and says_app(1) == 1, "every player is told once to get the app from GitHub")
+check(players[2].printed[1]:find("CNSim bridge test", 1, true), "and which version of the mod is installed")
 handlers.on_configuration_changed()
+check(says_app(2) == 1, "an update that does not change the version says nothing more")
+handlers[defines.events.on_player_joined_game]({ player_index = 2 })
+check(says_app(2) == 1, "nor does joining again")
+script.active_mods["cnsim-bridge"] = "test2"
+handlers[defines.events.on_player_joined_game]({ player_index = 2 })
+check(says_app(2) == 2 and says_app(3) == 1, "a new version says it again, to the players who join with it")
+script.active_mods["cnsim-bridge"] = "test"
 local again = 0
 for name in pairs(players[2].gui.relative) do if name:match("^cnsim%-library%-") then again = again + 1 end end
 check(again == 3, "an update of the mod does not add the panels twice")

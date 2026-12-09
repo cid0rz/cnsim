@@ -1,6 +1,6 @@
 {
   "name": "factorio-cnsim",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "description": "Factorio Circuit Network Simulator and Debugger",
   "type": "module",
   "private": true,

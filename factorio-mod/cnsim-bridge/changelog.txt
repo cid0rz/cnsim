@@ -1,4 +1,11 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.10.0
+Date: 2026-12-09
+  Features:
+    - The first time a player starts a game with a version of the mod, the chat says that the CNSim app is a separate download, and where to get the matching version: https://github.com/cid0rz/cnsim/releases . It is said once for each player and each version of the mod.
+  Changes:
+    - The version is raised to match the CNSim app, 0.10.0.
+---------------------------------------------------------------------------------------------------
 Version: 0.9.0
 Date: 2026-12-08
   Features:

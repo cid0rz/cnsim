@@ -4,7 +4,7 @@ What changed in the app, newest first. The Factorio mod has its own, in
 [factorio-mod/cnsim-bridge/changelog.txt](factorio-mod/cnsim-bridge/changelog.txt). How the numbers are chosen:
 [RELEASING.md](RELEASING.md).
 
-## Unreleased
+## 0.10.0 - 09/12/2026
 
 ### Added
 - In the workbench's side-by-side comparison, right-clicking an added, removed or modified entity takes that change into this blueprint, with its wires, and the boards show it at once.
@@ -21,6 +21,9 @@ What changed in the app, newest first. The Factorio mod has its own, in
 - The challenge results no longer keep a best combinator count and reaction time: the figures above take their place.
 - The wire cutter is no longer in the toolbar; X still takes it.
 - The Blueprint button is gone: the library (B) does what it did. **Export the board** at its top gives the board as a string for the game; strings come in with Ctrl+V or the library's **Paste a string**.
+
+### Mod (cnsim-bridge 0.10.0)
+- The first time a player starts a game with a version of the mod, the chat says that the CNSim app is a separate download and where to get the matching version (github.com/cid0rz/cnsim/releases). It is said once for each player and each version of the mod. The version of the mod is raised to match the app.
 
 ## 0.9.0 - 08/12/2026
 
