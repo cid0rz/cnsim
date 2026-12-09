@@ -8,6 +8,7 @@ import { addToLibrary, LibraryEntry, LibrarySource, librarySize, listLibrary, mo
 import { Item, itemLabel } from './workbench/shared.js';
 import { measureBlueprint } from '../../core/metrics.js';
 import { FiguresSection } from './MetricsCard.js';
+import { formatDateTime } from '../../core/dates.js';
 
 interface Props {
   store: Store;
@@ -258,7 +259,7 @@ export const LibraryModal: React.FC<Props> = ({ store, boardString, onOpenOnBoar
                   <h3 className="text-sm font-semibold text-zinc-100 truncate">{node.label}</h3>
                   <p className="text-zinc-500">
                     {KIND_NAME[node.kind]}
-                    {node.path.length ? ` in “${entry.label}”` : ` · added ${new Date(entry.addedAt).toLocaleString()}, ${FROM[entry.from] ?? ''}`}
+                    {node.path.length ? ` in “${entry.label}”` : ` · added ${formatDateTime(entry.addedAt)}, ${FROM[entry.from] ?? ''}`}
                   </p>
                   {node.data.description && <p className="text-zinc-400 mt-1 whitespace-pre-line">{String(node.data.description)}</p>}
                 </div>

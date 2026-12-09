@@ -314,7 +314,9 @@ const nav = toc.map((t) => `<a class="l${t.level}" href="#${t.id}">${t.title}</a
 const css = fs.readFileSync(`${dir}/page.css`, 'utf8');
 const js = fs.readFileSync(`${dir}/page.js`, 'utf8');
 const hero = picture('hero', 'CNSim running the rail dispatcher demo');
-const today = new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
+const two = (n) => String(n).padStart(2, '0');
+const now = new Date();
+const today = `${two(now.getDate())}/${two(now.getMonth() + 1)}/${now.getFullYear()}`;
 const version = JSON.parse(fs.readFileSync(`${project}/factorio-mod/cnsim-bridge/info.json`, 'utf8')).version;
 
 const page = `<!doctype html>

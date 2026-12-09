@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Download, FolderOpen, Loader2, Save, Trash2 } from 'lucide-react';
 import type { Store } from '../../core/board-store.js';
 import { listSlots, saveSlot, SolutionSlot } from '../../core/solution-file.js';
+import { formatDateTime } from '../../core/dates.js';
 
 const button = 'flex items-center gap-1 px-1.5 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 disabled:opacity-40 disabled:hover:bg-zinc-800';
 
@@ -61,7 +62,7 @@ export const SolutionActions: React.FC<Props> = ({ store, challengeId, passed, c
         {slots.map((slot, i) => (
           <div key={i} className="flex items-center gap-1.5">
             <span className="w-4 text-zinc-500 font-mono">{i + 1}</span>
-            <span className="flex-1 min-w-0 truncate" title={slot ? `Saved ${new Date(slot.savedAt).toLocaleString()}` : undefined}>
+            <span className="flex-1 min-w-0 truncate" title={slot ? `Saved ${formatDateTime(slot.savedAt)}` : undefined}>
               {slot ? describe(slot) : <span className="text-zinc-600">empty</span>}
             </span>
             {slot && (

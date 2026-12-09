@@ -16,11 +16,13 @@ What changed in the app, newest first. The Factorio mod has its own, in
 - **Saved solutions**: three places for each challenge to keep a solution that passes, and load it again.
 
 ### Changed
+- A combinator taken in hand always starts with its input on the left and its output on the right: the turn given to the last one placed is no longer kept. The pipette (Q) still keeps the copied entity's way.
+- Combinators show which way they face with a big see-through arrow from input to output; in Alt mode only its head shows, at the output end, so the signals stay readable.
 - The challenge results no longer keep a best combinator count and reaction time: the figures above take their place.
 - The wire cutter is no longer in the toolbar; X still takes it.
 - The Blueprint button is gone: the library (B) does what it did. **Export the board** at its top gives the board as a string for the game; strings come in with Ctrl+V or the library's **Paste a string**.
 
-## 0.9.0 - 2026-12-08
+## 0.9.0 - 08/12/2026
 
 ### Added
 - The version is shown next to the name, and a click on it can check GitHub for a newer release: it says first that this goes to the internet, and only tells you, with a link. Checking when the app opens, once a day at most, is off unless you turn it on.
@@ -37,7 +39,7 @@ What changed in the app, newest first. The Factorio mod has its own, in
 - A chest set not to send its contents puts nothing on the wire, as in the game.
 - Inserters follow the timing measured in the game: they take items the tick after they arrive and drop them half a swing later (a whole swing is 24 ticks for fast inserters, 70 for basic ones), take from the chest's last slot, carry one item a hand without research (five for a stack inserter, which waits for a full hand), keep their items until a wagon comes, and stop where they are when disabled. Trains load and unload a little faster than before.
 
-## 0.8.0 - 2026-12-06
+## 0.8.0 - 06/12/2026
 
 The first version made for others to download.
 

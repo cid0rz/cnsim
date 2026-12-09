@@ -3,6 +3,7 @@ import { ExternalLink, Globe, Loader2 } from 'lucide-react';
 import type { Store } from '../../core/board-store.js';
 import { APP_VERSION, compareVersions, WANTED_MOD } from '../../core/version.js';
 import { autoCheckDue, checkForUpdate, readUpdateSettings, RELEASES_PAGE, UpdateResult, UpdateSettings, writeUpdateSettings } from '../../core/update-check.js';
+import { formatDateTime } from '../../core/dates.js';
 
 interface Props {
   store: Store;
@@ -105,7 +106,7 @@ export const VersionBadge: React.FC<Props> = ({ store, onNewer }) => {
             <input type="checkbox" checked={settings.auto} onChange={(e) => save({ ...settings, auto: e.target.checked })} className="mt-0.5 accent-amber-500" />
             <span>Check by itself when the app opens (at most once a day)</span>
           </label>
-          {settings.lastCheck !== undefined && <p className="text-[10px] text-zinc-500">Last checked {new Date(settings.lastCheck).toLocaleString()}</p>}
+          {settings.lastCheck !== undefined && <p className="text-[10px] text-zinc-500">Last checked {formatDateTime(settings.lastCheck)}</p>}
         </div>
       )}
     </div>

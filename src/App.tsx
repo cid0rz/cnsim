@@ -107,6 +107,15 @@ export const App: React.FC = () => {
   const [timed, setTimed] = useState<{ from: Pin; to: Pin; result: StopwatchResult } | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [placeDir, setPlaceDir] = useState<Direction>(4);
+  /**
+   * Takes an entity in hand to place, facing the default way (a combinator's input on the left,
+   * its output on the right): a turn given to the last one is not kept. The pipette (Q) keeps the
+   * way the copied entity faces.
+   */
+  const takeEntity = (name: string) => {
+    setPlaceDir(4);
+    setTool({ mode: 'place', name });
+  };
   const [selectedId, setSelectedIdRaw] = useState<number | null>(null);
   const [selection, setSelection] = useState<number[]>([]);
   /** The wire whose network the Inspector shows, in place of an entity. */
@@ -1214,7 +1223,7 @@ export const App: React.FC = () => {
       else if (k === 'b' || k === 'B') setLibraryOpen(true);
       else {
         const entry = PALETTE.find((p) => p.hotkey === k);
-        if (entry) setTool({ mode: 'place', name: entry.name });
+        if (entry) takeEntity(entry.name);
       }
     };
     window.addEventListener('keydown', onKey);
@@ -1417,7 +1426,7 @@ export const App: React.FC = () => {
             <ToolBtn
               key={p.name}
               active={tool.mode === 'place' && tool.name === p.name}
-              onClick={() => setTool({ mode: 'place', name: p.name })}
+              onClick={() => takeEntity(p.name)}
               title={`${p.label}${p.hotkey ? ` (${p.hotkey})` : ''} — R to rotate`}
             >
               <EntityIcon name={p.name} size={28} fallback={p.short} />
@@ -1434,7 +1443,7 @@ export const App: React.FC = () => {
             current={tool.mode === 'place' ? tool.name : undefined}
             onClose={() => setPaletteOpen(false)}
             onPick={(name) => {
-              setTool({ mode: 'place', name });
+              takeEntity(name);
               setPaletteOpen(false);
             }}
           />

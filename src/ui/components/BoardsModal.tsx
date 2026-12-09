@@ -4,6 +4,7 @@ import { deleteSave, listSaves, SavedBoard, Store } from '../../core/board-store
 import { boardFileName, downloadText } from '../download.js';
 import type { Measure } from '../../core/metrics.js';
 import { FiguresSection } from './MetricsCard.js';
+import { formatDateTime } from '../../core/dates.js';
 
 interface Props {
   store: Store;
@@ -125,7 +126,7 @@ export const BoardsModal: React.FC<Props> = ({ store, currentName, current, onSa
                   {s.name === currentName && <span className="ml-2 text-[10px] font-normal text-amber-400">on screen</span>}
                 </div>
                 <div className="text-zinc-500 text-[10px]">
-                  {new Date(s.savedAt).toLocaleString()}
+                  {formatDateTime(s.savedAt)}
                   {s.kept === 'replaced' && ' · kept when a share link was opened'}
                   {s.kept === 'unreadable' && ' · could not be read; download it to look at it'}
                   {s.kept === 'set-aside' && ' · set aside after a problem'}

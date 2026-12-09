@@ -1245,21 +1245,32 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = (props) => {
     }
     void wireable;
 
-    // combinator direction indicator: lighter output end
-    if (e.isCombinator) {
-      const d = dirVector(e.direction);
-      const cx = x + w / 2, cy = y + h / 2;
-      ctx.fillStyle = 'rgba(255,255,255,0.12)';
-      ctx.beginPath();
-      const L = z * 0.22;
-      ctx.moveTo(cx + d.x * L * 1.6, cy + d.y * L * 1.6);
-      ctx.lineTo(cx - d.y * L + d.x * L * 0.2, cy + d.x * L + d.y * L * 0.2);
-      ctx.lineTo(cx + d.y * L + d.x * L * 0.2, cy - d.x * L + d.y * L * 0.2);
-      ctx.fill();
-    }
-
     // label (hidden in alt mode when output badges cover the body)
     const badgesShown = alt && z > 16 && e.id >= 0 && Object.keys(e.ownSignals()).length > 0;
+
+    // which way a combinator faces: a big see-through arrow from its input end to its output end.
+    // With alt mode's signals over the middle, only the head is drawn, at the output end, beside them.
+    if (e.isCombinator && z > 6) {
+      const d = dirVector(e.direction);
+      const n = { x: -d.y, y: d.x };
+      const cx = x + w / 2, cy = y + h / 2;
+      const long = Math.abs(d.x) ? w : h;
+      const wide = Math.abs(d.x) ? h : w;
+      const at = (along: number, across: number) => ({ x: cx + d.x * along * long + n.x * across * wide, y: cy + d.y * along * long + n.y * across * wide });
+      const shape = badgesShown
+        ? [at(0.27, 0.36), at(0.46, 0), at(0.27, -0.36), at(0.33, 0)]
+        : [at(-0.44, 0.13), at(0.14, 0.13), at(0.14, 0.38), at(0.46, 0), at(0.14, -0.38), at(0.14, -0.13), at(-0.44, -0.13)];
+      ctx.beginPath();
+      shape.forEach((q, i) => (i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)));
+      ctx.closePath();
+      ctx.fillStyle = badgesShown ? 'rgba(255,255,255,0.32)' : 'rgba(255,255,255,0.14)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255,255,255,0.3)';
+      ctx.lineWidth = Math.max(1, z * 0.02);
+      ctx.lineJoin = 'round';
+      ctx.stroke();
+    }
+
     if (label && z > 18 && !badgesShown) {
       ctx.fillStyle = accent;
       const big = e.isCombinator && label.length <= 3;

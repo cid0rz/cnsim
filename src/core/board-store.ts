@@ -5,6 +5,7 @@
 import { SimulationWorld } from './engine/simulation-world.js';
 import { Board, hasContent, openBoard } from './board.js';
 import { linkProblem, shareFromHash, SHARE_PREFIX } from './share.js';
+import { formatDateTime } from './dates.js';
 
 export const BOARD_KEY = 'cnsim.board.v2';
 export const SAVES_KEY = 'cnsim.saves.v1';
@@ -88,11 +89,7 @@ export function deleteSave(store: Store, name: string): void {
   );
 }
 
-const stamp = (at: number) => {
-  const d = new Date(at);
-  const two = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`;
-};
+const stamp = (at: number) => formatDateTime(at);
 
 /**
  * Puts a copy of a board among the saves, unless one of them already holds exactly this. Returns the

@@ -6,6 +6,7 @@ import { isStable, SolutionStats } from '../core/metrics.js';
 import { SOLUTION_ENTRY, SolutionFile } from '../core/solution-file.js';
 import { makeZip } from '../core/zip.js';
 import { downloadBlob, fileSafe } from './download.js';
+import { formatDateTime } from '../core/dates.js';
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
@@ -73,7 +74,7 @@ export function scoreImage(title: string, stats: SolutionStats, when: Date, app:
   ctx.fillText(shown, 32, 88);
   ctx.fillStyle = '#71717a';
   ctx.font = font(14);
-  ctx.fillText(`${when.toLocaleString()} · CNSim ${app}`, 32, 116);
+  ctx.fillText(`${formatDateTime(when)} · CNSim ${app}`, 32, 116);
   let y = 150;
   for (const l of lines) {
     if (l.kind === 'head') {

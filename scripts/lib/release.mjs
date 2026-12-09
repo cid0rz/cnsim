@@ -103,14 +103,14 @@ export function modProblems() {
   return problems;
 }
 
-/** The app version and its changelog (CHANGELOG.md, newest first: "## 1.2.3 - 2026-01-31"). */
+/** The app version and its changelog (CHANGELOG.md, newest first: "## 1.2.3 - 31/01/2026", dates as dd/mm/yyyy). */
 export function appProblems() {
   const problems = [];
   const version = appVersion();
   if (!VERSION.test(version)) problems.push('package.json: version must look like 1.2.3');
   const file = path.join(ROOT, 'CHANGELOG.md');
   if (!fs.existsSync(file)) return [...problems, 'CHANGELOG.md is missing'];
-  const headings = [...fs.readFileSync(file, 'utf8').matchAll(/^## (\d+\.\d+\.\d+)(?: - (\d{4}-\d{2}-\d{2}))?\s*$/gm)];
+  const headings = [...fs.readFileSync(file, 'utf8').matchAll(/^## (\d+\.\d+\.\d+)(?: - (\d{2}\/\d{2}\/\d{4}))?\s*$/gm)];
   if (!headings.length) problems.push('CHANGELOG.md has no "## x.y.z - date" heading');
   else if (headings[0][1] !== version) problems.push(`CHANGELOG.md starts with ${headings[0][1]}, but package.json says ${version}`);
   else if (!headings[0][2]) problems.push(`CHANGELOG.md: ${version} has no date`);
