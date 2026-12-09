@@ -53,5 +53,15 @@ try {
   console.log(`${archive}: starts and serves the app`);
 } finally {
   stop();
-  app.on('exit', () => fs.rmSync(folder, { recursive: true, force: true }));
+  // on Windows the stopped processes can hold their files a moment longer: try again for a while, and
+  // a folder left in the temp folder is not a failed test
+  const cleanUp = () => {
+    try {
+      fs.rmSync(folder, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
+    } catch (e) {
+      console.warn(`Could not remove ${folder}: ${e.message}`);
+    }
+  };
+  if (app.exitCode !== null || app.signalCode !== null) cleanUp();
+  else app.once('exit', cleanUp);
 }
