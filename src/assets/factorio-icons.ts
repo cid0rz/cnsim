@@ -16,6 +16,21 @@ interface Manifest {
 }
 
 let manifest: Manifest | null = null;
+/** Icons of imported mods, by owner, then "item:name", "virtual:name", "fluid:name" or "entity:name". */
+const modIcons = new Map<string, Map<string, string>>();
+const modIconUrl = (key: string): string | undefined => {
+  for (const icons of modIcons.values()) {
+    const url = icons.get(key);
+    if (url) return url;
+  }
+  return undefined;
+};
+
+/** Sets the pictures of one mod: where the app's server gives each of them. */
+export function setModIcons(owner: string, icons: Record<string, string> | null): void {
+  if (!icons) modIcons.delete(owner);
+  else modIcons.set(owner, new Map(Object.entries(icons)));
+}
 /** Icons drawn here from layers, as picture data, by item name: the filled barrels. */
 const composed = new Map<string, string>();
 const BASE = `${import.meta.env.BASE_URL}factorio/`;
@@ -94,6 +109,10 @@ export function hasIcons(): boolean {
 }
 
 export function signalIconUrl(id?: SignalID): string | undefined {
+  if (id && modIcons.size) {
+    const own = modIconUrl(`${id.type}:${id.name}`);
+    if (own) return own;
+  }
   if (!manifest || !id) return undefined;
   const group = id.type === 'fluid' ? manifest.fluid : id.type === 'virtual' ? manifest.signal : manifest.item;
   const name = id.type === 'quality' ? `quality-${id.name}` : id.name;
@@ -110,6 +129,10 @@ export function qualityIconUrl(quality: string): string | undefined {
 }
 
 export function entityIconUrl(name: string): string | undefined {
+  if (modIcons.size) {
+    const own = modIconUrl(`entity:${name}`);
+    if (own) return own;
+  }
   if (!manifest) return undefined;
   if (composed.has(name)) return composed.get(name);
   const p = manifest.item[name] ?? manifest.item[ENTITY_ICON_ALIAS[name]];

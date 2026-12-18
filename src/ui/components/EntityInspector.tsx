@@ -1,3 +1,4 @@
+import { ProgramState, isProgrammable } from './ProgramPanel.js';
 import React from 'react';
 import { catalogEntry } from '../../core/entity-catalog.js';
 import { SimulationWorld } from '../../core/engine/simulation-world.js';
@@ -112,7 +113,8 @@ export const EntityInspector: React.FC<Props> = ({ world, entityId, liveTrain, t
         <div className="mt-2">
           <DescriptionFields key={entity.id} entity={entity} onBeforeEdit={onBeforeEdit} onEdit={onDescribe} />
         </div>
-        {entity.kind === 'generic' && !ROLLING_STOCK.has(entity.name) && (
+        {isProgrammable(entity) && <ProgramState entity={entity} />}
+        {entity.kind === 'generic' && !ROLLING_STOCK.has(entity.name) && !isProgrammable(entity) && (
           <div className="mt-2 text-[11px] bg-zinc-950 border border-zinc-800 rounded px-2 py-1 text-zinc-400">
             {catalogEntry(entity.name)?.cn
               ? <>Circuit network: {catalogEntry(entity.name)!.cn}. <span className="text-amber-400">Physical behaviour not simulated</span> — its enable condition, controls and stand-in readings are (double-click to edit); other settings are preserved on export.</>

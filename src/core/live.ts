@@ -41,6 +41,8 @@ export interface GameStatus {
   joined?: boolean;
   /** How many apps take part in it. */
   viewers?: number;
+  /** The mods the game runs, as "name=version", without the game's own base (mod 0.11.0 and later; only in the answer to a hello). */
+  mods?: string[];
 }
 
 /** An area selected in the game (`id` set: it can be watched) or the blueprint a player holds. */

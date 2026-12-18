@@ -117,7 +117,17 @@ local function count_watchers(watch)
   return #subscribers(watch)
 end
 
-local function status_for(key)
+--- The mods the game runs, as "name=version" and without the game's own base: so that the app can offer to import them.
+local function active_mods()
+  local list = {}
+  for name, version in pairs(script.active_mods) do
+    if name ~= "base" and name ~= "core" then list[#list + 1] = name .. "=" .. version end
+  end
+  table.sort(list)
+  return list
+end
+
+local function status_for(key, with_mods)
   local s = state()
   local watch = s.watch
   local selected = s.selected[key]
@@ -136,13 +146,15 @@ local function status_for(key)
   if watch then
     message.owner, message.joined, message.viewers = name_of(watch.owner), watch.subs[key] == true, count_watchers(watch)
   end
+  -- said once, when an app asks how things stand: it is long
+  if with_mods then message.mods = active_mods() end
   return message
 end
 
 --- Tells one app (`to`) how things stand, or every app, each with what concerns it.
 local function status(to)
   local s = state()
-  if to then return send(status_for(key_of(to)), to) end
+  if to then return send(status_for(key_of(to), true), to) end
   for _, key in ipairs(sorted_keys(s.viewers)) do send(status_for(key), s.viewers[key]) end
 end
 

@@ -15,6 +15,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createBridge } from './factorio/bridge-plugin.js';
+import { createMods } from './mods/mods-plugin.js';
 import { assetReply } from './factorio/assets-plugin.js';
 import { AssetSet, resolveAssets } from './factorio/assets.js';
 
@@ -77,6 +78,7 @@ export function createAppServer(options: AppServerOptions) {
   const app = path.resolve(options.app);
   const assets = options.assets ?? resolveAssets(path.resolve(options.project ?? path.dirname(app)));
   const bridge = createBridge(options.gamePort);
+  const mods = createMods();
 
   const send = (response: http.ServerResponse, status: number, text = '') => {
     response.statusCode = status;
@@ -102,7 +104,7 @@ export function createAppServer(options: AppServerOptions) {
     response.setHeader('X-Content-Type-Options', 'nosniff');
     response.setHeader('Referrer-Policy', 'no-referrer');
     if (!addressedToThisComputer(request)) return send(response, 403, 'CNSim only answers on this computer.');
-    void bridge.handle(request, response, () => {
+    void bridge.handle(request, response, () => void mods.handle(request, response, () => {
       if (request.method !== 'GET' && request.method !== 'HEAD') return send(response, 405);
       const path_ = request.url ?? '/';
       if (path_.startsWith('/factorio/')) {
@@ -126,7 +128,7 @@ export function createAppServer(options: AppServerOptions) {
         if (path.extname(file)) return send(response, 404, 'Not found.');
         sendFile(request, response, path.join(app, 'index.html'), 'no-cache');
       });
-    });
+    }));
   });
   server.on('close', () => bridge.close());
   return { server, assets };

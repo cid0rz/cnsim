@@ -116,9 +116,12 @@ export interface Terminal {
 export function terminals(e: BaseEntity): Terminal[] {
   if (e.isCombinator) {
     const d = dirVector(e.direction);
+    // 0.62 from the middle for the usual body, two tiles long; a longer or shorter one has them at its ends
+    const f = footprint(e);
+    const reach = (Math.abs(d.x) ? f.w : f.h) / 2 - 0.38;
     return [
-      { kind: 'input', x: e.position.x - d.x * 0.62, y: e.position.y - d.y * 0.62 },
-      { kind: 'output', x: e.position.x + d.x * 0.62, y: e.position.y + d.y * 0.62 }
+      { kind: 'input', x: e.position.x - d.x * reach, y: e.position.y - d.y * reach },
+      { kind: 'output', x: e.position.x + d.x * reach, y: e.position.y + d.y * reach }
     ];
   }
   if (!isWireable(e.name)) return [];

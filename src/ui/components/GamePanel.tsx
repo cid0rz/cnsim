@@ -4,6 +4,8 @@ import { WANTED_MOD, checkMod } from '../../core/version.js';
 
 interface Props {
   bridge: GameBridge;
+  /** Opens the mod importer, with these mods ("name=version") marked as the ones the game runs. */
+  onOpenMods?: (running: string[]) => void;
   /** Id of the selection being watched. */
   watching: number | null;
   tick: number;
@@ -79,7 +81,7 @@ const Rate: React.FC<NonNullable<Props['rate']>> = ({ every, missed, numbered })
   );
 };
 
-export const GamePanel: React.FC<Props> = ({ bridge, watching, tick, rate, pauseOnBreakpoint, setPauseOnBreakpoint, following, onFollow, onCancelFollow, onSendBoard, onLoad, onStop, onJoin, onSpeed, onPause, onResume }) => {
+export const GamePanel: React.FC<Props> = ({ bridge, onOpenMods, watching, tick, rate, pauseOnBreakpoint, setPauseOnBreakpoint, following, onFollow, onCancelFollow, onSendBoard, onLoad, onStop, onJoin, onSpeed, onPause, onResume }) => {
   const { available, paused, canResume, status, capture, gamePort } = bridge;
   // whether the game hears the app: an old mod does not while paused
   const online = bridge.online && (!paused || canResume);
@@ -115,6 +117,14 @@ export const GamePanel: React.FC<Props> = ({ bridge, watching, tick, rate, pause
         {online && status && checkMod(status.mod) === 'newer' && (
           <p className="text-amber-400 leading-relaxed">
             The mod in your game is {status.mod}, newer than the {WANTED_MOD} this app was made for: update the app too.
+          </p>
+        )}
+        {online && status?.mods && status.mods.some((m) => !m.startsWith('cnsim-bridge=')) && onOpenMods && (
+          <p className="text-zinc-400 leading-relaxed">
+            The game runs {status.mods.length - 1} other mod{status.mods.length - 1 === 1 ? '' : 's'}.{' '}
+            <button className="text-amber-300 hover:text-amber-200 underline" onClick={() => onOpenMods(status.mods!)}>
+              Import their entities and signals
+            </button>
           </p>
         )}
         {paused && !canResume && (

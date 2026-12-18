@@ -26,8 +26,8 @@ export class ArithmeticCombinator extends CombinatorBase {
   readonly kind = 'arithmetic' as const;
   public params: ArithmeticParameters;
 
-  constructor(id: number, position: { x: number; y: number }, direction: Direction = 0, params?: Partial<ArithmeticParameters>) {
-    super(id, 'arithmetic-combinator', position, direction);
+  constructor(id: number, position: { x: number; y: number }, direction: Direction = 0, params?: Partial<ArithmeticParameters>, name = 'arithmetic-combinator') {
+    super(id, name, position, direction);
     this.params = { operation: '*', second_constant: 0, ...params } as ArithmeticParameters;
   }
 

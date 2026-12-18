@@ -20,6 +20,7 @@ import { createEntity } from '../entities/factory.js';
 import { CircuitCondition, normalizeComparator } from '../math/conditions.js';
 import { normalizeArithmeticOp } from '../math/int32.js';
 import { SignalID, normalizeSignal } from '../types/signal.js';
+import { ScriptedEntity } from '../mods/scripted.js';
 import { WireColor, connectorColor } from '../graph/connector.js';
 import { isCombinatorName } from '../geometry.js';
 
@@ -253,7 +254,8 @@ export function importBlueprint(bp: BlueprintData): ImportResult {
       entity.commitOutputs();
     } else if (entity instanceof GenericEntity) {
       entity.raw = unmodelledFields(bpe);
-      unsupported.add(bpe.name);
+      // an entity that a plugin runs is not a placeholder
+      if (!(entity instanceof ScriptedEntity)) unsupported.add(bpe.name);
       const eb = enableBehavior(bpe.name);
       if (eb) {
         // 2.0 uses explicit flags; 1.1 used circuit_mode_of_operation (1 = enable/disable, 3 = set filters...)

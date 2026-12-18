@@ -137,6 +137,7 @@ request(3, { t = "hello" })
 local to2, to3 = took(2), took(3)
 check(#to2 == 1 and first(to2, "status") and to2[1].joined == nil, "an app that says hello is answered by its own game, once")
 check(#to3 == 1, "so is the second one")
+check(to2[1].mods and #to2[1].mods == 1 and to2[1].mods[1] == "cnsim-bridge=test", "the answer to hello lists the mods the game runs, without its own base")
 
 -- one player watches: only their app gets frames
 hello_all()

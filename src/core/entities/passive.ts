@@ -1,4 +1,5 @@
 import { BaseEntity, Direction, StatusAspect, StatusValue } from './base-entity.js';
+import { ConnectorDef, WireConnectorId } from '../graph/connector.js';
 import { catalogEntry, controlsFor, enableBehavior } from '../entity-catalog.js';
 import { SimulationContext } from './base-entity.js';
 import { SignalID, SignalMap, createSignalMap, addKey, addSignals, signalKey, getSignal } from '../types/signal.js';
@@ -21,8 +22,8 @@ export class PowerPole extends BaseEntity {
  */
 export class Radar extends BaseEntity {
   readonly kind = 'radar' as const;
-  constructor(id: number, position: { x: number; y: number }, direction: Direction = 0) {
-    super(id, 'radar', position, direction);
+  constructor(id: number, position: { x: number; y: number }, direction: Direction = 0, name = 'radar') {
+    super(id, name, position, direction);
   }
   public summary(): string {
     return 'wireless';
@@ -58,12 +59,42 @@ export class GenericEntity extends BaseEntity {
   /** Current value of each active control, by field. */
   public controlValues: Record<string, number> = {};
 
+  /**
+   * Built like a combinator: an input side and an output side, each with a red and a green pin. Set
+   * for entities of mods whose prototype is a combinator and that a plugin or placeholder stands for.
+   */
+  public combinatorLike = false;
+
   constructor(id: number, name: string, position: { x: number; y: number }, direction: Direction = 0) {
     super(id, name, position, direction);
     this.useCondition = !!enableBehavior(name)?.onByDefault;
   }
   get rotatable(): boolean {
-    return !!catalogEntry(this.name)?.rotatable;
+    return this.combinatorLike || !!catalogEntry(this.name)?.rotatable;
+  }
+  get isCombinator(): boolean {
+    return this.combinatorLike;
+  }
+  public getConnectors(): ConnectorDef[] {
+    if (!this.combinatorLike) return super.getConnectors();
+    return [
+      { connectorId: WireConnectorId.CombinatorInputRed, color: 'red', terminal: 'input', label: 'Input red' },
+      { connectorId: WireConnectorId.CombinatorInputGreen, color: 'green', terminal: 'input', label: 'Input green' },
+      { connectorId: WireConnectorId.CombinatorOutputRed, color: 'red', terminal: 'output', label: 'Output red' },
+      { connectorId: WireConnectorId.CombinatorOutputGreen, color: 'green', terminal: 'output', label: 'Output green' }
+    ];
+  }
+  public inputConnectorIds(): { red: number; green: number } {
+    return this.combinatorLike ? { red: WireConnectorId.CombinatorInputRed, green: WireConnectorId.CombinatorInputGreen } : super.inputConnectorIds();
+  }
+  /** Puts signals on the entity's output wires: both of a combinator's, or the single pair of anything else. */
+  protected writeOutputs(signals: SignalMap): void {
+    if (!this.combinatorLike) return this.writeSource(signals);
+    const sel = this.outputNetworks ?? { red: true, green: true };
+    this.activeOutputs = new Map([
+      [WireConnectorId.CombinatorOutputRed, sel.red ? signals : {}],
+      [WireConnectorId.CombinatorOutputGreen, sel.green ? signals : {}]
+    ]);
   }
   get isStaticSource(): boolean {
     return this.readings.length > 0 || this.driven;
@@ -77,7 +108,7 @@ export class GenericEntity extends BaseEntity {
   }
 
   public commitOutputs(): void {
-    this.writeSource(this.getEmittedSignals());
+    this.writeOutputs(this.getEmittedSignals());
   }
 
   public updateSink(ctx: SimulationContext): void {

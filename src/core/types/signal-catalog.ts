@@ -7,6 +7,8 @@ export interface SignalCatalogEntry {
   category: 'wildcard' | 'virtual' | 'item' | 'fluid' | 'space-location' | 'quality' | 'asteroid-chunk';
   colorHex: string;
   iconText: string;
+  /** The mod it comes from, when it was imported from one. */
+  mod?: string;
 }
 
 const v = (name: string, label: string, colorHex: string, iconText: string): SignalCatalogEntry => ({
@@ -161,6 +163,27 @@ export const SIGNAL_CATALOG: SignalCatalogEntry[] = [
 ];
 
 const BY_KEY = new Map(SIGNAL_CATALOG.map((e) => [signalKey(e.id), e]));
+
+/** Adds signals, items and fluids from a mod to what can be picked. */
+export function registerSignalEntries(entries: SignalCatalogEntry[]): void {
+  for (const e of entries) {
+    const key = signalKey(e.id);
+    const old = BY_KEY.get(key);
+    if (old) SIGNAL_CATALOG.splice(SIGNAL_CATALOG.indexOf(old), 1);
+    SIGNAL_CATALOG.push(e);
+    BY_KEY.set(key, e);
+  }
+}
+
+/** Takes away the signals of one mod. */
+export function unregisterSignalEntries(mod: string): void {
+  for (let i = SIGNAL_CATALOG.length - 1; i >= 0; i--) {
+    if (SIGNAL_CATALOG[i].mod === mod) {
+      BY_KEY.delete(signalKey(SIGNAL_CATALOG[i].id));
+      SIGNAL_CATALOG.splice(i, 1);
+    }
+  }
+}
 
 export function findSignalCatalogEntry(id?: SignalID): SignalCatalogEntry | undefined {
   if (!id) return undefined;

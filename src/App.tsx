@@ -20,6 +20,7 @@ import { BlueprintModal } from './ui/components/BlueprintModal.js';
 import { BlueprintWorkbench } from './ui/components/workbench/BlueprintWorkbench.js';
 import { VersionBadge } from './ui/components/VersionBadge.js';
 import { LibraryModal } from './ui/components/LibraryModal.js';
+import { ModWizard } from './ui/components/ModWizard.js';
 import { addToLibrary, replaceInLibrary } from './core/blueprint/library.js';
 import { MinigamePanel } from './ui/components/MinigamePanel.js';
 import { GamePanel } from './ui/components/GamePanel.js';
@@ -54,7 +55,7 @@ import { downloadText } from './ui/download.js';
 import { SignalID, signalKey } from './core/types/signal.js';
 import { Direction } from './core/entities/base-entity.js';
 import {
-  Play, Pause, StepForward, StepBack, RotateCcw, Package, MousePointer2, Undo2, Redo2, Eye, EyeOff, HelpCircle, Trash2, FastForward, Spline, PanelRightClose, PanelRightOpen, Save, BookOpen, Calculator, Timer
+  Play, Pause, StepForward, StepBack, RotateCcw, Package, MousePointer2, Undo2, Redo2, Eye, EyeOff, HelpCircle, Trash2, FastForward, Spline, PanelRightClose, PanelRightOpen, Save, BookOpen, Calculator, Timer, Blocks
 } from 'lucide-react';
 import { stopwatch, StopwatchResult } from './core/stopwatch.js';
 import { isSolutionText, readSolution } from './core/solution-file.js';
@@ -217,6 +218,9 @@ export const App: React.FC = () => {
   const [bpOpen, setBpOpen] = useState<null | 'import' | 'export' | 'examples'>(null);
   const [workbenchOpen, setWorkbenchOpen] = useState(false);
   const [libraryOpen, setLibraryOpen] = useState(false);
+  const [modsOpen, setModsOpen] = useState(false);
+  /** The mods the game runs, when the importer was opened from the Game tab. */
+  const [modsRunning, setModsRunning] = useState<string[]>([]);
   /** A library entry to open in the workbench. */
   const [workbenchRequest, setWorkbenchRequest] = useState<{ text: string; seq: number; libraryId?: string }>();
   const [toast, setToast] = useState<{ text: string; kind: 'info' | 'warn' | 'bp' } | null>(null);
@@ -1142,7 +1146,7 @@ export const App: React.FC = () => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 's') {
         e.preventDefault(); // not the browser's "save page"
-        if (editingId !== null || bpOpen || boardsOpen || workbenchOpen || libraryOpen || challengeEditor) return;
+        if (editingId !== null || bpOpen || boardsOpen || workbenchOpen || libraryOpen || modsOpen || challengeEditor) return;
         const known = boardName !== undefined && listSaves(store).some((s) => s.name === boardName);
         const problem = known ? saveBoard(boardName) : undefined;
         if (!known) setBoardsOpen(true);
@@ -1151,7 +1155,7 @@ export const App: React.FC = () => {
       }
       const t = e.target as HTMLElement;
       if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
-      if (editingId !== null || bpOpen || boardsOpen || workbenchOpen || libraryOpen || challengeEditor) return;
+      if (editingId !== null || bpOpen || boardsOpen || workbenchOpen || libraryOpen || modsOpen || challengeEditor) return;
       const k = e.key;
       if ((e.ctrlKey || e.metaKey) && k.toLowerCase() === 'z') {
         e.preventDefault();
@@ -1237,7 +1241,7 @@ export const App: React.FC = () => {
     const up = (e: KeyboardEvent) => {
       if (e.key !== 'Alt' || !altAlone.current) return;
       altAlone.current = false;
-      if (editingId !== null || bpOpen || boardsOpen || workbenchOpen || libraryOpen || challengeEditor) return;
+      if (editingId !== null || bpOpen || boardsOpen || workbenchOpen || libraryOpen || modsOpen || challengeEditor) return;
       e.preventDefault(); // not the browser's menu
       setAltMode((a) => !a);
     };
@@ -1259,7 +1263,7 @@ export const App: React.FC = () => {
     const onPaste = (e: ClipboardEvent) => {
       const t = e.target as HTMLElement;
       if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
-      if (editingId !== null || bpOpen || boardsOpen || workbenchOpen || libraryOpen || challengeEditor) return;
+      if (editingId !== null || bpOpen || boardsOpen || workbenchOpen || libraryOpen || modsOpen || challengeEditor) return;
       const text = e.clipboardData?.getData('text') ?? '';
       let fromText: Clip | null = null;
       try {
@@ -1371,6 +1375,16 @@ export const App: React.FC = () => {
           <BookOpen className="w-3.5 h-3.5 text-amber-400 shrink-0" /> <span className="hidden xl:inline">Library</span>
         </button>
         <button
+          onClick={() => {
+            setModsRunning(bridge.status?.mods ?? []);
+            setModsOpen(true);
+          }}
+          title="Mods: import the entities, signals and recipes of the mods you have installed"
+          className="flex items-center gap-1.5 px-3 py-1.5 rounded text-xs bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 shrink-0"
+        >
+          <Blocks className="w-3.5 h-3.5 text-amber-400 shrink-0" /> <span className="hidden xl:inline">Mods</span>
+        </button>
+        <button
           onClick={() => setWorkbenchOpen(true)}
           title="Blueprint workbench: what a blueprint takes to build, and orders for it"
           className="flex items-center gap-1.5 px-3 py-1.5 rounded text-xs bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 shrink-0"
@@ -1453,7 +1467,7 @@ export const App: React.FC = () => {
         <main className="flex-1 flex flex-col min-w-0">
           <div className="flex-1 relative min-h-0">
             <CircuitCanvas
-              keyPan={!(editingId !== null || bpOpen || boardsOpen || workbenchOpen || libraryOpen || challengeEditor || helpOpen)}
+              keyPan={!(editingId !== null || bpOpen || boardsOpen || workbenchOpen || libraryOpen || modsOpen || challengeEditor || helpOpen)}
               world={world}
               tool={tool}
               placeDirection={placeDir}
@@ -1610,6 +1624,10 @@ export const App: React.FC = () => {
           <div className="flex-1 overflow-y-auto">
             {sideTab === 'game' ? (
               <GamePanel
+                onOpenMods={(running) => {
+                  setModsRunning(running);
+                  setModsOpen(true);
+                }}
                 bridge={bridge}
                 watching={watching}
                 rate={watching === null || !liveRef.current.started ? undefined : { every: liveRef.current.stream.every, missed: liveRef.current.stream.missed, numbered: liveRef.current.numbered }}
@@ -1812,6 +1830,7 @@ export const App: React.FC = () => {
           }}
         />
       )}
+      {modsOpen && <ModWizard store={store} running={modsRunning} onClose={() => setModsOpen(false)} onChanged={rerender} />}
       {libraryOpen && (
         <LibraryModal
           store={store}

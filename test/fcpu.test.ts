@@ -1,0 +1,257 @@
+import { describe, expect, it } from 'vitest';
+import { FcpuCore, Wires } from '../src/plugins/fcpu/core.js';
+import { parseOperand, parseProgram, tokenize } from '../src/plugins/fcpu/program.js';
+import { FcpuEntity } from '../src/plugins/fcpu/entity.js';
+import '../src/plugins/index.js';
+import { applyPack, removePack } from '../src/core/mods/registry.js';
+import { readPack } from '../src/core/mods/pack.js';
+import { createEntity } from '../src/core/entities/factory.js';
+import { SimulationWorld } from '../src/core/engine/simulation-world.js';
+import { ConstantCombinator } from '../src/core/entities/constant-combinator.js';
+import { ArithmeticCombinator } from '../src/core/entities/arithmetic-combinator.js';
+import { signalKey } from '../src/core/types/signal.js';
+
+const wires = (red: Record<string, number> = {}, green: Record<string, number> = {}): Wires => ({ red, green });
+const copper = { type: 'item' as const, name: 'copper-ore' };
+const iron = { type: 'item' as const, name: 'iron-plate' };
+const A = { type: 'virtual' as const, name: 'signal-A' };
+
+/** A processor with a program, run for some ticks; `on` gives the wires at each tick. */
+function run(text: string, ticks: number, on: (tick: number) => Wires = () => wires()) {
+  const cpu = new FcpuCore(() => 0.5);
+  const errors = cpu.load(text);
+  const outputs = [];
+  for (let t = 1; t <= ticks; t++) outputs.push(cpu.tick(on(t), t));
+  return { cpu, errors, outputs };
+}
+
+describe('reading fCPU programs', () => {
+  it('splits words, dropping comments, and keeps quoted text whole', () => {
+    expect(tokenize('mov r1 5 ; set it')).toEqual(['mov', 'r1', '5']);
+    expect(tokenize('  beq r1 \'science pack\' :yes # comment')).toEqual(['beq', 'r1', "'science pack'", ':yes']);
+    expect(tokenize('; only a comment')).toEqual([]);
+  });
+
+  it('knows every kind of operand', () => {
+    expect(parseOperand('-3.5')).toEqual({ k: 'num', v: -3.5 });
+    expect(parseOperand('123[item=copper-ore]')).toEqual({ k: 'sig', sig: copper, v: 123 });
+    expect(parseOperand('[virtual-signal=signal-A]')).toEqual({ k: 'sig', sig: A, v: undefined });
+    expect(parseOperand('[item=iron-plate,quality=rare]')).toMatchObject({ k: 'sig', sig: { name: 'iron-plate', quality: 'rare' } });
+    expect(parseOperand('r@5')).toEqual({ k: 'reg', n: 5, ind: true });
+    expect(parseOperand('REG3')).toEqual({ k: 'reg', n: 3, ind: false });
+    expect(parseOperand('v2')).toEqual({ k: 'var', n: 2, ind: false });
+    expect(parseOperand('out12')).toEqual({ k: 'out', n: 12, ind: false });
+    expect(parseOperand('red@3')).toEqual({ k: 'wire', color: 'red', n: 3, ind: true });
+    expect(parseOperand('green')).toEqual({ k: 'wire', color: 'green', n: undefined, ind: false });
+    expect(parseOperand('ipt')).toEqual({ k: 'ro', name: 'ipt' });
+    expect(parseOperand('m2[44]')).toMatchObject({ k: 'mem', n: 2, cell: 44 });
+    expect(parseOperand(':loop')).toEqual({ k: 'label', name: 'loop' });
+    expect(() => parseOperand('banana')).toThrow(/not a value/);
+  });
+
+  it('keeps every line numbered, and says what is wrong where', () => {
+    const p = parseProgram('; start\n\n:loop\ninc r1\njmp :loopp\nmov r1 banana\n:loop\n');
+    // the line with a mistake is kept, as a blank one, so the numbers do not move
+    expect(p.lines.map((l) => l.type)).toEqual(['nop', 'nop', 'label', 'op', 'op', 'nop', 'label', 'nop']);
+    expect(p.errors.get(5)).toMatch(/no label :loopp/);
+    expect(p.errors.get(6)).toMatch(/not a value/);
+    expect(p.errors.get(7)).toMatch(/already on line 3/);
+    expect(parseProgram('mov r1 1\n'.repeat(300)).errors.size).toBeGreaterThan(0);
+  });
+});
+
+describe('the processor', () => {
+  it('runs one instruction a tick, from the first line that is one', () => {
+    const { cpu } = run('; setup\n:start\nmov r1 7\nmov r2 r1\nadd r2 3', 2);
+    expect(cpu.regs[1].count).toBe(7);
+    expect(cpu.regs[2].count).toBe(7);
+    run('', 1);
+    const more = run('mov r1 7\nmov r2 r1\nadd r2 3', 3);
+    expect(more.cpu.regs[2].count).toBe(10);
+  });
+
+  it('counts with a loop and a test: the readme\'s example', () => {
+    const text = 'clr\n:counter\ninc r1\ntlt r1 10\njmp :counter\n; r1 is 10 now\nhlt';
+    const { cpu } = run(text, 100);
+    expect(cpu.regs[1].count).toBe(10);
+    // with a branch instead of a test and a jump
+    expect(run('clr\n:counter\ninc r1\nblt r1 10 :counter\nhlt', 100).cpu.regs[1].count).toBe(10);
+  });
+
+  it('keeps signals in registers, with their type, and puts outputs on the wires a tick later', () => {
+    const { outputs, cpu } = run('mov out1 123[item=copper-ore]\nmov r1 40[item=iron-plate]\nmov out2 r1\nadd out2 2\nmov r3 9[virtual-signal=signal-A]\nmov out3 r3', 6);
+    expect(outputs[0]).toEqual({ [signalKey(copper)]: 123 });
+    expect(outputs[3]).toEqual({ [signalKey(copper)]: 123, [signalKey(iron)]: 42 });
+    expect(outputs[5]).toEqual({ [signalKey(copper)]: 123, [signalKey(iron)]: 42, [signalKey(A)]: 9 });
+    // a program that ends goes round again; outputs stay as they were left
+    expect(cpu.out.size).toBe(3);
+  });
+
+  it('indexes registers through other registers', () => {
+    const { cpu } = run('mov r1 10[item=iron-plate]\nmov r2 20[item=copper-plate]\nmov r3 300[item=steel-plate]\nmov r5 2\nmov r6 r@5\nmov r5 3\nmov r7 r@5', 9);
+    expect(cpu.regs[6]).toEqual({ type: { type: 'item', name: 'copper-plate' }, count: 20 });
+    expect(cpu.regs[7].count).toBe(300);
+  });
+
+  it('does arithmetic, bits and digits as the mnemonics say', () => {
+    const { cpu } = run('mov r1 17\nmod r2 r1 5\nsub r3 r1 20\ndiv r4 r1 2\nfloor r4\nmul r5 3 4\npow r6 2 10\nband r7 12 10\nbor r8 12 10\nbxor r9 12 10\nbsl r10 1 4\nbsr r11 -16 2\nmov r12 4821\ndig r12 2\nmov r13 4821\ndis r13 1 9\nsubi r1 100\nbnot r15 0\nmov r16 7\nmov r17 -7\nmod r16 3\nmod r17 3\nhlt', 40);
+    const r = (n: number) => cpu.regs[n].count;
+    expect([r(1), r(2), r(3), r(4), r(5), r(6), r(7), r(8), r(9), r(10), r(11), r(12), r(13), r(15)]).toEqual([83, 2, -3, 8, 12, 1024, 8, 14, 6, 16, -4, 8, 4891, -1]);
+    // a remainder takes the sign of what divides, as Lua's does
+    expect([r(16), r(17)]).toEqual([1, 2]);
+  });
+
+  it('tests skip the next instruction when they fail', () => {
+    const { cpu } = run('mov r1 5\nteq r1 6\nmov r2 1\ntne r1 6\nmov r3 1\ntge r1 5\nmov r4 1\ntgt r1 5\nmov r5 1', 12);
+    expect([2, 3, 4, 5].map((n) => cpu.regs[n].count)).toEqual([0, 1, 1, 0]);
+  });
+
+  it('calls procedures with a stack: the readme\'s recursive Fibonacci', () => {
+    const text = 'mov r1 6\ncall :fib\nhlt\n\n; r1 = fib(r1)\n:fib\n  ble r1 1 :fib_base\n  push r1\n    dec r1\n    call :fib\n    mov r2 r1\n  pop r1\n  push r2\n    sub r1 2\n    call :fib\n  pop r2\n  add r1 r2\n:fib_base\nret';
+    const { cpu } = run(text, 2000);
+    expect(cpu.error).toBeUndefined();
+    expect(cpu.status).toBe('halted');
+    expect(cpu.regs[1].count).toBe(8);
+    expect(cpu.sp).toBe(4096);
+  });
+
+  it('keeps local variables in a frame', () => {
+    const { cpu } = run('call :f\nhlt\n:f\nenter 3\n  mov var1 1\n  mov var2 2\n  mov var3 3\n  mov r4 v1\n  mov r5 v2\n  mov r6 v3\nleave\nret', 30);
+    expect([4, 5, 6].map((n) => cpu.regs[n].count)).toEqual([1, 2, 3]);
+    expect(cpu.sp).toBe(4096);
+  });
+
+  it('reads the input wires: by type, by position, and by counting', () => {
+    const on = () => wires({ [signalKey(iron)]: 30, [signalKey(copper)]: 5 }, { [signalKey(iron)]: 7 });
+    const { cpu } = run('fir r1 [item=iron-plate]\nfig r2 [item=iron-plate]\nfid r3 input [item=iron-plate]\nmov r4 cnr\nmov r5 cng\nfid r6 red [item=coal]', 8, on);
+    expect([1, 2, 3, 4, 5, 6].map((n) => cpu.regs[n].count)).toEqual([30, 7, 37, 2, 1, 0]);
+    expect(cpu.regs[1].type).toEqual(iron);
+    // enumerating the red wire into registers, as the FAQ's first example does
+    const e = run('mov r1 red1\nmov r2 red2', 3, on);
+    expect(e.cpu.regs[1].count + e.cpu.regs[2].count).toBe(35);
+  });
+
+  it('waits for a signal and goes on in the same tick', () => {
+    const on = (t: number) => (t >= 5 ? wires({ [signalKey(iron)]: 9 }) : wires());
+    const { cpu, outputs } = run('bti [item=iron-plate]\nmov out1 1[item=copper-ore]', 8, on);
+    // it held on the first instruction until the plates came (tick 5), then set the output in that tick
+    expect(outputs[3]).toEqual({});
+    expect(outputs[4]).toEqual({ [signalKey(copper)]: 1 });
+    expect(cpu.clock).toBeGreaterThanOrEqual(5);
+  });
+
+  it('sleeps for the ticks asked', () => {
+    const { outputs } = run('slp 5\nmov out1 1[item=copper-ore]', 12);
+    const at = outputs.findIndex((o) => Object.keys(o).length > 0);
+    expect(at).toBeGreaterThanOrEqual(5);
+    expect(at).toBeLessThanOrEqual(6);
+  });
+
+  it('is controlled by signals on its wires: halt, run, step, jump', () => {
+    const text = 'inc r1\njmp 1';
+    const cpu = new FcpuCore();
+    cpu.load(text);
+    for (let t = 1; t <= 4; t++) cpu.tick(wires(), t);
+    expect(cpu.regs[1].count).toBe(2);
+    const halt = { [signalKey({ type: 'virtual', name: 'signal-fcpu-halt' })]: 1 };
+    cpu.tick(wires(halt), 5);
+    expect(cpu.status).toBe('halted');
+    const before = cpu.regs[1].count;
+    cpu.tick(wires(), 6);
+    expect(cpu.regs[1].count).toBe(before);
+    cpu.tick(wires({ [signalKey({ type: 'virtual', name: 'signal-fcpu-step' })]: 1 }), 7);
+    expect(cpu.regs[1].count).toBe(before + 1);
+    expect(cpu.status).toBe('halted');
+    cpu.tick(wires({ [signalKey({ type: 'virtual', name: 'signal-fcpu-run' })]: 1 }), 8);
+    expect(cpu.status).toBe('running');
+    cpu.tick(wires({ [signalKey({ type: 'virtual', name: 'signal-fcpu-jump' })]: 2 }), 9);
+    expect(cpu.ip).toBeGreaterThanOrEqual(1);
+  });
+
+  it('stops with the line number on the output when something is wrong', () => {
+    const e = run('mov r1 1\ndiv r2 r1 0\nmov out1 r2\nmov r3 5', 4);
+    // 1 / 0 is infinite, and an output cannot be
+    expect(e.cpu.status).toBe('halted');
+    expect(e.cpu.error).toMatchObject({ line: 3 });
+    expect(e.outputs[3][signalKey({ type: 'virtual', name: 'signal-fcpu-error' })]).toBe(3);
+    const bad = run('mov r1 1\nfrobnicate r1', 3);
+    expect(bad.errors.get(2)).toMatch(/not an instruction/);
+    expect(bad.cpu.error).toMatchObject({ line: 2 });
+    expect(bad.cpu.error!.message).toMatch(/not an instruction/);
+    expect(run('xmov mem1 red', 2).cpu.error!.message).toMatch(/vector instruction/);
+    // a mistake in the text stops it before anything runs, at the line
+    expect(run('mov r1 1\nmov r1 banana', 3).cpu.error).toMatchObject({ line: 2 });
+  });
+
+  it('goes back to a tick and runs the same again', () => {
+    const cpu = new FcpuCore();
+    cpu.load('inc r1\ninc r2\nmov out1 r1\nssv out1 5\nsst out1 [item=iron-plate]\npush r1\nmov out2 r2');
+    for (let t = 1; t <= 3; t++) cpu.tick(wires(), t);
+    const snapshot = cpu.snapshot();
+    const a = [cpu.tick(wires(), 4), cpu.tick(wires(), 5), cpu.tick(wires(), 6)];
+    cpu.restore(snapshot);
+    const b = [cpu.tick(wires(), 4), cpu.tick(wires(), 5), cpu.tick(wires(), 6)];
+    expect(b).toEqual(a);
+  });
+});
+
+describe('the fCPU on a board', () => {
+  const pack = readPack({
+    format: 1,
+    mod: { name: 'fcpu', version: '0.4.65', title: 'fCPU' },
+    entities: [{ name: 'fcpu', label: 'Programmable combinator', type: 'arithmetic-combinator', w: 2, h: 2, category: 'logic', sim: 'arithmetic', wired: true, rotatable: true, scripted: true }]
+  });
+
+  it('is run by the plugin once its mod is imported, and wired like a combinator', () => {
+    applyPack(pack);
+    const cpu = createEntity('fcpu', 2, { x: 5, y: 5 }, 4);
+    expect(cpu).toBeInstanceOf(FcpuEntity);
+    (cpu as FcpuEntity).setProgram('mov r1 red1\nmul r1 2\nmov out1 r1');
+    const w = new SimulationWorld();
+    w.addEntity(new ConstantCombinator(1, { x: 0, y: 5 }, 4, [{ enabled: true, filters: [{ signal: copper, count: 21 }] }]));
+    w.addEntity(cpu);
+    w.addEntity(new ArithmeticCombinator(3, { x: 10, y: 5 }, 4, { first_signal: copper, operation: '+', second_constant: 0, output_signal: A }));
+    w.addWire(1, 1, 2, 1, 'red');
+    w.addWire(2, 3, 3, 1, 'red');
+    for (let i = 0; i < 8; i++) w.step();
+    // the processor reads, doubles and sets the output; the combinator after it carries it a tick on
+    expect(w.getEntity(3)!.getActiveOutputSignals(3)[signalKey(A)]).toBe(42);
+    removePack('fcpu');
+  });
+
+  it('keeps its program in the blueprint, and gets it back', () => {
+    applyPack(pack);
+    const w = new SimulationWorld();
+    const cpu = createEntity('fcpu', 1, { x: 3, y: 3 }, 4) as FcpuEntity;
+    cpu.setProgram(':loop\ninc r1\njmp :loop');
+    w.addEntity(cpu);
+    const text = w.exportBlueprint('with a program');
+    const back = new SimulationWorld();
+    const warnings = back.loadBlueprint(text);
+    const again = back.getEntity(1) as FcpuEntity;
+    expect(again).toBeInstanceOf(FcpuEntity);
+    expect(again.programText).toBe(':loop\ninc r1\njmp :loop');
+    // a plugin runs it: it is not listed as a placeholder
+    expect(warnings.join(' ')).not.toMatch(/fcpu/);
+    for (let i = 0; i < 5; i++) back.step();
+    expect(again.debug().registers[0]).toMatchObject({ name: 'r1' });
+    removePack('fcpu');
+  });
+
+  it('goes back in time with the rest of the board', () => {
+    applyPack(pack);
+    const w = new SimulationWorld();
+    const cpu = createEntity('fcpu', 1, { x: 3, y: 3 }, 4) as FcpuEntity;
+    cpu.setProgram('inc r1\njmp 1');
+    w.addEntity(cpu);
+    for (let i = 0; i < 6; i++) w.step();
+    const at6 = cpu.debug().registers[0].text;
+    for (let i = 0; i < 4; i++) w.step();
+    w.stepBackward();
+    w.stepBackward();
+    w.stepBackward();
+    w.stepBackward();
+    expect(cpu.debug().registers[0].text).toBe(at6);
+    removePack('fcpu');
+  });
+});

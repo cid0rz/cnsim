@@ -1,3 +1,4 @@
+import { ProgramEditor, isProgrammable } from './ProgramPanel.js';
 import React, { useEffect, useReducer, useRef, useState } from 'react';
 import { DescriptionFields } from './DescriptionFields.js';
 import { GenericEntity } from '../../core/entities/passive.js';
@@ -112,7 +113,8 @@ export const EntityConfigModal: React.FC<Props> = ({ world, entity, onClose, onU
           {entity instanceof StorageChest && <ChestConfig chest={entity} edit={edit} />}
           {entity instanceof DisplayPanel && <DisplayConfig d={entity} edit={edit} />}
           {ROLLING_STOCK.has(entity.name) && <ScheduleEditor world={world} car={entity.id} edit={edit} />}
-          {entity instanceof GenericEntity && !ROLLING_STOCK.has(entity.name) && <GenericConfig e={entity} edit={edit} />}
+          {isProgrammable(entity) && <ProgramEditor entity={entity} edit={edit} />}
+          {entity instanceof GenericEntity && !ROLLING_STOCK.has(entity.name) && !isProgrammable(entity) && <GenericConfig e={entity} edit={edit} />}
           {!ROLLING_STOCK.has(entity.name) && <WireSelectionConfig e={entity} edit={edit} />}
           {['pole', 'radar'].includes(entity.kind) && (
             <p className="text-zinc-400">

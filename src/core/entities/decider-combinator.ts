@@ -57,8 +57,8 @@ export class DeciderCombinator extends CombinatorBase {
   readonly kind = 'decider' as const;
   public params: DeciderParameters;
 
-  constructor(id: number, position: { x: number; y: number }, direction: Direction = 0, params?: DeciderParameters) {
-    super(id, 'decider-combinator', position, direction);
+  constructor(id: number, position: { x: number; y: number }, direction: Direction = 0, params?: DeciderParameters, name = 'decider-combinator') {
+    super(id, name, position, direction);
     this.params = params ?? {
       conditions: [{ first_signal: undefined, comparator: '>', constant: 0 }],
       outputs: [{ signal: undefined, copy_count_from_input: false, constant: 1 }]

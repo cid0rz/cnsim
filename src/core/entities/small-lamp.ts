@@ -40,8 +40,8 @@ export class SmallLamp extends BaseEntity {
   /** Whether any wire is attached (set by the world each tick). */
   public connected = false;
 
-  constructor(id: number, position: { x: number; y: number }, direction: Direction = 0, condition?: CircuitCondition) {
-    super(id, 'small-lamp', position, direction);
+  constructor(id: number, position: { x: number; y: number }, direction: Direction = 0, condition?: CircuitCondition, name = 'small-lamp') {
+    super(id, name, position, direction);
     this.condition = condition ?? { first_signal: undefined, comparator: '>', constant: 0 };
   }
 

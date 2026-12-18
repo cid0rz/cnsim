@@ -1,3 +1,4 @@
+import { modEntityFactory } from '../mods/registry.js';
 import { BaseEntity, Direction } from './base-entity.js';
 import { ConstantCombinator } from './constant-combinator.js';
 import { ArithmeticCombinator } from './arithmetic-combinator.js';
@@ -29,6 +30,9 @@ export const PALETTE: PaletteEntry[] = [
 ];
 
 export function createEntity(name: string, id: number, position: { x: number; y: number }, direction: Direction = 0): BaseEntity {
+  // an entity of an imported mod
+  const fromMod = modEntityFactory(name);
+  if (fromMod) return fromMod(id, position, direction);
   switch (name) {
     case 'constant-combinator':
       return new ConstantCombinator(id, position, direction);

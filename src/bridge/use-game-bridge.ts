@@ -57,7 +57,8 @@ export function useGameBridge(enabled: boolean, handlers: BridgeHandlers): GameB
       if (m.t === 'status') {
         // older mods only answer while running
         setPaused(m.paused ?? false);
-        setStatus(m);
+        // the list of mods comes once, with the answer to hello: it is kept while the others come
+        setStatus((old) => ({ ...m, mods: m.mods ?? old?.mods }));
       } else if (m.t === 'frame') {
         setPaused(m.paused);
         latest.current.onFrame(m);

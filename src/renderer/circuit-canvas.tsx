@@ -2087,6 +2087,8 @@ const HoverTip: React.FC<{ hover: NonNullable<Hover>; world: SimulationWorld; x:
 };
 
 export function prettyName(e: BaseEntity): string {
-  const n = e.name.replace(/-/g, ' ');
+  // an entity of an imported mod has the name its mod gives it
+  const own = catalogEntry(e.name);
+  const n = own?.mod ? own.label : e.name.replace(/-/g, ' ');
   return `${n.charAt(0).toUpperCase()}${n.slice(1)} #${e.id}`;
 }

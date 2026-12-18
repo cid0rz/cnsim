@@ -54,8 +54,8 @@ export class SelectorCombinator extends CombinatorBase {
   private lastRandomTick = -Infinity;
   private randomKey: string | undefined;
 
-  constructor(id: number, position: { x: number; y: number }, direction: Direction = 0, params?: Partial<SelectorParameters>) {
-    super(id, 'selector-combinator', position, direction);
+  constructor(id: number, position: { x: number; y: number }, direction: Direction = 0, params?: Partial<SelectorParameters>, name = 'selector-combinator') {
+    super(id, name, position, direction);
     this.params = { operation: 'select', select_max: true, index_constant: 0, ...params };
   }
 

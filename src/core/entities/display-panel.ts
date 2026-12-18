@@ -27,8 +27,8 @@ export class DisplayPanel extends BaseEntity {
   /** Which message is shown, counted from 1; 0 for none of them. */
   public shownMessage = 0;
 
-  constructor(id: number, position: { x: number; y: number }, direction: Direction = 0, messages?: DisplayMessage[]) {
-    super(id, 'display-panel', position, direction);
+  constructor(id: number, position: { x: number; y: number }, direction: Direction = 0, messages?: DisplayMessage[], name = 'display-panel') {
+    super(id, name, position, direction);
     if (messages) this.messages = messages;
   }
 

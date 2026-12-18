@@ -25,6 +25,8 @@ export interface CatalogEntry {
   simulated?: boolean;
   /** Recognised on import but not offered in the palette. */
   hidden?: boolean;
+  /** The mod this entity comes from, when it was imported from one. */
+  mod?: string;
 }
 
 const E = (
@@ -177,6 +179,26 @@ const BY_NAME = new Map(ENTITY_CATALOG.map((e) => [e.name, e]));
 
 export function catalogEntry(name: string): CatalogEntry | undefined {
   return BY_NAME.get(name);
+}
+
+/** Adds entities, from a mod, to what the board knows; an entity of the same name is replaced. */
+export function registerCatalogEntries(entries: CatalogEntry[]): void {
+  for (const e of entries) {
+    const at = ENTITY_CATALOG.findIndex((x) => x.name === e.name);
+    if (at >= 0) ENTITY_CATALOG.splice(at, 1);
+    ENTITY_CATALOG.push(e);
+    BY_NAME.set(e.name, e);
+  }
+}
+
+/** Takes away the entities of one mod. */
+export function unregisterCatalogEntries(mod: string): void {
+  for (let i = ENTITY_CATALOG.length - 1; i >= 0; i--) {
+    if (ENTITY_CATALOG[i].mod === mod) {
+      BY_NAME.delete(ENTITY_CATALOG[i].name);
+      ENTITY_CATALOG.splice(i, 1);
+    }
+  }
 }
 
 /** Entities that can be attached to wires. Unknown (modded) entities are assumed wireable. */

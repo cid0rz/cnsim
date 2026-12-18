@@ -24,8 +24,8 @@ export class ConstantCombinator extends BaseEntity {
   public enabled = true;
   public sections: ConstantSection[];
 
-  constructor(id: number, position: { x: number; y: number }, direction: Direction = 0, sections?: ConstantSection[]) {
-    super(id, 'constant-combinator', position, direction);
+  constructor(id: number, position: { x: number; y: number }, direction: Direction = 0, sections?: ConstantSection[], name = 'constant-combinator') {
+    super(id, name, position, direction);
     this.sections = sections && sections.length > 0 ? sections : [{ enabled: true, filters: [] }];
     this.commitOutputs();
   }
