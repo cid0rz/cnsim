@@ -300,7 +300,8 @@ export function importBlueprint(bp: BlueprintData): ImportResult {
   // 1.1 connections
   for (const bpe of bp.entities ?? []) {
     if (!bpe.connections) continue;
-    const isComb = (n: number) => isCombinatorName(byNumber.get(n)?.name ?? '');
+    // two-sided by what the entity is, not by its name: a mod's combinator has two sides too
+    const isComb = (n: number) => byNumber.get(n)?.isCombinator ?? false;
     const connId = (entityNum: number, circuitId: number, color: WireColor) => {
       const base = isComb(entityNum) && circuitId === 2 ? 3 : 1;
       return color === 'red' ? base : base + 1;

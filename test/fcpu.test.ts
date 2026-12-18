@@ -219,6 +219,21 @@ describe('the fCPU on a board', () => {
     removePack('fcpu');
   });
 
+  it('reads the old blueprint wire format as a combinator\'s two sides, whatever the name', () => {
+    applyPack(pack);
+    // 1.1 blueprints name a combinator's sides 1 (input) and 2 (output)
+    const w = new SimulationWorld();
+    w.loadBlueprintData({
+      item: 'blueprint',
+      entities: [
+        { entity_number: 1, name: 'fcpu', position: { x: 0, y: 0 }, direction: 4, connections: { '2': { red: [{ entity_id: 2, circuit_id: 1 }] } } },
+        { entity_number: 2, name: 'fcpu', position: { x: 4, y: 0 }, direction: 4, connections: { '1': { red: [{ entity_id: 1, circuit_id: 2 }] } } }
+      ]
+    } as any);
+    expect(w.getAllWires().map((x) => [x.fromEntityId, x.fromConnectorId, x.toEntityId, x.toConnectorId, x.color])).toEqual([[1, 3, 2, 1, 'red']]);
+    removePack('fcpu');
+  });
+
   it('keeps its program in the blueprint, and gets it back', () => {
     applyPack(pack);
     const w = new SimulationWorld();
