@@ -8,6 +8,7 @@ import { GenericEntity } from '../core/entities/passive.js';
 import { createBench } from '../core/engine/test-bench.js';
 import type { Drive } from '../core/engine/script.js';
 import { HOLD, Recorder, SolutionStats, buildStats, costOf, robustDelays } from '../core/metrics.js';
+import { HARD_LEVELS } from './hard-levels.js';
 
 export interface TestReport {
   passed: boolean;
@@ -629,10 +630,11 @@ const ORDER = [
   'not-gate', 'window', 'sum-all', 'item-types',
   'clock-60', 'each-filter', 'mux', 'blinker', 'rocket-full',
   'edge-detector', 'sr-latch', 'register', 'restock', 'train-limit',
-  'selector-max', 'pulse-counter'
+  'selector-max', 'pulse-counter',
+  ...HARD_LEVELS.map((l) => l.id)
 ];
 
-export const PUZZLE_LEVELS: PuzzleLevel[] = ORDER.map((id) => [...LEVELS, ...MORE_LEVELS].find((l) => l.id === id)!);
+export const PUZZLE_LEVELS: PuzzleLevel[] = ORDER.map((id) => [...LEVELS, ...MORE_LEVELS, ...HARD_LEVELS].find((l) => l.id === id)!);
 
 export function setupLevel(world: SimulationWorld, level: PuzzleLevel) {
   world.clear();

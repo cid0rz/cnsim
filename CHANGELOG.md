@@ -4,6 +4,11 @@ What changed in the app, newest first. The Factorio mod has its own, in
 [factorio-mod/cnsim-bridge/changelog.txt](factorio-mod/cnsim-bridge/changelog.txt). How the numbers are chosen:
 [RELEASING.md](RELEASING.md).
 
+## Unreleased
+
+### Added
+- Ten harder challenges (levels 17 to 26), with a reference solution each: **The middle value** (median of three, with the selector), **Digit splitter**, **Prime detector**, **Seven-segment driver** (Each and bit tricks), **Ratio gate** (an even spread of P pulses out of every Q), **Spike filter** (a median of the last five readings beats any smoothing), **Token bucket** (a rate limiter), **Programmable delay** (a whole stream delayed by D ticks in one shifting number), **Largest square tile** (Euclid's greatest common divisor, one tick a step) and **Hailstone steps** (the Collatz sequence on a pipeline of balanced delays).
+
 ## 0.10.0 - 09/12/2026
 
 ### Added

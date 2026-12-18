@@ -1,4 +1,5 @@
 import { Builder, V, I, EACH } from './builder.js';
+import { HARD_SOLUTIONS } from './hard-solutions.js';
 
 const F = 1000;
 
@@ -130,5 +131,6 @@ export const SOLUTIONS: Record<string, (b: Builder) => void> = {
     const keep = b.decider(6, 0, { conditions: [{ first_signal: V('L'), comparator: '≤', constant: 4 }], outputs: [{ signal: V('L'), copy_count_from_input: true }] });
     const cap = b.decider(6, 4, { conditions: [{ first_signal: V('L'), comparator: '>', constant: 4 }], outputs: [{ signal: V('L'), copy_count_from_input: false, constant: 4 }] });
     b.wire('red', chest, div, 'io', 'input').wire('red', div, keep).wire('red', div, cap).wire('red', keep, stop).wire('red', cap, stop);
-  }
+  },
+  ...HARD_SOLUTIONS
 };
