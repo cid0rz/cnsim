@@ -1,0 +1,25 @@
+<h2>The circuit around the programs</h2>
+<p>Besides the fCPUs a station has only a few combinators. Each does one small job that the programs rely on.</p>
+<table>
+<thead><tr><th>Piece</th><th>Where</th><th>What it does</th></tr></thead>
+<tbody>
+<tr><td><b>Start</b> (arithmetic: white × 1 → <code>fcpu-run</code>)</td><td>every aux fCPU's input</td><td>A main fCPU says <code>white</code>; this makes the run signal the halted aux fCPU reacts to. Nothing else gets through.</td></tr>
+<tr><td><b>Start back</b> (arithmetic: <code>fcpu-run</code> + 0)</td><td>every main fCPU's input</td><td>The aux fCPU says <code>fcpu-run</code> when it is done; it reaches the main fCPU through this and nothing else does.</td></tr>
+<tr><td><b>Decoder</b> (decider: R = n → signal n)</td><td>providers (for requesters), depot (for providers)</td><td>A program can say a <em>number</em> (<b>R = 2</b>); a vanilla train stop can send a train only to a stop <em>named</em> with an icon, so a decider turns the number into the icon (the signal <code>2</code>). The stops are named <code>[2] Requester</code> and so on.</td></tr>
+<tr><td><b>What is missing</b> (arithmetic: each × −1)</td><td>requester</td><td>The chests' contents, negated, added to what the requester wants to keep: leaves what it lacks.</td></tr>
+<tr><td><b>Departure pulse</b> (arithmetic delay, decider)</td><td>requesters and depot slots</td><td>A stop reports the train at it (<b>T</b>). The delay copies T one tick late; the decider says <b>Y</b> = 1 when the late copy is there and the live one is not: a train has just left. This is the one-tick <code>destination</code> signal Smarter Trains' stops give.</td></tr>
+<tr><td><b>Departure memory</b> (decider feeding itself)</td><td>depot</td><td>Keeps a departure on until <code>black</code>. The aux fCPU may be busy polling the slots when a train leaves, and a one-tick pulse would be lost.</td></tr>
+<tr><td><b>Gate</b> (decider: info = n, L, W)</td><td>each depot slot</td><td>Passes P and the icon to its stop only while the aux fCPU offers this slot and the order wants the trains standing here.</td></tr>
+<tr><td><b>Train released</b> (decider with memory) and <b>train report</b></td><td>providers</td><td>A smart stop lets a train go at once; a vanilla stop keeps it until the stop it is sent to is free. Without this the aux fCPU would count the same train twice and the inserters keep loading it. <b>H</b> is set when R is named and kept while the train is at the stop; the report passes the stop's contents to the aux fCPU only while H is 0, and the inserters work only while H is 0.</td></tr>
+<tr><td><b>Power-on pulse</b> and <b>start switch</b></td><td>depot</td><td>A constant, a delay and a decider make one tick of <code>fcpu-run</code> on the red bus right after the board starts; the start switch does the same by hand (the pulse is always one tick, however long the switch stays on).</td></tr>
+</tbody>
+</table>
+
+<h3>The trains</h3>
+<p>All trains share one schedule: <b>Depot</b>, waiting for any signal, and two <em>interrupts</em>, which Factorio 2.0 evaluates between stops:</p>
+<ol>
+<li><b>fetch</b>: when the train is at the Depot and a signal is on the stop, go to the stop named <code>[that signal] Provider</code> and wait for any signal. (The provider's aux fCPU puts R on the stop only when the train is loaded.)</li>
+<li><b>deliver</b>: with cargo and a signal, go to <code>[that signal] Requester</code> and wait until empty and <b>D</b> > 0.</li>
+</ol>
+<p>After an interrupt the schedule goes on at the Depot, where the train waits for the next order. No station is named in any schedule.</p>
+{{pic circuit | The depot's circuit: the two fCPUs, the combinators that start them and the decoders.}}

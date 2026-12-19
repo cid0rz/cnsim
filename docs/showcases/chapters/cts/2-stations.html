@@ -1,0 +1,31 @@
+<h2>The stations</h2>
+<p>Every station is built the same way: a train stop beside its track, the circuit behind it, and, for providers and requesters, four chests with an inserter each, one for each wagon. Every station is a <b>pair of fCPUs</b>: a <b>main</b> one that talks on the common red wire and an <b>aux</b> one that handles the order once it is booked (it loads, or counts, or sends). The main fCPU hands over by saying <code>white</code>; a small arithmetic combinator turns that into the <code>fcpu-run</code> signal that wakes the aux fCPU, which sleeps in a <code>hlt</code> until then. When the aux fCPU is done it says <code>fcpu-run</code> itself, and a second combinator (which lets nothing else through) wakes the main one.</p>
+
+<h3>A provider</h3>
+{{pic provider | Provider 4 (the one with wood): the four chests and stack inserters beside the wagons, the stop at the right, and the circuit behind them with its wires (red and green) running to the poles.}}
+<ul>
+<li><b>Chests and inserters.</b> Four chests with 1500 wood each, and four stack inserters that load the wagons. An inserter works while the aux fCPU has not yet named the requester: naming it means the train is full, and from then on a decider (<i>train released</i>) holds the inserters off while that train still stands there.</li>
+<li><b>The stop.</b> Named <code>[4] Provider</code>. It reads what is in its train and tells the aux fCPU (on red), and it is told where the train goes next (on green).</li>
+<li><b>The data constant.</b> Station number, locomotives and wagons the station accepts (one and four): the main fCPU reads them from here.</li>
+<li><b>Decoders.</b> One decider for each requester: <i>R = 2?</i> says <code>2</code> (the icon) so that the interrupt can send the train to the stop named <code>[2] Requester</code>.</li>
+</ul>
+
+<h3>A requester</h3>
+{{pic requester | Requester 2: the stop, four chests that the inserters fill from the wagons, and the circuit.}}
+<ul>
+<li><b>Unloading.</b> Four inserters move the wood from the wagons to four chests.</li>
+<li><b>What is missing.</b> The constant says how much the requester wants to keep; an arithmetic combinator subtracts what the chests hold. The main fCPU reads the result.</li>
+<li><b>Departure pulse.</b> A delay combinator and a decider make the one-tick <code>destination</code> signal that the aux fCPU counts: the train was at the stop a tick ago and is not now.</li>
+</ul>
+
+<h3>The depot</h3>
+{{pic depot | The depot: three slots, each a stop with a train waiting and a gate; the two fCPUs and the dictionary of stack sizes are on the first track.}}
+<ul>
+<li><b>Slots.</b> Three stops named <code>Depot</code>, one train waiting at each. Each slot has a gate (a decider) that lets the order through to its stop only while the aux fCPU is offering it that slot.</li>
+<li><b>Dictionary.</b> Two constants with how many of an item fit in a stack of a wagon's slot. The author gives wood 5, so that a small order already takes several trains.</li>
+<li><b>Departure memory.</b> A decider that feeds itself keeps a departure until the aux fCPU has seen it and says <code>black</code>.</li>
+<li><b>Start.</b> A power-on pulse and the start switch (below).</li>
+</ul>
+
+<h3>The wires</h3>
+<p><b>Red</b> is the bus: every main fCPU speaks on it and listens to it, and so does each stop's report of its train. <b>Green</b> is private to a station: its data, what its main fCPU says to its aux fCPU, and what is sent to its stop. A station never writes on another's green wire; stations never see each other except through the red bus.</p>

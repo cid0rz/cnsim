@@ -1,0 +1,18 @@
+<h2>The circuit around the programs</h2>
+<p>Nothing in the board is a program but the fCPUs; the rest is wiring and a few combinators. Two long wires run through the loop: the <b>common red wire</b> (the bus) and a <b>green restart wire</b>; every station also has a small green network of its own.</p>
+<table>
+<thead><tr><th>Piece</th><th>Where</th><th>What it does</th></tr></thead>
+<tbody>
+<tr><td><b>The bus</b> (red)</td><td>server main and channel fCPUs, requesters, providers; the depot's main and stations only listen</td><td>Everything the protocol says: grey, the dictionary, the channels, pink, yellow, cyan, green, the bids, the requests, the bookings. Where two stations speak at once the values add.</td></tr>
+<tr><td><b>The restart wire</b> (green)</td><td>depot main (output), the requesters, providers and server (inputs), the departure counters</td><td>Carries one tick of <code>white</code>: the power-on pulse, the start switch, and the depot's "round over". Next to each station an arithmetic combinator turns white into <code>fcpu-run</code>.</td></tr>
+<tr><td><b>Held back</b> (4 delay combinators)</td><td>in front of the server's main fCPU</td><td>The stations that begin a round by waiting for grey need about six ticks to get from <code>hlt</code> to that wait; the server's main fCPU says grey seven ticks after it starts. White reaches the stations at once and the server four ticks later, so that every one of them is listening when grey comes.</td></tr>
+<tr><td><b>Power-on pulse</b> and <b>start switch</b></td><td>bottom of the loop</td><td>A constant, a delay and a decider give one tick of white at the start (simulator). The switch (off) is the same for the game, with an edge detector so that however long it is on the pulse is one tick: a longer one would be copied onto the bus along with the dictionary.</td></tr>
+<tr><td><b>Decoders</b> (decider: P = n → icon n)</td><td>each depot station</td><td>The station says <b>P</b> = 7; the stop wants the icon <code>7</code> to send a train to <code>[7] Provider</code>. The stop is told the icon <i>alone</i>: an interrupt takes the first signal it sees on the stop, so P must not be there too.</td></tr>
+<tr><td><b>Departure pulse</b> and <b>counter</b></td><td>each depot station</td><td>A delay and a decider give the one-tick <b>Y</b> when a train leaves its slot (the station sees it on green). A counter, a decider that feeds itself, keeps the number of departures since the last white and the depot's main fCPU adds up the four counters. White clears them.</td></tr>
+<tr><td><b>Stops</b></td><td>each provider (<code>[7] Provider</code>…) and each depot slot (<code>Depot</code>)</td><td>Plain train stops with names. They read the train standing at them (its number, <b>T</b>).</td></tr>
+</tbody>
+</table>
+<h3>The trains</h3>
+<p>One schedule for all: <b>Depot</b>, waiting for any signal on its stop, and one interrupt: <i>when at the Depot and a signal is on the stop, go to the stop named <code>[that signal] Provider</code> and wait 180 ticks</i> (the loading that the repository does not have yet). The schedule then goes on at the Depot, where the train waits. There are four trains, one on each of the depot's four tracks.</p>
+{{pic depot | The depot's four stations on the left side of the loop, each on a track of its own with its train and its circuit.}}
+{{pic circuit | The bottom of the loop: requesters, servers and the start circuit, with the red and green wires running to the poles.}}

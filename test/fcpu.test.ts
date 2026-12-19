@@ -283,7 +283,7 @@ describe('the vector instructions', () => {
   });
 
   it('holds the next instruction back as long as the game does', () => {
-    // measured in the game: a move takes four ticks, arithmetic five, a filter six; a statistic or a cell, one
+    // measured in the game (fCPU 0.5.1): a move or a statistic takes four ticks, arithmetic five, a filter six; reading a cell, one
     const dur = (x: string) => {
       for (let ticks = 1; ticks < 12; ticks++) {
         const e = run(`${x}\ninc r1\nhlt`, ticks, () => wires({ [signalKey(iron)]: 1 }));
@@ -296,7 +296,7 @@ describe('the vector instructions', () => {
     expect(dur('xadd mem1 1')).toBe(5);
     expect(dur('xceq mem2 mem1 1')).toBe(5);
     expect(dur('xflt mem2 mem1 mem1')).toBe(6);
-    expect(dur('xmax r2 mem1')).toBe(1);
+    expect(dur('xmax r2 mem1')).toBe(4);
     expect(dur('mov r2 mem1[1]')).toBe(1);
     expect(dur('clr mem1')).toBe(2);
   });
@@ -344,7 +344,7 @@ describe('the vector instructions', () => {
 
   it('finds the smallest, the largest and the mean, with their places', () => {
     const red = { [signalKey(iron)]: 5, [signalKey(copper)]: 9, [sig('signal-A')]: 1 };
-    const e = at('xmov mem1 red\nxmax r1 mem1\nxmin r2 mem1\nxavg r3 mem1\nxmaxi r4 mem1\nxmini r5 mem1\nfid r6 mem1 [item=copper-ore]\nidx r7 mem1 [item=copper-ore]', red, 16);
+    const e = at('xmov mem1 red\nxmax r1 mem1\nxmin r2 mem1\nxavg r3 mem1\nxmaxi r4 mem1\nxmini r5 mem1\nfid r6 mem1 [item=copper-ore]\nidx r7 mem1 [item=copper-ore]', red, 40);
     expect(e.cpu.regs[1]).toEqual({ type: copper, count: 9 });
     expect(e.cpu.regs[2]).toEqual({ type: A, count: 1 });
     expect(e.cpu.regs[3].count).toBe(5);

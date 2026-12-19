@@ -1,0 +1,11 @@
+<h2>Tests and pictures</h2>
+<h3>Lessons in the Test bench</h3>
+<p>The board opens in CNSim with five lessons: each is a stretch of the round with the checks that must hold, and fails if the programs or the circuit stop doing it.</p>
+{{lessons cts}}
+<h3>Checks in the game</h3>
+<ul>
+<li><code>npm test</code>: the simulator runs the whole system: three wood trains each carrying between 666 and 700, one iron-plate train carrying exactly 2000, every train home and every aux fCPU asleep; a requester asks again after its chests are emptied; the blueprint round trip; the lessons.</li>
+<li><code>npm run game-test</code>: with the fCPU mod installed, the same system in a private game, from the demo blueprint (built, powered, started: 4040 items delivered and the trains home).</li>
+</ul>
+<h3>Taking the pictures again</h3>
+<p>The pictures and clips of this document were taken in a private game with a graphical client that joins it (<code>tools/factorio/showcase/shoot.ts</code>); the diagrams and timelines come from the simulator (<code>node docs/showcases/build.mjs --data</code>). The rest is in <code>docs/showcases/README.md</code>.</p>

@@ -948,6 +948,7 @@ export class FcpuCore {
         list.forEach((e, i) => {
           if (best < 0 || (name.startsWith('xmin') ? e.v < list[best].v : e.v > list[best].v)) best = i;
         });
+        this.takes(VECTOR_TICKS.move);
         if (name.endsWith('i')) this.put(a[0], { count: best + 1 });
         else this.put(a[0], best < 0 ? { count: 0 } : { type: parseSignalKey(list[best].k)!, count: list[best].v });
         return 'next';
@@ -956,6 +957,7 @@ export class FcpuCore {
         need(2);
         const values = Object.values(this.vec(a[1]));
         this.put(a[0], { count: values.length ? values.reduce((x, y) => x + y, 0) / values.length : 0 });
+        this.takes(VECTOR_TICKS.move);
         return 'next';
       }
       default:

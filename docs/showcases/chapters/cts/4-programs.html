@@ -1,0 +1,60 @@
+<h2>The six programs</h2>
+<p>The programs are in <code>showcases/cts/programs/</code>. In an fCPU program one line is one instruction and takes one tick; <code>slp n</code> sleeps n ticks; <code>btr [signal]</code> waits for a signal on the red wire; <code>fir</code>/<code>fig</code> read a signal's value from the red/green wire; <code>mov out1 …</code> puts a signal on the output (it stays there until changed, which is why most programs put a value and then <code>mov out1 0</code>); <code>jmp 1</code> jumps to the first line, which in most programs is a <code>hlt</code>. The instruction set is in the mod's own manual.</p>
+
+<h3>1. The depot's main program: <code>server_main.asm</code></h3>
+<p>Polls the requesters, then the providers, books the order, tells everyone.</p>
+{{code showcases/cts/programs/server_main.asm | 1-13 | Polling the requesters: grey = 1, 2, 3… one value at a time.}}
+<ol>
+<li><b>Line 2, <code>hlt</code>.</b> It starts halted: the power-on pulse (or the start switch) runs it.</li>
+<li><b>Lines 5 to 13.</b> The polling loop. It puts <code>grey = r1</code> on the bus for one tick, sleeps two, and looks at the red wire for a <code>station number</code> (here <b>S</b>): a requester that needs something and was called by its number answers with it. Nobody answering: add one to r1 and ask the next. After 100 it starts again from 1: a requester that lacks goods gets its turn within a few seconds (each poll takes nine ticks).</li>
+</ol>
+{{code showcases/cts/programs/server_main.asm | 14-35 | The search for a provider: the same, with yellow.}}
+<ol start="3">
+<li><b>Lines 14 to 18.</b> The requester has answered with, one after another on the next ticks, its number, the locomotives and wagons its trains need (L, W) and the goods and amount it lacks. The depot keeps them in registers (<code>fir r4 L</code>, <code>fir r5 W</code>, <code>mov r2 red1</code> the amount with the goods as its type).</li>
+<li><b>Lines 19 to 35.</b> It polls providers 1, 2, 3… with <code>yellow</code>, sending after each yellow the goods, the locomotives and the wagons. While the provider is "slow" (the comment's word), the depot works out how many goods one train carries: <code>fig r6 r2</code> reads the stack size from the dictionary on the depot's green wire, ×40 slots in a wagon, × wagons. A provider that can fill the order says <code>green</code> with its number; if none does before number 100, the order is dropped (<code>:not_found</code>).</li>
+</ol>
+{{code showcases/cts/programs/server_main.asm | 36-57 | Booking.}}
+<ol start="5">
+<li><b>Lines 36 to 46.</b> Booked: trains = goods ÷ goods-per-train, plus one to round up, as the signal <b>Z</b>. It tells the requester (its number, then Z, then the provider's number) and the provider hears the same two values on the bus, so both know.</li>
+<li><b>Lines 47 to 54.</b> It says <code>white</code> and, on the next ticks, the provider, the number of trains, the locomotives and the wagons. These go on the depot's green wire to its <b>aux</b> fCPU through the combinator that turns white into <code>fcpu-run</code>; then it jumps to line 1 and halts, until the aux fCPU has sent all the trains.</li>
+</ol>
+
+<h3>2. The depot's aux program: <code>server_aux.asm</code></h3>
+<p>Sends the trains, one at a time, from whichever depot slot has one.</p>
+{{code showcases/cts/programs/server_aux.asm | 1-33 | }}
+<ol>
+<li><b>Lines 5 to 12.</b> Woken by <code>fcpu-run</code>, it reads the four values of the order from the green wire one tick at a time: provider, Z, L, W. It sets the provider's signal type to <b>P</b> and puts P, L and W on its outputs.</li>
+<li><b>Lines 14 to 23.</b> The depot has no way to look at a train's size, so the slots are told one at a time, each for 20 ticks: <code>info</code> = 10, 20, 30… on out4. Each slot has a gate that opens for exactly one value of <code>info</code> and only if L and W are what the order wants. The train standing at the open slot is told P and leaves. After 20 ticks without a departure it offers the next slot; after the last it starts again.</li>
+<li><b>Lines 19 to 29.</b> When a train has left (the departure memory holds a 1, line 19) it subtracts one from Z, says <code>black</code> for a tick to clear the memory (lines 26 and 27) and, with trains still to send, offers the next slot (line 29).</li>
+<li><b>Lines 30 to 33.</b> With none left it says <code>fcpu-run</code> to wake the main fCPU (line 31), jumps back to <code>:start</code> (line 2), clears itself and halts on line 4 until the next order.</li>
+</ol>
+
+<h3>3. A provider's main program: <code>PROV.asm</code></h3>
+{{code showcases/cts/programs/PROV.asm | 1-32 | }}
+<ol>
+<li><b>Lines 5 to 7.</b> Loads its number, locomotives and wagons from its green data constant.</li>
+<li><b>Lines 9 to 11.</b> Waits for yellow with its own number. Others' calls pass.</li>
+<li><b>Lines 13 to 19.</b> The checks: the goods asked for must be on its green wire (the chests), at least the amount; its locomotives and wagons minus the order's must come to zero (<code>sub r4 red1</code>: the same size of trains, nothing else). Any failure goes back to listen.</li>
+<li><b>Lines 20 to 31.</b> It answers <code>green</code> with its number for a tick, sleeps five while the depot works out Z, reads the requester's number (<code>grey</code>) and Z, sets the requester's signal type to <b>R</b> for the stop's decoder, and says white and the three values (Z, destination, total amount) for its aux fCPU, then jumps to line 1 and halts.</li>
+</ol>
+
+<h3>4. A provider's aux program: <code>prov_aux.asm</code></h3>
+{{code showcases/cts/programs/prov_aux.asm | 1-22 | }}
+<ol>
+<li><b>Lines 5 to 8.</b> Reads Z, the destination R and the total amount; the amount per train is the total divided by Z.</li>
+<li><b>Lines 10 to 14.</b> Waits for a train (<code>btr T</code>: the stop reports the train's number). Every ten ticks it reads what the train carries (the stop reads its cargo, here the signal of the goods itself) until there is enough: the train's share, the total divided by Z. With 2000 wood and Z = 3 that is 666, and the four inserters, which do not stop on the dot, bring the train to between 666 and 700.</li>
+<li><b>Lines 15 to 19.</b> It puts R on its output: that is what lets the train go (a decoder turns R into the icon of the requester's stop, the interrupt sends the train there). After ten ticks it clears R; it subtracts one from Z; with more trains to come it waits for the next, otherwise <code>fcpu-run</code> wakes the main fCPU and it starts over.</li>
+</ol>
+
+<h3>5. A requester's main program: <code>REQU.asm</code></h3>
+{{code showcases/cts/programs/REQU.asm | 1-35 | }}
+<ol>
+<li><b>Lines 3 to 12.</b> Loads its data and looks at what it lacks: the signal for the goods on its green wire (the constant minus what is in the chests). With less than 1000 missing it sleeps for 3600 ticks, a minute, and looks again. <i>Line 9 names the goods: <code>[item=wood]</code>. The author's readme says to change it for another requester, as the iron-plate requester does.</i></li>
+<li><b>Lines 13 to 16.</b> Waits for its turn: grey with its own number.</li>
+<li><b>Lines 17 to 23.</b> Answers with four values in four ticks: its number, the locomotives, the wagons, and the goods it lacks.</li>
+<li><b>Lines 24 to 35.</b> Waits for the confirmation (grey with its number again); the depot's answer carries Z or the signal <code>red</code> (no provider): on red it starts over (line 3); otherwise it says white and Z for its aux fCPU and halts.</li>
+</ol>
+
+<h3>6. A requester's aux program: <code>requ_aux.asm</code></h3>
+{{code showcases/cts/programs/requ_aux.asm | 1-13 | }}
+<p>Says <b>D = 1</b> for as long as it expects trains: it is the "back to the depot" condition of the trains' interrupt. It counts the departures that the stop's circuit reports (the one-tick <b>Y</b>), one for each train that has unloaded and left, and when the last has gone it says <code>fcpu-run</code> to wake the main fCPU, and halts.</p>

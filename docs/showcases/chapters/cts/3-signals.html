@@ -1,0 +1,23 @@
+<h2>The signals</h2>
+<p>The programs speak in <em>signal types</em> and <em>values</em>. Colours are used for the messages of the protocol; letters and numbers for data. Two signals of the original, the station number and the departure pulse, belong to the Smarter Trains mod; here they are the signals <b>S</b> and <b>Y</b> (the programs are unchanged but for the name; see <a href="#what-differs-from-the-original">what differs from the original</a>).</p>
+<table>
+<thead><tr><th>Signal</th><th>Sent by</th><th>Meaning</th></tr></thead>
+<tbody>
+<tr><td><span class="sig">grey</span> = n</td><td>depot main</td><td>requester number n: do you need anything? And later: the order is yours (n); only requester n reacts</td></tr>
+<tr><td><span class="sig">yellow</span> = n</td><td>depot main</td><td>provider number n: can you fill this order? It comes with the goods, the locomotives and the wagons wanted, on the next ticks</td></tr>
+<tr><td><span class="sig">green</span> = n</td><td>a provider</td><td>I am provider n and I can</td></tr>
+<tr><td><b>S</b> (station number), <b>L</b>, <b>W</b></td><td>constants</td><td>a station's number, locomotives and wagons of its trains</td></tr>
+<tr><td><b>Z</b></td><td>depot main</td><td>how many trains the order takes</td></tr>
+<tr><td><span class="sig">red</span></td><td>depot main</td><td>no provider found: forget it</td></tr>
+<tr><td><span class="sig">white</span> = 1</td><td>a main fCPU</td><td>an order is booked: wake my aux fCPU, and here are its data on the next ticks</td></tr>
+<tr><td><span class="sig">fcpu-run</span></td><td>an aux fCPU, the power-on pulse</td><td>wake the halted fCPU</td></tr>
+<tr><td><b>P</b> = n</td><td>depot aux</td><td>send trains to provider n</td></tr>
+<tr><td><span class="sig">info</span> = 10, 20…</td><td>depot aux</td><td>this depot slot is the one offered the order</td></tr>
+<tr><td><b>R</b> = n</td><td>provider aux</td><td>the train that is loaded goes to requester n</td></tr>
+<tr><td><b>D</b> = 1</td><td>requester aux</td><td>a train is coming (and goes back to the depot afterwards)</td></tr>
+<tr><td><b>T</b></td><td>a stop</td><td>the number of the train standing at it</td></tr>
+<tr><td><b>Y</b> (destination)</td><td>a departure circuit</td><td>one tick: a train has just left</td></tr>
+<tr><td><span class="sig">black</span> = 1</td><td>depot aux</td><td>clear the departure memory</td></tr>
+<tr><td><b>H</b></td><td>a provider's circuit</td><td>the train here has been released: do not count it again, do not load it more</td></tr>
+</tbody>
+</table>

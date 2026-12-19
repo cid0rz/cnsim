@@ -17,7 +17,7 @@
  * carries the white pulse that the depot sends when a whole round has been dispatched.
  */
 import { SimulationWorld } from '../../core/engine/simulation-world.js';
-import { BaseEntity } from '../../core/entities/base-entity.js';
+import { BaseEntity, Direction } from '../../core/entities/base-entity.js';
 import { ConstantCombinator } from '../../core/entities/constant-combinator.js';
 import { DeciderCombinator } from '../../core/entities/decider-combinator.js';
 import { ArithmeticCombinator } from '../../core/entities/arithmetic-combinator.js';
@@ -27,8 +27,10 @@ import type { Interrupt, ScheduleRecord } from '../../core/trains/schedule.js';
 import type { FcpuEntity } from '../../plugins/fcpu/entity.js';
 import { SignalID } from '../../core/types/signal.js';
 import { I, V, ANYTHING } from '../builder.js';
-import { Yard, input, output, io, when, and, copy, one, math } from './yard.js';
-import { Point } from './rail-layout.js';
+import { Yard, input, output, io, when, and, one, math } from './yard.js';
+import { Point, Station, atStation } from './rail-layout.js';
+import { coverWithPower, demoLayout, inFrame, reserveRails } from './rail-demo.js';
+import { DESTINATION, STATION_NUMBER, vanilla } from './cts.js';
 import MAIN from '../../../showcases/ctcs/programs/CCMain-S.asm?raw';
 import KEY from '../../../showcases/ctcs/programs/CCKey-S.asm?raw';
 import REQUESTER from '../../../showcases/ctcs/programs/CCREQ.asm?raw';
@@ -64,7 +66,14 @@ const retimed = (name: Retiming['program'], text: string): string =>
     return t.replace(r.from, r.to);
   }, text);
 /** The programs as they run on the board. */
-export const PROGRAMS_RUN = { MAIN, KEY: retimed('KEY', KEY), REQUESTER: retimed('REQUESTER', REQUESTER), PROVIDER: retimed('PROVIDER', PROVIDER), DEPOT, STATION };
+export const PROGRAMS_RUN = {
+  MAIN: vanilla(MAIN),
+  KEY: vanilla(retimed('KEY', KEY)),
+  REQUESTER: vanilla(retimed('REQUESTER', REQUESTER)),
+  PROVIDER: vanilla(retimed('PROVIDER', PROVIDER)),
+  DEPOT: vanilla(DEPOT),
+  STATION: vanilla(STATION)
+};
 
 // ---------------------------------------------------------------- settings
 
@@ -73,13 +82,13 @@ export const SETTINGS_CTCS = {
   locomotives: 1,
   wagons: 4,
   /** The channels the requesters may talk on, as signals. */
-  channels: ['signal-1', 'signal-2', 'signal-3', 'signal-4', 'signal-5', 'signal-6'],
+  channels: ['signal-1', 'signal-2', 'signal-3', 'signal-4'],
   /** What each requester lacks (the programs ask in thousands, and only for wood). */
-  requesters: { 1: 1000, 2: 2000, 3: 1000 } as Record<number, number>,
+  requesters: { 1: 1000, 2: 2000 } as Record<number, number>,
   /** What each provider has in stock. */
   providers: { 7: 6000, 8: 4000 } as Record<number, number>,
   /** Changes every random draw of the run (which channel a requester tries, which order a provider bids for). */
-  seed: 3,
+  seed: 7,
   /** Stack sizes the depot tells everybody; the position of the goods in this list is how the stations name them. */
   dictionary: { 'wooden-chest': 50, 'stone-brick': 100, concrete: 100, landfill: 100, wood: 10, coal: 50, stone: 50, 'iron-ore': 50, 'copper-ore': 50 } as Record<string, number>
 };
@@ -107,17 +116,18 @@ export const INTERRUPTS: Interrupt[] = [
 
 // ---------------------------------------------------------------- the board
 
-/** x of the stops; the wagons stand to the west of them. */
-const SX = 84;
 const GREEN_ONLY = { red: false, green: true };
 const RED_ONLY = { red: true, green: false };
 
-/** Cells of a row: three tiles apart. */
-const cellsOf = (y: number) => ({
-  big: (col: number, row = 0): Point => ({ x: 4 + 3 * col + 1, y: y + 3 * row }),
-  small: (col: number, row = 0): Point => ({ x: 4 + 3 * col + 0.5, y: y + 3 * row }),
-  one: (col: number, row = 0): Point => ({ x: 4 + 3 * col + 0.5, y: y + 3 * row + 0.5 })
-});
+/**
+ * Cells of a station's circuit, in the coordinates of its track: columns three tiles apart, rows
+ * two (the neighbouring track is fourteen tiles away).
+ */
+const cells = {
+  big: (col: number, row = 0): Point => ({ x: -38 + 3 * col, y: -6 - 2 * row }),
+  small: (col: number, row = 0): Point => ({ x: -38.5 + 3 * col, y: -6 - 2 * row }),
+  one: (col: number, row = 0): Point => ({ x: -38.5 + 3 * col, y: -6.5 - 2 * row })
+};
 
 export interface Ctcs {
   main: FcpuEntity;
@@ -129,6 +139,10 @@ export interface Ctcs {
   slots: { channel: string; fcpu: FcpuEntity; stop: GenericEntity; counter: DeciderCombinator }[];
   providerStops: Record<number, GenericEntity>;
   trains: number[];
+  /** The layout, for the tool that lays the railway in the game. */
+  layout: ReturnType<typeof demoLayout>['layout'];
+  /** Where each station stands on the railway. */
+  tracks: Station[];
 }
 
 function fcpu(yard: Yard, p: Point, label: string, program: string, seed: number, running = true): FcpuEntity {
@@ -139,13 +153,14 @@ function fcpu(yard: Yard, p: Point, label: string, program: string, seed: number
   return yard.place(cpu, label);
 }
 
-function stop(yard: Yard, name: string, y: number, reads: boolean, label: string): GenericEntity {
-  return yard.generic('train-stop', { x: SX, y: y + 2 }, 4, label, (g) => {
+/** A stop beside its track (the frame's y is 2), facing along it. */
+function stop(yard: Yard, name: string, label: string): GenericEntity {
+  return yard.generic('train-stop', { x: 0, y: 2 }, 4, label, (g) => {
     g.useCondition = false;
     g.raw = {
       station: name,
       manual_trains_limit: 1,
-      control_behavior: { send_to_train: true, read_from_train: reads, read_stopped_train: true, train_stopped_signal: V('T') }
+      control_behavior: { send_to_train: true, read_from_train: false, read_stopped_train: true, train_stopped_signal: V('T') }
     };
     // what the stop is sent comes in on green; what it reads from its train goes out on red
     g.inputNetworks = GREEN_ONLY;
@@ -153,184 +168,198 @@ function stop(yard: Yard, name: string, y: number, reads: boolean, label: string
   });
 }
 
-export function buildCtcs(world: SimulationWorld, seed = SETTINGS_CTCS.seed): Ctcs {
+export function buildCtcs(world: SimulationWorld, seed = SETTINGS_CTCS.seed, programs: Partial<typeof PROGRAMS_RUN> = {}): Ctcs {
+  const RUN = { ...PROGRAMS_RUN, ...programs };
   const yard = new Yard(world);
   const channels = SETTINGS_CTCS.channels;
   const requesterNumbers = Object.keys(SETTINGS_CTCS.requesters).map(Number);
   const providerNumbers = Object.keys(SETTINGS_CTCS.providers).map(Number);
-  // rows, top to bottom: the servers, the requesters, the providers, the depot's stations
-  const ROW = 9;
-  const top = -4 * ROW;
-  let next = 0;
-  const row = () => cellsOf(top + ROW * next++);
-  // keep relay poles off the tracks
+  const { layout, stations: tracks } = demoLayout(
+    { providers: providerNumbers.length, requesters: 0, depots: channels.length },
+    { provider: (i) => `[virtual-signal=signal-${providerNumbers[i]}] Provider`, requester: () => 'Requester', depot: 'Depot' }
+  );
+  reserveRails(yard, layout);
+  const trackOf = (role: Station['role'], i: number) => tracks.filter((t) => t.role === role)[i];
+  // the requesters and the servers have no station of their own: they stand beside the requesters' track, which no train stops at
+  const homeTrack: Station = { id: 'servers', role: 'requester', stopName: '', bank: layout.banks[1], track: 0 };
 
-  /** The wire everybody talks on, the restart wire, and the departures' sum. */
-  const bus: { red: ReturnType<typeof io>[] } = { red: [] };
+  /** The wire everybody talks on, the restart wire (and the departures' sum), as lists of ends to join at the end. */
+  const bus: ReturnType<typeof io>[] = [];
   const restart: ReturnType<typeof io>[] = [];
   const sum: ReturnType<typeof io>[] = [];
-  const talk = (cpu: FcpuEntity) => bus.red.push(input(cpu), output(cpu));
-  const restarter = (cpu: FcpuEntity, c: ReturnType<typeof cellsOf>, col: number, id: string, data: BaseEntity[]) => {
-    const toRun = yard.arithmetic(c.small(col), 0, `${id}: start\nWhite on the restart wire becomes the run signal that wakes this halted fCPU.`, math(V('white'), '*', 1, V('fcpu-run'), 'green'));
-    restart.push(input(toRun));
+  const talk = (cpu: FcpuEntity) => bus.push(input(cpu), output(cpu));
+  /**
+   * The run signal for a halted fCPU, from the restart wire. `late` ticks of delay hold it back:
+   * the server's main fCPU must not start before the others have reached their wait for grey.
+   */
+  const restarter = (cpu: FcpuEntity, at: Point, id: string, data: BaseEntity[], late: { at: Point; step: number }[] = []) => {
+    const toRun = yard.arithmetic(at, 0, `${id}: start\nWhite on the restart wire becomes the run signal that wakes this halted fCPU.`, math(V('white'), '*', 1, V('fcpu-run'), 'green'));
+    let from: ReturnType<typeof output> | undefined;
+    late.forEach((d, i) => {
+      const hold = yard.arithmetic(d.at, 0, `${id}: start, held back ${i + 1}\nOne tick of delay on the white pulse: the server's main fCPU starts a few ticks after the stations, which need that long to reach their wait for grey.`, math(V('white'), '*', 1, V('white'), 'green'));
+      if (from) yard.net('green', from, input(hold));
+      else restart.push(input(hold));
+      from = output(hold);
+    });
+    if (from) yard.net('green', from, input(toRun));
+    else restart.push(input(toRun));
     yard.net('green', input(cpu), output(toRun), ...data.map((e) => io(e)));
-    return toRun;
   };
 
-  // ---- the servers
-  const cMain = row();
-  const main = fcpu(yard, cMain.big(0), 'Server: main\nStarts every round: one tick of grey, then the dictionary of stack sizes.', PROGRAMS_RUN.MAIN, seed, false);
-  const dictionary = yard.constant(
-    cMain.one(2),
-    'Server: stack sizes\nThe dictionary: how many of an item fit in a stack. The stations name goods by their position in this list.',
-    Object.entries(SETTINGS_CTCS.dictionary).map(([n, v]) => [I(n), v] as [SignalID, number])
-  );
-  talk(main);
-  restarter(main, cMain, 1, 'Server: main', [dictionary]);
-
-  const cKey = row();
-  const key = fcpu(yard, cKey.big(0), 'Server: channels\nSends the list of channels, lets the requesters bid for them (pink), and when nobody collides lets them speak (yellow).', PROGRAMS_RUN.KEY, seed);
-  const channelList = yard.constant(cKey.one(1), 'Server: the channels\nThe channels the requesters may use, one signal each.', channels.map((n) => [V(n.replace('signal-', '')), 1] as [SignalID, number]));
-  talk(key);
-  yard.net('green', input(key), io(channelList));
-
-  const cDepot = row();
-  const depot = fcpu(yard, cDepot.big(0), 'Depot: main\nCounts the trains the providers have booked and, when every one has left, sends white: the next round.', PROGRAMS_RUN.DEPOT, seed);
-  bus.red.push(input(depot));
-  sum.push(input(depot));
-  restart.push(output(depot));
-
-  // ---- the power-on pulse: halted stations begin when it comes
-  const clock = yard.constant(cDepot.one(2, 0), 'Power-on\nAlways one: the start pulse is made from it.', [[V('A'), 1]]);
-  const s1 = yard.arithmetic(cDepot.small(3), 0, 'Power-on: delay', math(V('A'), '*', 1, V('A'), 'red'));
-  const start = yard.decider(
-    cDepot.small(4),
-    0,
-    'Power-on: start pulse\nOne tick of white on the restart wire right after the board starts: the requesters and providers begin halted (line 2) and wait for it.',
-    [when('red', V('A'), '>', 0), and(when('green', V('A'), '=', 0))],
-    [one(V('white'))]
-  );
-  yard.net('red', io(clock), input(s1), input(start));
-  yard.net('green', output(s1), input(start));
-  restart.push(output(start));
-  // in the game there is no power-on pulse to count on: this switch, turned on for a moment, starts the round
-  const button = yard.constant(cDepot.one(5), 'Start switch\nOff. Turn it on for a moment to start every station (the simulator starts them itself).', [[V('white'), 1]]);
-  button.enabled = false;
-  restart.push(io(button));
-
-  // ---- requesters and providers
+  // ---- the servers and the requesters, on the requesters' track
+  const req = (k: number) => (col: number) => 3 * k + col; // the columns of requester k, on the first row
   const requesters: Record<number, FcpuEntity> = {};
-  for (const n of requesterNumbers) {
-    const c = row();
-    const id = `Requester ${n}`;
-    const cpu = fcpu(yard, c.big(0), `${id}: fCPU\nWhen it lacks 1000 or more of wood it asks for a channel, then for the goods, and waits for a provider to answer.`, PROGRAMS_RUN.REQUESTER, seed);
-    const settings = yard.constant(c.one(2), `${id}: its data\nStation number ${n}, the locomotives and wagons its trains need, and how much wood it lacks. Edit me.`, [
-      [V('station-number'), n],
-      [V('L'), SETTINGS_CTCS.locomotives],
-      [V('W'), SETTINGS_CTCS.wagons],
-      [I('wood'), SETTINGS_CTCS.requesters[n]]
-    ]);
-    talk(cpu);
-    restarter(cpu, c, 1, id, [settings]);
-    requesters[n] = cpu;
-  }
+  const servers = inFrame(yard, homeTrack, () => {
+    const main = fcpu(yard, cells.big(0, 1), 'Server: main\nStarts every round: one tick of grey, then the dictionary of stack sizes.', RUN.MAIN, seed, false);
+    const dictionary = yard.constant(cells.one(2, 1), 'Server: stack sizes\nThe dictionary: how many of an item fit in a stack. The stations name goods by their position in this list.', Object.entries(SETTINGS_CTCS.dictionary).map(([n, v]) => [I(n), v] as [SignalID, number]));
+    talk(main);
+    restarter(main, cells.small(1, 1), 'Server: main', [dictionary], [0, 1, 2, 3].map((k) => ({ at: cells.small(k, 3), step: k })));
+
+    const key = fcpu(yard, cells.big(3, 1), 'Server: channels\nSends the list of channels, lets the requesters bid for them (pink), and when nobody collides lets them speak (yellow).', RUN.KEY, seed);
+    const channelList = yard.constant(cells.one(4, 1), 'Server: the channels\nThe channels the requesters may use, one signal each.', channels.map((n) => [V(n.replace('signal-', '')), 1] as [SignalID, number]));
+    talk(key);
+    yard.net('green', input(key), io(channelList));
+
+    const depot = fcpu(yard, cells.big(6, 1), 'Depot: main\nCounts the trains the providers have booked and, when every one has left, sends white: the next round.', RUN.DEPOT, seed);
+    bus.push(input(depot));
+    sum.push(input(depot));
+    restart.push(output(depot));
+
+    // the power-on pulse: the stations that begin halted start when it comes (a start switch does the same by hand)
+    const clock = yard.constant(cells.one(0, 2), 'Power-on\nAlways one: the start pulse is made from it.', [[V('A'), 1]]);
+    const s1 = yard.arithmetic(cells.small(1, 2), 0, 'Power-on: delay', math(V('A'), '*', 1, V('A'), 'red'));
+    const start = yard.decider(
+      cells.small(2, 2),
+      0,
+      'Power-on: start pulse\nOne tick of white on the restart wire right after the board starts: the requesters and providers begin halted (line 2) and wait for it.',
+      [when('red', V('A'), '>', 0), and(when('green', V('A'), '=', 0))],
+      [one(V('white'))]
+    );
+    yard.net('red', io(clock), input(s1), input(start));
+    yard.net('green', output(s1), input(start));
+    restart.push(output(start));
+    // in the game there is no power-on pulse to count on: this switch, turned on for a moment, starts the round
+    // (however long it stays on, the pulse is one tick: a longer one would be copied to the common wire with the dictionary)
+    const button = yard.constant(cells.one(3, 2), 'Start switch\nOff. Turn it on for a moment to start every station (the simulator starts them itself).', [[V('B'), 1]]);
+    button.enabled = false;
+    const b1 = yard.arithmetic(cells.small(4, 2), 0, 'Start switch: delay', math(V('B'), '*', 1, V('B'), 'red'));
+    const edge = yard.decider(cells.small(5, 2), 0, 'Start switch: pulse\nOne tick of white when the switch goes on.', [when('red', V('B'), '>', 0), and(when('green', V('B'), '=', 0))], [one(V('white'))]);
+    yard.net('red', io(button), input(b1), input(edge));
+    yard.net('green', output(b1), input(edge));
+    restart.push(output(edge));
+
+    // requesters
+    requesterNumbers.forEach((n, k) => {
+      const col = req(k);
+      const id = `Requester ${n}`;
+      const cpu = fcpu(yard, cells.big(col(0), 0), `${id}: fCPU\nWhen it lacks 1000 or more of wood it asks for a channel, then for the goods, and waits for a provider to answer.`, RUN.REQUESTER, seed);
+      const settings = yard.constant(cells.one(col(2), 0), `${id}: its data\nStation number ${n}, the locomotives and wagons its trains need, and how much wood it lacks. Edit me.`, [
+        [STATION_NUMBER, n],
+        [V('L'), SETTINGS_CTCS.locomotives],
+        [V('W'), SETTINGS_CTCS.wagons],
+        [I('wood'), SETTINGS_CTCS.requesters[n]]
+      ]);
+      talk(cpu);
+      restarter(cpu, cells.small(col(1), 0), id, [settings]);
+      requesters[n] = cpu;
+    });
+    return { main, key, depot };
+  });
+
+  // ---- providers, each on its own track
   const providers: Record<number, FcpuEntity> = {};
   const providerStops: Record<number, GenericEntity> = {};
-  for (const n of providerNumbers) {
-    const c = row();
-    const rowY = top + ROW * (next - 1);
-    const id = `Provider ${n}`;
-    const cpu = fcpu(yard, c.big(0), `${id}: fCPU\nListens to all the requests at once, keeps those it can fill with its trains, bids for one at random and answers it.`, PROGRAMS_RUN.PROVIDER, seed);
-    const settings = yard.constant(c.one(2), `${id}: its data\nStation number ${n}, its trains, and the wood it has. Edit me.`, [
-      [V('station-number'), n],
-      [V('L'), SETTINGS_CTCS.locomotives],
-      [V('W'), SETTINGS_CTCS.wagons],
-      [I('wood'), SETTINGS_CTCS.providers[n]]
-    ]);
-    talk(cpu);
-    restarter(cpu, c, 1, id, [settings]);
-    providers[n] = cpu;
-    providerStops[n] = stop(yard, `[virtual-signal=signal-${n}] Provider`, rowY + 3, false, `${id}: train stop\nNamed after its number: [${n}] Provider. The trains come here to load (the loading is not in the repository yet: they wait a moment).`);
-  }
+  providerNumbers.forEach((n, i) => {
+    const track = trackOf('provider', i);
+    inFrame(yard, track, () => {
+      const id = `Provider ${n}`;
+      const cpu = fcpu(yard, cells.big(0), `${id}: fCPU\nListens to all the requests at once, keeps those it can fill with its trains, bids for one at random and answers it.`, RUN.PROVIDER, seed);
+      const settings = yard.constant(cells.one(2), `${id}: its data\nStation number ${n}, its trains, and the wood it has. Edit me.`, [
+        [STATION_NUMBER, n],
+        [V('L'), SETTINGS_CTCS.locomotives],
+        [V('W'), SETTINGS_CTCS.wagons],
+        [I('wood'), SETTINGS_CTCS.providers[n]]
+      ]);
+      talk(cpu);
+      restarter(cpu, cells.small(1), id, [settings]);
+      providers[n] = cpu;
+      providerStops[n] = stop(yard, track.stopName, `${id}: train stop\nNamed after its number: [${n}] Provider. The trains come here to load (the loading is not in the repository yet: they wait a moment).`);
+    });
+  });
 
-  // ---- the depot's stations, one for each channel
+  // ---- the depot's stations, one for each channel, each on a track of its own
   const slots: Ctcs['slots'] = [];
   channels.forEach((channel, k) => {
-    const c = row();
-    const rowY = top + ROW * (next - 1);
-    const id = `Depot station ${k + 1}`;
-    const cpu = fcpu(yard, c.big(0), `${id}: fCPU\nListens to channel ${k + 1}; when a provider books an order there it asks for one train at a time, naming the provider (P).`, PROGRAMS_RUN.STATION.replace('mov r1 mem1[1]', `mov r1 mem1[${k + 1}]`), seed);
-    bus.red.push(input(cpu));
-    const slotStop = stop(yard, 'Depot', rowY + 3, false, `${id}: train stop\nA slot of the depot: its trains wait here. It is told where to send a train only while this station asks (P).`);
-    const decoders = providerNumbers.map((p, j) =>
-      yard.decider(
-        c.small(1 + j),
+    inFrame(yard, trackOf('depot', k), () => {
+      const id = `Depot station ${k + 1}`;
+      const cpu = fcpu(yard, cells.big(0), `${id}: fCPU\nListens to channel ${k + 1}; when a provider books an order there it asks for one train at a time, naming the provider (P).`, RUN.STATION.replace('mov r1 mem1[1]', `mov r1 mem1[${k + 1}]`), seed);
+      bus.push(input(cpu));
+      const slotStop = stop(yard, 'Depot', `${id}: train stop\nA slot of the depot: its trains wait here. It is told where to send a train only while this station asks (P).`);
+      const post = yard.pole({ x: -1.5, y: -2.5 });
+      const decoders = providerNumbers.map((p, j) =>
+        yard.decider(
+          cells.small(1 + j),
+          0,
+          `${id}: provider ${p} is the destination?\nThe station says P = a number; the interrupt needs an icon: this turns P = ${p} into [${p}], the icon in the name of the stop [${p}] Provider.`,
+          [when('green', V('P'), '=', p)],
+          [one(V(String(p)))]
+        )
+      );
+      const delay = yard.arithmetic(cells.small(4), 0, `${id}: delay\nThe train's number, one tick later, on green.`, math(V('T'), '*', 1, V('T'), 'red'));
+      const pulse = yard.decider(
+        cells.small(5),
         0,
-        `${id}: provider ${p} is the destination?\nThe station says P = a number; the interrupt needs an icon: this turns P = ${p} into [${p}], the icon in the name of the stop [${p}] Provider.`,
-        [when('green', V('P'), '=', p)],
-        [one(V(String(p)))]
-      )
-    );
-    const delay = yard.arithmetic(c.small(4), 0, `${id}: delay\nThe train's number, one tick later, on green.`, math(V('T'), '*', 1, V('T'), 'red'));
-    const pulse = yard.decider(
-      c.small(5),
-      0,
-      `${id}: departure pulse\nThe train was there a tick ago (green) and is not there now (red): one tick of destination = 1, as Smarter Trains' stops give when a train leaves.`,
-      [when('green', V('T'), '>', 0), and(when('red', V('T'), '=', 0))],
-      [one(V('destination'))]
-    );
-    const counter = yard.decider(
-      c.small(6),
-      0,
-      `${id}: departures\nCounts the trains that have left this slot in the round; the white pulse (a new round) clears it.`,
-      [when('green', V('white'), '=', 0)],
-      [{ signal: V('destination'), copy_count_from_input: true, networks: { red: true, green: false } }]
-    );
-    // the station: bus in; what it says goes to the stop, through the decoders
-    // what the station says (P) goes to the decoders only; the stop is told the icon alone, as the wildcard of the interrupt takes the first signal it sees
-    yard.net('green', output(cpu), ...decoders.map((d) => input(d)));
-    yard.net('green', io(slotStop), ...decoders.map((d) => output(d)));
-    yard.net('red', io(slotStop), input(delay), input(pulse));
-    yard.net('green', output(delay), input(pulse));
-    // a departure: the station sees it (green), the counter keeps it (red feedback), the depot adds the counters up (green)
-    yard.net('green', output(pulse), input(cpu));
-    yard.net('red', output(pulse), output(counter), input(counter));
-    restart.push(input(counter));
-    sum.push(output(counter));
-    slots.push({ channel, fcpu: cpu, stop: slotStop, counter });
+        `${id}: departure pulse\nThe train was there a tick ago (green) and is not there now (red): one tick of destination = 1, as Smarter Trains' stops give when a train leaves.`,
+        [when('green', V('T'), '>', 0), and(when('red', V('T'), '=', 0))],
+        [one(DESTINATION)]
+      );
+      const counter = yard.decider(
+        cells.small(6),
+        0,
+        `${id}: departures\nCounts the trains that have left this slot in the round; the white pulse (a new round) clears it.`,
+        [when('green', V('white'), '=', 0)],
+        [{ signal: DESTINATION, copy_count_from_input: true, networks: { red: true, green: false } }]
+      );
+      // what the station says (P) goes to the decoders only; the stop is told the icon alone, as the interrupt's wildcard takes the first signal it sees
+      yard.net('green', output(cpu), ...decoders.map((d) => input(d)));
+      yard.net('green', io(slotStop), io(post), ...decoders.map((d) => output(d)));
+      yard.net('red', io(slotStop), io(post), input(delay), input(pulse));
+      yard.net('green', output(delay), input(pulse));
+      // a departure: the station sees it (green), the counter keeps it (red feedback), the depot adds the counters up (green)
+      yard.net('green', output(pulse), input(cpu));
+      yard.net('red', output(pulse), output(counter), input(counter));
+      restart.push(input(counter));
+      sum.push(output(counter));
+      slots.push({ channel, fcpu: cpu, stop: slotStop, counter });
+    });
   });
 
-  yard.net('red', ...bus.red);
-  return finish(world, yard, { main, key, depot, requesters, providers, slots, providerStops, restart, sum });
-}
+  yard.net('red', ...bus);
+  yard.net('green', ...restart);
+  yard.net('green', ...sum);
 
-function finish(
-  world: SimulationWorld,
-  yard: Yard,
-  parts: { main: FcpuEntity; key: FcpuEntity; depot: FcpuEntity; requesters: Record<number, FcpuEntity>; providers: Record<number, FcpuEntity>; slots: Ctcs['slots']; providerStops: Record<number, GenericEntity>; restart: ReturnType<typeof io>[]; sum: ReturnType<typeof io>[] }
-): Ctcs {
-  // the restart wire and the departures' sum (wired by the caller's lists)
-  yard.net('green', ...parts.restart);
-  yard.net('green', ...parts.sum);
-
-  // trains: one in every depot slot
+  // trains: one in every depot slot, a locomotive and its wagons behind the stop
   const locomotives: number[] = [];
   const connections: { stock: number; front?: number; back?: number }[] = [];
-  parts.slots.forEach(({ stop: slot }) => {
-    const cars: BaseEntity[] = [];
-    for (let i = 0; i < SETTINGS_CTCS.locomotives + SETTINGS_CTCS.wagons; i++) {
-      const car = new GenericEntity(world.getNextEntityId(), i < SETTINGS_CTCS.locomotives ? 'locomotive' : 'cargo-wagon', { x: SX - 3 - 7 * i, y: slot.position.y - 2 }, 4);
-      car.raw = { orientation: 0.25 };
-      world.addEntity(car);
-      cars.push(car);
-    }
-    cars.forEach((car, i) => connections.push({ stock: car.id, ...(i ? { front: cars[i - 1].id } : {}), ...(i < cars.length - 1 ? { back: cars[i + 1].id } : {}) }));
-    locomotives.push(cars[0].id);
-  });
+  tracks
+    .filter((t) => t.role === 'depot')
+    .forEach((t) => {
+      const heading = t.bank.heading as Direction;
+      const cars: BaseEntity[] = [];
+      for (let i = 0; i < SETTINGS_CTCS.locomotives + SETTINGS_CTCS.wagons; i++) {
+        const car = new GenericEntity(world.getNextEntityId(), i < SETTINGS_CTCS.locomotives ? 'locomotive' : 'cargo-wagon', atStation(t, -3 - 7 * i, 0), heading);
+        car.raw = { orientation: (heading as number) / 16 };
+        world.addEntity(car);
+        cars.push(car);
+      }
+      cars.forEach((car, i) => connections.push({ stock: car.id, ...(i ? { front: cars[i - 1].id } : {}), ...(i < cars.length - 1 ? { back: cars[i + 1].id } : {}) }));
+      locomotives.push(cars[0].id);
+    });
   world.trains.data = {
     schedules: [{ locomotives, schedule: { group: TRAIN_GROUP, records: [DEPOT_RECORD], interrupts: INTERRUPTS } }],
     stock_connections: connections
   };
+  coverWithPower(yard, world.entities.values());
   world.resetSimulation();
-  return { main: parts.main, key: parts.key, depot: parts.depot, requesters: parts.requesters, providers: parts.providers, slots: parts.slots, providerStops: parts.providerStops, trains: locomotives };
+  return { ...servers, requesters, providers, slots, providerStops, trains: locomotives, layout, tracks };
 }

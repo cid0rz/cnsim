@@ -200,7 +200,7 @@ export async function deploy(game: GameServer, surface: string, blueprint: strin
 local ghosts=stack.build_blueprint{surface=s,force="player",position={${middle.x},${middle.y}},build_mode=defines.build_mode.forced} inv.destroy()
 local function rank(g) if not g.valid then return 9 end local t=g.ghost_type if t:find("rail") and not t:find("signal") then return 1 end if t=="train-stop" or t:find("signal") then return 2 end if t=="locomotive" or t=="cargo-wagon" then return 4 end return 3 end
 local n,missing=0,{}
-for pass=1,4 do for _,g in ipairs(ghosts) do if g.valid and rank(g)==pass then local name=g.ghost_name local _,e,proxy=g.silent_revive() if e then n=n+1 else missing[#missing+1]=name end end end end
+for pass=1,4 do for _,g in ipairs(ghosts) do if g.valid and rank(g)==pass then local name=g.ghost_name local _,e,proxy=g.silent_revive{raise_revive=true} if e then n=n+1 else missing[#missing+1]=name end end end end
 for _,p in pairs(s.find_entities_filtered{type="item-request-proxy"}) do local target=p.proxy_target
  for _,plan in pairs(p.insert_plan) do local where=plan.items.in_inventory or {} for _,at in pairs(where) do target.get_inventory(at.inventory)[at.stack+1].set_stack{name=plan.id.name,count=at.count or 1} end end
  p.destroy() end

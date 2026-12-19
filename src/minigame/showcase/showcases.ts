@@ -32,14 +32,14 @@ export const SHOWCASES: Showcase[] = [
     id: 'cts',
     title: 'CTS train system by cid0rz (fCPU, with trains)',
     description:
-      'A depot polls requesters and providers, books the order and sends the trains one by one, all in fCPU assembly. The author’s own programs run as published; Smarter Trains’ smart stops are replaced by vanilla stops and Factorio 2.0 interrupts. Needs the fCPU mod for the real thing; a stand-in lets the board run without it. Five stations, three trains, five lessons.',
+      'A depot polls requesters and providers, books the order and sends the trains one by one, all in fCPU assembly. The author’s own programs run as published; Smarter Trains’ smart stops are replaced by vanilla stops and Factorio 2.0 interrupts. Stands on the rail dispatcher’s loop of track, so that it can be built in the game (showcases/cts/demo.txt). Needs the fCPU mod for the real thing; a stand-in lets the board run without it. Five stations, three trains, five lessons.',
     build: ctsBoard
   },
   {
     id: 'ctcs',
     title: 'CTCS concurrent train system by cid0rz (fCPU, with trains)',
     description:
-      'The sequel to the CTS: no one is polled in turn. Requesters pick a channel at random, collisions are settled by trying again, all the requests go out at once, providers bid for them and the depot sends the trains from the station that listens to the order’s channel. The author’s programs, in fCPU assembly, with four timing lines changed. Needs the fCPU mod for the real thing; a stand-in lets the board run without it. Eight stations and six trains, with seven lessons.',
+      'The sequel to the CTS: no one is polled in turn. Requesters pick a channel at random, collisions are settled by trying again, all the requests go out at once, providers bid for them and the depot sends the trains from the station that listens to the order’s channel. The author’s programs, in fCPU assembly, with four timing lines changed. Stands on the rail dispatcher’s loop of track, so that it can be built in the game (showcases/ctcs/demo.txt). Needs the fCPU mod for the real thing; a stand-in lets the board run without it. Eight stations and four trains, with seven lessons.',
     build: ctcsBoard
   },
   {

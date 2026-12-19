@@ -46,6 +46,12 @@ export const freeUdpPort = () =>
   });
 
 export interface GameServer {
+  /** The server's game port and its working folder, for a graphical client that joins it. */
+  gamePort: number;
+  folder: string;
+  /** The Factorio binary and its data folder. */
+  binary: string;
+  data: string;
   /** Runs one operation of the cnsim-bridge mod and returns its JSON reply. */
   call<T = any>(op: string, args?: Record<string, unknown>): Promise<T>;
   /** Types a command on the server console. */
@@ -145,6 +151,10 @@ export async function startServer(options: ServerOptions = {}): Promise<GameServ
   const rcon = await Rcon.connect(rconPort, password);
 
   return {
+    gamePort,
+    folder: WORK,
+    binary,
+    data,
     command: (text) => rcon.command(text),
     async call(op, args = {}) {
       const raw = await rcon.command(`/cnsim ${JSON.stringify({ op, ...args })}`);

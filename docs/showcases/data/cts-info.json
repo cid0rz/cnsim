@@ -1,0 +1,1 @@
+{"entities":223,"fcpus":10,"settings":{"locomotives":1,"wagons":4,"providers":{"4":{"item":"wood","stock":6000},"5":{"item":"iron-plate","stock":4000}},"requesters":{"2":{"item":"wood","want":2000},"3":{"item":"iron-plate","want":2000}},"slots":[10,20,30],"dictionary":{"wood":5}}}

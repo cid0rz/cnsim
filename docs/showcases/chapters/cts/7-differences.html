@@ -1,0 +1,36 @@
+<h2>What differs from the original</h2>
+<p>The author's mock-up uses the Smarter Trains mod's <em>smart stops</em>, which send a train to the station whose number is on the wire. Vanilla stops send a train to a station <em>by name</em>, and the game has no Smarter Trains signals, so the board here has three kinds of replacement. The six programs are the same text; one line of one differs between two requesters (line 9 of <code>REQU.asm</code> names the goods, as the author's readme says to change), and two signal names change:</p>
+<table>
+<thead><tr><th>In the programs</th><th>Here</th><th>Why</th></tr></thead>
+<tbody>
+<tr><td><code>signal-station-number</code> (5 lines)</td><td><code>signal-S</code></td><td>the signal belongs to Smarter Trains; the game has no signal of that name</td></tr>
+<tr><td><code>signal-destination</code> (4 lines)</td><td><code>signal-Y</code></td><td>the same: the one-tick pulse its stops give when a train leaves</td></tr>
+<tr><td><code>[item=wood]</code> on line 9 of <code>REQU.asm</code></td><td><code>[item=iron-plate]</code> for requester 3</td><td>one requester asks for another item</td></tr>
+</tbody>
+</table>
+<ul>
+<li><b>Number to icon.</b> A decider turns <b>P = 4</b> into the signal <code>4</code>, so that a stop named <code>[4] Provider</code> can be addressed by an interrupt. The same decoders stand by the depot (for providers) and by each provider (for requesters).</li>
+<li><b>Interrupts instead of smart stops.</b> The schedule is shared and has no station in it; two interrupts pick the next stop from the signal on the stop the train is at. This is Factorio 2.0's own mechanism, and the same the rail dispatcher showcase uses.</li>
+<li><b>A departure pulse.</b> The programs wait for <code>destination</code>, a one-tick pulse; a vanilla stop only reports the train at it. A delay and a decider make the pulse.</li>
+<li><b>Train released.</b> A vanilla stop keeps a train that has been told where to go until that stop is free; the aux fCPU would count it twice. Two deciders (<i>train released</i>, <i>train report</i>) fix it.</li>
+<li><b>Slot gates.</b> The original reads the train's locomotives and wagons from the stop; a vanilla stop cannot, so the gates have them in their condition. All trains here have one locomotive and four wagons (the original mock-up has two locomotives).</li>
+<li><b>The start.</b> The programs begin with <code>hlt</code> and wait to be run, as in the game, where you start them by hand. A power-on pulse (in the simulator) and a start switch (in the game) do it.</li>
+</ul>
+
+<h2>Building it in the game</h2>
+<h3>What the in-game checks found</h3>
+<p>The demo was built, powered, started and left to run in a private headless Factorio with the fCPU mod (<code>npm run game-test</code> does it again): the circuit is complete (every combinator, fCPU, inserter and stop has power), the system delivers 2040 wood and 2000 iron plates and every train is home, and the blueprint exported from that game, built again on a clean surface, does the same. The things that came up on the way are worth knowing if you build your own:</p>
+<ul>
+<li><b>The mod only sees builds it is told of.</b> A script that builds ghosts must <code>silent_revive{raise_revive=true}</code>, or the fCPUs have no program. A player placing a blueprint is always seen.</li>
+<li><b>A blueprint made by a script has no fCPU tags</b> (the mod adds them when a <i>player</i> makes a blueprint): the demo file has them added from the board's own data. A blueprint you make in the game has them.</li>
+<li><b>Processors begin halted</b> unless their blueprint tag says they were running. That is why the demo has a start switch.</li>
+<li><b>Power poles from a script are not joined.</b> The game joins the poles of a blueprint a player places; a script has to.</li>
+<li><b>A long pulse on the start wire</b> would be copied with the dictionary (the depot's output copies its whole green wire); the switch makes a pulse one tick long however long it is on.</li>
+</ul>
+<h3>If it does not start</h3>
+<ul>
+<li>Every entity must be powered: a stop, a combinator or an fCPU without power does nothing (the demo has substations over everything; connect one to your grid).</li>
+<li>The fCPU mod must be enabled, with its library, and the game must be 2.1 or newer for the mod version 0.5.x.</li>
+<li>The start switch: a constant combinator with the description "Start switch". It must go on and off again, at least ten seconds after the build.</li>
+<li>The trains need fuel: the demo's locomotives hold nuclear fuel; with other fuel, give them some.</li>
+</ul>

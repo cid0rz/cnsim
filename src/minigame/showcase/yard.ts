@@ -37,9 +37,19 @@ export class Yard {
   private relays: BaseEntity[] = [];
   /** Where relay poles go by preference, so that they line up between the rows of a grid. */
   public lane?: (t: Tile) => boolean;
+  /**
+   * Where a part of the board is built in its own coordinates: every entity added meanwhile is
+   * moved (and turned) from those to the map's. A station beside a track is built this way: x runs
+   * along the track from its stop (behind it, where the wagons stand, is negative), y to its right.
+   */
+  public frame?: { at: (p: Point) => Point; dir: (d: Direction) => Direction };
   constructor(public world: SimulationWorld) {}
 
   private add<T extends BaseEntity>(e: T, label?: string): T {
+    if (this.frame) {
+      e.position = this.frame.at(e.position);
+      e.direction = this.frame.dir(e.direction);
+    }
     const f = footprintFor(e.name, e.direction);
     for (let dx = 0; dx < f.w; dx++)
       for (let dy = 0; dy < f.h; dy++) {
@@ -119,6 +129,16 @@ export class Yard {
 
   /** Joins the ends into one network, shortest wires first, with relay poles where they are too far apart. */
   net(color: WireColor, ...ends: End[]) {
+    // the ends stand where they stand: relay poles are placed on the map, not in a station's own coordinates
+    const frame = this.frame;
+    this.frame = undefined;
+    try {
+      this.netOnMap(color, ...ends);
+    } finally {
+      this.frame = frame;
+    }
+  }
+  private netOnMap(color: WireColor, ...ends: End[]) {
     for (const end of ends) {
       const key = `${end.e.id}:${end.side}:${color}`;
       if (this.used.has(key)) throw new Error(`${end.e.customName ?? end.e.name} ${end.side} ${color} is wired into two networks`);
@@ -139,7 +159,7 @@ export class Yard {
         this.wire(color, from, relay);
         joined.push(relay);
         from = relay;
-        if (++guard > 20) throw new Error('cannot string a wire across');
+        if (++guard > 80) throw new Error(`cannot string a wire across: ${color} from ${from.e.name} ${from.e.position.x},${from.e.position.y} to ${next.e.customName ?? next.e.name} ${next.e.position.x},${next.e.position.y}`);
       }
       this.wire(color, from, next);
       joined.push(next);

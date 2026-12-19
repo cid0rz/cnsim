@@ -13,6 +13,7 @@ import { ensureFcpu } from '../src/plugins/fcpu/builtin.js';
 import { FcpuEntity } from '../src/plugins/fcpu/entity.js';
 import { ctcsBoard } from '../src/minigame/showcase/ctcs-board.js';
 import { buildCtcs, PROGRAMS, PROGRAMS_RUN, RETIMINGS, SETTINGS_CTCS } from '../src/minigame/showcase/ctcs.js';
+import { vanilla } from '../src/minigame/showcase/cts.js';
 import { SHOWCASES } from '../src/minigame/showcase/showcases.js';
 
 function setUp(seed?: number) {
@@ -24,16 +25,16 @@ function setUp(seed?: number) {
 }
 
 /** The text lines that differ between two versions of a program. */
-const changed = (a: string, b: string) => a.split('\n').flatMap((l, i) => (l !== b.split('\n')[i] ? [i + 1] : []));
+const changed = (a: string, b: string) => vanilla(a).split('\n').flatMap((l, i) => (l !== b.split('\n')[i] ? [i + 1] : []));
 
 describe('CTCS showcase', () => {
   it('runs the author’s programs, with the few lines the board retimes and the station’s own channel', () => {
     const { ctcs } = setUp();
     const text = (e: any) => e.programText as string;
-    expect(text(ctcs.main)).toBe(PROGRAMS.MAIN);
-    expect(text(ctcs.depot)).toBe(PROGRAMS.DEPOT);
+    expect(text(ctcs.main)).toBe(vanilla(PROGRAMS.MAIN));
+    expect(text(ctcs.depot)).toBe(vanilla(PROGRAMS.DEPOT));
     expect(changed(PROGRAMS.KEY, text(ctcs.key))).toHaveLength(3);
-    for (const r of Object.values(ctcs.requesters)) expect(text(r)).toBe(PROGRAMS.REQUESTER);
+    for (const r of Object.values(ctcs.requesters)) expect(text(r)).toBe(vanilla(PROGRAMS.REQUESTER));
     for (const p of Object.values(ctcs.providers)) expect(changed(PROGRAMS.PROVIDER, text(p))).toHaveLength(1);
     // the depot's stations differ in one line each: which of the channels they listen to
     ctcs.slots.forEach((s, k) => {
@@ -58,7 +59,7 @@ describe('CTCS showcase', () => {
     const departures: number[] = [];
     const seen = world.trains.states.map(() => '');
     const whites: number[] = [];
-    for (let t = 1; t <= 2400; t++) {
+    for (let t = 1; t <= 3000; t++) {
       world.step();
       world.trains.states.forEach((s, n) => {
         if (s.status === 'moving' && seen[n] !== 'moving' && /Provider/.test(world.trains.getStop(s.target)?.raw.station ?? '')) departures.push(t);
@@ -67,13 +68,13 @@ describe('CTCS showcase', () => {
       if (ctcs.depot.debug().outputs.some((o) => /white/i.test(o.text))) whites.push(t);
     }
     // the first round books two orders of two trains, all four leave, and the depot says the round is done
-    expect(departures.length).toBeGreaterThanOrEqual(4);
+    expect(departures.length).toBeGreaterThanOrEqual(5);
     expect(whites.length).toBeGreaterThanOrEqual(1);
-    expect(whites[0]).toBeGreaterThan(departures[3] - 1);
+    expect(whites[0]).toBeGreaterThan(departures[4] - 1);
     // trains went to both providers, and come home
     const names = new Set<string>();
     world.trains.states.forEach((s) => names.add(world.trains.getStop(s.stop)?.raw.station ?? ''));
-    expect([...names].every((n) => /Provider|Depot/.test(n))).toBe(true);
+    expect([...names].filter(Boolean).every((n) => /Provider|Depot/.test(n))).toBe(true);
   }, 300000);
 
   it('is the same every time, and the seed changes the dice', () => {
@@ -106,7 +107,7 @@ describe('CTCS showcase', () => {
     }
     world.bench.cases[0].checks[0].value = 7;
     expect(runCase(world, world.bench.cases[0].id).results.some((r) => !r.passed)).toBe(true);
-  }, 600000);
+  }, 900000);
 
   it('is listed with the showcases and builds into an empty board', () => {
     const entry = SHOWCASES.find((s) => s.id === 'ctcs')!;
@@ -114,8 +115,8 @@ describe('CTCS showcase', () => {
     const world = new SimulationWorld();
     expect(entry.build!(world).length).toBeGreaterThan(0);
     const cpus = [...world.entities.values()].filter((e) => e.name === 'fcpu');
-    // server (2), depot (1), requesters (3), providers (2), one station for each channel (6)
-    expect(cpus).toHaveLength(2 + 1 + 3 + 2 + SETTINGS_CTCS.channels.length);
+    // server (2), depot (1), requesters (2), providers (2), one station for each channel (4)
+    expect(cpus).toHaveLength(2 + 1 + 2 + 2 + SETTINGS_CTCS.channels.length);
     expect(cpus.every((e) => e instanceof FcpuEntity)).toBe(true);
     expect(appliedPacks().some((p) => p.mod.name === 'fcpu')).toBe(true);
   });

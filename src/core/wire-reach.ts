@@ -16,8 +16,11 @@ const SLACK = 1e-6;
 
 /** Longest wire of one entity, in tiles; undefined when unknown (a modded entity). */
 export function wireReach(e: Pick<BaseEntity, 'name' | 'quality'>): number | undefined {
-  return QUALITY_WIRE_REACH[e.name]?.[e.quality ?? 'normal'] ?? WIRE_REACH[e.name];
+  return QUALITY_WIRE_REACH[e.name]?.[e.quality ?? 'normal'] ?? WIRE_REACH[e.name] ?? MODDED_REACH[e.name];
 }
+
+/** Entities of mods whose reach is known: the fCPU is a combinator in the game. */
+const MODDED_REACH: Record<string, number> = { fcpu: 9 };
 
 /** The box the game measures from: usually the entity's tiles, turned with it. */
 function reachBox(e: BaseEntity): { x0: number; y0: number; x1: number; y1: number } {

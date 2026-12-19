@@ -18,7 +18,8 @@
     "assets": "node scripts/export-assets.mjs",
     "install-mod": "node scripts/install-mod.mjs",
     "ingame-tests": "GEN_INGAME=1 vitest run test/ingame-tests.test.ts",
-    "game-test": "GAME_TEST=1 vitest run test/game.test.ts test/fcpu.game.test.ts",
+    "docs:showcases": "node docs/showcases/build.mjs",
+    "game-test": "GAME_TEST=1 vitest run test/game.test.ts test/fcpu.game.test.ts test/demos.game.test.ts",
     "showcase": "GAME_TEST=1 GAME_WRITE_SHOWCASE=1 vitest run test/game.test.ts -t \"rail dispatcher\"",
     "game-data": "GAME_TEST=1 GAME_WRITE_DATA=1 vitest run test/game.test.ts -t regenerates",
     "package": "node scripts/package.mjs"

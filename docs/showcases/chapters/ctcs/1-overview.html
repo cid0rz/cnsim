@@ -1,0 +1,38 @@
+<h2>What the system is</h2>
+<p>The <b>Cidorz Train Concurrent System</b> (CTCS) is the sequel to the <a href="cts-handbook.html">Cidorz Train System</a> by <b>cid0rz</b>, written in the assembly language of the <a href="https://mods.factorio.com/mod/fcpu">fCPU</a> mod. The first system polls: the depot asks requester 1, then 2, then 3… and provider 1, 2, 3… one after another, which gets slow with many stations. The CTCS lets everybody talk <em>at once</em> on one red wire and settles who speaks by chance and by trying again, like a radio net or an Ethernet cable.</p>
+<p>The source is <a href="https://github.com/cid0rz/CTCS-Cidorz-Train-Concurrent-System">github.com/cid0rz/CTCS-Cidorz-Train-Concurrent-System</a> (MIT licence). The six programs are the author's; four timing lines are changed so that they run with the version of the mod used here (<a href="#the-timing-of-the-vector-coprocessor">the timing</a> says which and why), and the programs are shown with the credit and the licence they came with.</p>
+<p>The idea, in six moves:</p>
+<ol>
+<li>The depot's server starts a <b>round</b> with a tick of <i>grey</i> and sends the <b>dictionary</b> (how many of an item fit in a stack) and the <b>list of channels</b>.</li>
+<li>Each <b>requester</b> that lacks 1000 or more of something picks a channel from the list <em>at random</em> and puts a 1 on it. A channel that carries a 2 has two of them: both try again, from what is left.</li>
+<li>When nobody collides any more, every requester says what it needs <em>on its own channel</em>, all at once, in one tick: how many wagons and locomotives, what goods, how much.</li>
+<li>Every <b>provider</b> reads all the requests at once with vector instructions, keeps those it can fill (goods, trains, amount), picks one at random and bids for it on its channel. Two providers on one request collide, and try again.</li>
+<li>When each provider has a request of its own, they tell the depot how many trains it takes.</li>
+<li>The <b>depot has one station for each channel</b>: the one that listens to a channel with an order asks for its trains one at a time, naming the provider.</li>
+</ol>
+
+<h3>This demo</h3>
+<table>
+<thead><tr><th>Station</th><th>Number</th><th>What it has or wants</th></tr></thead>
+<tbody>
+<tr><td>Requester</td><td><b>1</b></td><td>lacks 1000 wood</td></tr>
+<tr><td>Requester</td><td><b>2</b></td><td>lacks 2000 wood</td></tr>
+<tr><td>Provider</td><td><b>7</b></td><td>6000 wood</td></tr>
+<tr><td>Provider</td><td><b>8</b></td><td>4000 wood</td></tr>
+<tr><td>Channels</td><td>1 to 4</td><td>signals 1, 2, 3 and 4; the depot has a station for each, with its own track and a train</td></tr>
+</tbody>
+</table>
+<p>The repository holds the programs and a mock-up of the circuit without wires and without a program for the stations that load and unload (the author has not written them yet). So the trains here do what the programs ask of them: they go to the provider the depot station names, wait a few seconds there (the loading that is not written), and come back. The booking, which is the heart of the system, is complete.</p>
+{{pic overview | The CTCS demo in Factorio: the loop of track; the requesters' and servers' circuit at the bottom, the providers along the top, and the depot's four stations up the left side.}}
+
+<h2>Running it</h2>
+<h3>In CNSim</h3>
+<p>Open <b>Examples</b> and choose <i>CTCS concurrent train system by cid0rz</i>. It opens with named probes (the signals of the round and the channels on the common wire) and seven lessons in the Test bench. The run is the same every time (each fCPU draws its random numbers from its own seeded sequence); change <code>seed</code> in <code>SETTINGS_CTCS</code> for other rounds.</p>
+<h3>In Factorio</h3>
+<ol>
+<li>Install the <b>fCPU</b> mod (0.5.1 or newer) and <b>flib</b>. No research is needed.</li>
+<li>Import <code>showcases/ctcs/demo.txt</code> and place it on a flat surface with room for about 230 by 230 tiles. It holds the track, stops, signals, circuit, poles and four fuelled trains.</li>
+<li>Connect one of its substations to your power grid.</li>
+<li>Wait ten seconds or so for the mod to set the programs up, then turn the <b>Start switch</b> (a constant combinator in the circuit at the bottom of the loop) on for a moment. (A pulse that comes in the first second after the build is lost: the processors are not yet listening, and nothing starts.)</li>
+</ol>
+<p>The game's dice are not the simulator's: every round differs in who collides with whom. A round that gives nobody an order (for instance two providers that keep bidding for the one request left, see <a href="#a-bug-the-author-may-want-to-know">a bug</a>) ends by itself and the next begins.</p>

@@ -9,7 +9,7 @@ import { Probe, channelOf } from '../../core/probes.js';
 import { SignalID } from '../../core/types/signal.js';
 import { ensureFcpu } from '../../plugins/fcpu/builtin.js';
 import { I, V } from '../builder.js';
-import { buildCts, Cts } from './cts.js';
+import { buildCts, Cts, STATION_NUMBER } from './cts.js';
 
 /** Pins of an entity, as the simulator numbers them. */
 const OUT_GREEN = 4;
@@ -44,7 +44,7 @@ function lessons({ stations }: Cts): TestCase[] {
 
   const poll = lesson('The depot polls the requesters, then the providers', 100);
   poll(depot.main, V('grey'), '=', 2, 16, 16, 'grey 1, then 2, go out in turn: requester 2 is the first that exists');
-  poll(stations[2].main, V('station-number'), '=', 2, 19, 19, 'requester 2 answers with its own number…');
+  poll(stations[2].main, STATION_NUMBER, '=', 2, 19, 19, 'requester 2 answers with its own number…');
   poll(stations[2].main, I('wood'), '=', 2000, 23, 23, '…then what it lacks: 2000 wood');
   poll(depot.main, V('yellow'), '=', 4, 77, 77, 'with an order in hand the depot polls the providers: yellow 1, 2, 3, 4');
   poll(stations[4].main, V('green'), '=', 4, 88, 88, 'provider 4 holds 6000 wood, so it answers green = its number');
@@ -61,14 +61,14 @@ function lessons({ stations }: Cts): TestCase[] {
   slots(depot.aux, V('black'), '=', 1, 135, 135, 'it saw the departure (the memory cell) and cleared it with black');
   slots(depot.aux, V('info'), '=', 20, 165, 189, 'the next train: slot 20 (that train must wait for provider 4’s stop, but it has been told)');
 
-  const load = lesson('The provider releases a train only when it is loaded', 1200);
-  load(stations[4].aux, V('R'), '=', 0, 340, 1140, 'while the wagons fill the aux fCPU says nothing');
-  load(stations[4].aux, V('R'), '=', 2, 1148, 1155, 'a third of the order aboard (680 of 2000): it names requester 2, and the train goes');
+  const load = lesson('The provider releases a train only when it is loaded', 1400);
+  load(stations[4].aux, V('R'), '=', 0, 340, 1340, 'while the wagons fill the aux fCPU says nothing');
+  load(stations[4].aux, V('R'), '=', 2, 1344, 1353, 'a third of the order aboard (680 of 2000): it names requester 2, and the train goes');
 
-  const done = lesson('Both orders are delivered and the trains are home', 8200);
-  done(stations[2].aux, V('D'), '=', 1, 103, 4600, 'requester 2 keeps D = 1 until its last train has left');
-  done(stations[2].aux, V('D'), '=', 0, 4760, 8200, 'then it stops: the order is done and the requester can ask again');
-  done(stations[3].aux, V('D'), '=', 0, 7900, 8200, 'requester 3, served by one train of 2000 iron plates from provider 5, is done too');
+  const done = lesson('Both orders are delivered and the trains are home', 9400);
+  done(stations[2].aux, V('D'), '=', 1, 103, 5500, 'requester 2 keeps D = 1 until its last train has left');
+  done(stations[2].aux, V('D'), '=', 0, 5530, 9400, 'then it stops: the order is done and the requester can ask again');
+  done(stations[3].aux, V('D'), '=', 0, 9075, 9400, 'requester 3, served by one train of 2000 iron plates from provider 5, is done too');
   return cases;
 }
 

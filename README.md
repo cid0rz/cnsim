@@ -79,6 +79,8 @@ The app does not contain the game's art. Where Factorio is installed it reads th
 | | |
 |---|---|
 | **[Handbook](https://cid0rz.github.io/cnsim/)** | Every feature, the architecture and the rail dispatcher 2.0 step by step, with pictures and clips. Also one offline file: [docs/cnsim-handbook.html](docs/cnsim-handbook.html). |
+| [CTS handbook](docs/cts-handbook.html) | The CTS explained in full: the six programs line by line, the circuit around them, one order tick by tick, with pictures and clips from the game (one HTML file, opens offline). |
+| [CTCS handbook](docs/ctcs-handbook.html) | The same for the concurrent system: channels, collisions, vector instructions, the timing measured in the game. |
 | [CTS showcase guide](docs/cts-showcase.md) | cid0rz's train system in fCPU assembly, run with trains: what each of the six programs does and what replaces Smarter Trains' smart stops. |
 | [CTCS showcase guide](docs/ctcs-showcase.md) | cid0rz's concurrent train system: requesters bid for channels at random, collisions are settled by trying again, one round step by step, and the four timing lines that differ. |
 | [Rail dispatcher 2.0 guide](docs/rail-dispatcher-2.0-guide.md) | Learn the train logistics showcase: how it runs, how every row works, exercises. Also [1.0](docs/rail-dispatcher-1.0-how-it-works.md), the [design](docs/rail-dispatcher-2.0-design.md) and the [plan](docs/rail-dispatcher-2.0-plan.md). |

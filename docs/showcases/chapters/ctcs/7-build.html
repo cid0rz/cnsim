@@ -1,0 +1,17 @@
+<h2>Building it in the game</h2>
+<h3>What the in-game checks found</h3>
+<p>The demo was built, powered, started and left to run in a private headless Factorio with the fCPU mod. <code>npm run game-test</code> does it again: the circuit is complete and powered; the channel server's rhythm (grey, dictionary, channels, pink, yellow, the requests, the second yellow) is the simulator's, to the tick; trains go to the providers and come back; and the blueprint exported from that game, built again on a clean surface, does the same. Because the game's dice are not the simulator's the rounds are not: a round with no order is part of the system.</p>
+<h3>Things to know</h3>
+<ul>
+<li><b>The mod only sees builds it is told of.</b> A script that builds ghosts must <code>silent_revive{raise_revive=true}</code>. A player placing a blueprint is always seen.</li>
+<li><b>Processors begin halted</b> unless their blueprint tag says they were running; the demo's start switch starts them. The first round begins with that.</li>
+<li><b>The stack.</b> The programs use no stack instruction; the mod's stack research is not needed.</li>
+<li><b>Goods positions.</b> The number a station gives goods is their position in the dictionary on the wire; in the game that order can differ from the simulator's, so the amount of trains a provider works out (it divides the amount by that position) can too.</li>
+</ul>
+<h3>If it does not start</h3>
+<ul>
+<li>Everything needs power (substations over the circuit: connect one to your grid).</li>
+<li>The fCPU mod 0.5.1 or newer with flib 0.17 or newer, on Factorio 2.1.</li>
+<li>The Start switch: a constant combinator described "Start switch": on, then off, at least ten seconds after the build.</li>
+<li>Trains: the demo's locomotives hold nuclear fuel.</li>
+</ul>

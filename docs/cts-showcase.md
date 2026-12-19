@@ -1,5 +1,7 @@
 # The CTS showcase
 
+> The full document, with every program explained and pictures and clips of the game, is [cts-handbook.html](cts-handbook.html).
+
 The **Cidorz Train System** by cid0rz ([source](https://github.com/cid0rz/CTS-Cidorz-Train-System), MIT) is a train dispatcher written in the assembly of the [fCPU](https://mods.factorio.com/mod/fcpu) mod: nobody wires a dispatcher out of combinators, six small programs do it. This page explains the board CNSim builds for it (**Examples** → *CTS train system by cid0rz*), what changed to make it run without the Smarter Trains mod, and what to try.
 
 The programs are the author's, unchanged. One line of one program differs between two stations of the same kind, as the author's readme says it should: a requester names the goods it wants on line 9.

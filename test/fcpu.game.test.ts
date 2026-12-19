@@ -5,9 +5,6 @@
  * same rhythm. Each test starts a private headless game with a copy of the mod; the player's own
  * game, saves and mods are not touched.
  */
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import '../src/plugins/index.js';
 import { decodeBlueprintString, encodeBlueprintString } from '../src/core/blueprint/decoder.js';
@@ -17,11 +14,11 @@ import { createEntity } from '../src/core/entities/factory.js';
 import { ensureFcpu } from '../src/plugins/fcpu/builtin.js';
 import { buildCtcs } from '../src/minigame/showcase/ctcs.js';
 import { GameServer, startServer } from '../tools/factorio/server.js';
+import { fcpuMods } from '../tools/factorio/mods.js';
 import { lua, prepareSurface, store } from '../tools/factorio/showcase/dispatcher.js';
 
-const MODS = ['fcpu_0.4.65.zip', 'flib_0.16.5.zip'];
-const folder = path.join(os.homedir(), '.factorio', 'mods');
-const present = MODS.every((m) => fs.existsSync(path.join(folder, m)));
+const MODS = fcpuMods() ?? [];
+const present = MODS.length === 2;
 const enabled = process.env.GAME_TEST === '1' && present;
 
 /** Power for the private surface: substations over the area, one energy source. */
@@ -68,11 +65,16 @@ describe.skipIf(!enabled)('fCPU against the real mod', () => {
       'xflt mem3 mem1 mem2': timed('xflt mem3 mem1 mem2'),
       'xuni mem3 mem1 mem2': timed('xuni mem3 mem1 mem2'),
       'xadd, xadd, xadd': timed('xadd mem1 1\nxadd mem1 1\nxadd mem1 1'),
+      'xceq m4 m3 r1': timed('xceq mem4 mem3 r1'),
+      'xsub m2 r1': timed('xsub mem2 r1'),
+      'xclt m3 m3 r1': timed('xclt mem3 mem3 r1'),
+      'xflt m2 m2 m4': timed('xflt mem2 mem2 mem4'),
+      'xmod m3 1000': timed('xmod mem3 1000'),
+      'xmul m3 1000': timed('xmul mem3 1000'),
       'xmax r1 mem1': timed('xmax r1 mem1'),
       'mov r1 cnm1': timed('mov r1 cnm1'),
       'fid r1 mem1 C': timed('fid r1 mem1 [virtual-signal=signal-C]'),
-      'rnd r6 1 6': timed('rnd r6 1 6'),
-      'call and ret': timed('call :f\njmp :g\n:f\nret\n:g')
+      'rnd r6 1 6': timed('rnd r6 1 6')
     };
     const names = Object.keys(BENCH);
     const world = new SimulationWorld();

@@ -11,7 +11,7 @@ import { StorageChest } from '../src/core/entities/storage-chest.js';
 import { appliedPacks, applyPack, removePack } from '../src/core/mods/registry.js';
 import { FCPU_STAND_IN, ensureFcpu } from '../src/plugins/fcpu/builtin.js';
 import { ctsBoard } from '../src/minigame/showcase/cts-board.js';
-import { buildCts, Cts, PROGRAMS, SETTINGS_CTS } from '../src/minigame/showcase/cts.js';
+import { buildCts, Cts, PROGRAMS_RUN, SETTINGS_CTS } from '../src/minigame/showcase/cts.js';
 import { SHOWCASES } from '../src/minigame/showcase/showcases.js';
 
 function setUp() {
@@ -43,23 +43,23 @@ describe('CTS showcase', () => {
   it('runs the author’s programs unchanged, apart from the goods a requester asks for', () => {
     const { cts } = setUp();
     const text = (e: any) => e.programText as string;
-    expect(text(cts.stations[1].main)).toBe(PROGRAMS.SERVER_MAIN);
-    expect(text(cts.stations[1].aux)).toBe(PROGRAMS.SERVER_AUX);
+    expect(text(cts.stations[1].main)).toBe(PROGRAMS_RUN.SERVER_MAIN);
+    expect(text(cts.stations[1].aux)).toBe(PROGRAMS_RUN.SERVER_AUX);
     for (const n of [4, 5]) {
-      expect(text(cts.stations[n].main)).toBe(PROGRAMS.PROVIDER);
-      expect(text(cts.stations[n].aux)).toBe(PROGRAMS.PROVIDER_AUX);
+      expect(text(cts.stations[n].main)).toBe(PROGRAMS_RUN.PROVIDER);
+      expect(text(cts.stations[n].aux)).toBe(PROGRAMS_RUN.PROVIDER_AUX);
     }
-    for (const n of [2, 3]) expect(text(cts.stations[n].aux)).toBe(PROGRAMS.REQUESTER_AUX);
-    expect(text(cts.stations[2].main)).toBe(PROGRAMS.REQUESTER);
+    for (const n of [2, 3]) expect(text(cts.stations[n].aux)).toBe(PROGRAMS_RUN.REQUESTER_AUX);
+    expect(text(cts.stations[2].main)).toBe(PROGRAMS_RUN.REQUESTER);
     // requester 3 wants iron plates: the one line the author's readme says to change
-    expect(text(cts.stations[3].main)).toBe(PROGRAMS.REQUESTER.replace('[item=wood]', '[item=iron-plate]'));
-    expect(text(cts.stations[3].main).split('\n').filter((l, i) => l !== PROGRAMS.REQUESTER.split('\n')[i])).toHaveLength(1);
+    expect(text(cts.stations[3].main)).toBe(PROGRAMS_RUN.REQUESTER.replace('[item=wood]', '[item=iron-plate]'));
+    expect(text(cts.stations[3].main).split('\n').filter((l, i) => l !== PROGRAMS_RUN.REQUESTER.split('\n')[i])).toHaveLength(1);
   });
 
   it('books, loads, delivers and brings every train home', () => {
     const { cts, chestTotal, loads, run, world } = setUp();
     expect(chestTotal(4)).toBe(6000);
-    run(9000);
+    run(12000);
     // 2000 wood: three trains, each carrying its third (the aux fCPU lets one go at 2000 / 3 = 666)
     const wood = loads.filter((l) => l.to?.includes('signal-2'));
     expect(wood).toHaveLength(3);
@@ -81,11 +81,11 @@ describe('CTS showcase', () => {
       expect(world.trains.cargo(n)).toEqual({});
     });
     for (const s of Object.values(cts.stations)) expect((s.aux as any).debug().status, `${s.role} ${s.number}`).toBe('halted');
-  }, 120000);
+  }, 400000);
 
   it('asks again once what was delivered has been used', () => {
     const { cts, chestTotal, loads, run } = setUp();
-    run(9000);
+    run(12000);
     const first = loads.length;
     for (const c of cts.stations[2].chests) {
       c.inventory = [];
@@ -93,10 +93,10 @@ describe('CTS showcase', () => {
     }
     expect(chestTotal(2)).toBe(0);
     // the requester looks at its stock once a minute
-    run(9000);
+    run(12000);
     expect(loads.length - first).toBeGreaterThanOrEqual(3);
     expect(chestTotal(2)).toBeGreaterThanOrEqual(2000);
-  }, 120000);
+  }, 400000);
 
   it('is the same board as a blueprint, with its programs and its trains', () => {
     const { world, run } = setUp();

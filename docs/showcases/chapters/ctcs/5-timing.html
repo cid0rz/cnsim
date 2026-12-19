@@ -1,0 +1,40 @@
+<h2>The timing of the vector coprocessor</h2>
+<p>An fCPU runs one instruction a tick, but the <b>vector instructions</b> are done by a hidden chain of combinators (the mod's "coprocessor") and take longer: the processor waits for the result before the next instruction. A system whose parts talk in pulses of one tick, like this one, lives and dies by those few ticks, so they were <b>measured in a private game</b> and the simulator was made to take the same time. The table is what the game does (fCPU 0.5.1, Factorio 2.1.24; <code>npm run game-test</code> compares the simulator with the game for each line, fCPU 0.4.65 gave the same but for the statistics).</p>
+<table>
+<thead><tr><th>Instruction</th><th>Ticks until the next one runs</th></tr></thead>
+<tbody>
+<tr><td>any scalar instruction (<code>mov</code>, <code>add</code>, <code>fig</code>, <code>idx</code>, <code>rnd</code>, branches…)</td><td>1</td></tr>
+<tr><td><code>slp n</code></td><td>n after the <code>slp</code></td></tr>
+<tr><td><code>btr signal</code> met</td><td>0: the next instruction runs on the same tick</td></tr>
+<tr><td><code>xmov dst src</code> (from a wire, a memory channel, or to <code>out</code>)</td><td>4</td></tr>
+<tr><td><code>xadd</code> <code>xsub</code> <code>xmul</code> <code>xmod</code> <code>xceq</code> <code>xclt</code> <code>xuni</code> and the other arithmetic, bitwise and comparison instructions</td><td>5</td></tr>
+<tr><td><code>xflt dst src mask</code></td><td>6</td></tr>
+<tr><td><code>xmax</code> <code>xmin</code> <code>xmaxi</code> <code>xmini</code></td><td>4 (0.5.1; 1 in 0.4.65)</td></tr>
+<tr><td><code>clr mem1</code> (full / empty), <code>clr out</code> (with something on it / empty), <code>clr</code></td><td>3 / 2, 3 / 1, 2</td></tr>
+</tbody>
+</table>
+<p>Two more facts decide whether a pulse is caught:</p>
+<ul>
+<li><b>An <code>xmov</code> from a wire reads it on the tick it runs, and on no other.</b> A pulse that is on the wire on the tick before or after is not seen. (Measured with a writer and a reader whose distance was changed a tick at a time: only one distance caught it.)</li>
+<li><b>What <code>xmov out …</code> puts on the output shows two ticks after the instruction runs, and <code>clr out</code> takes it away two ticks after it runs.</b> The dictionary is thus on the bus for four ticks, not three.</li>
+</ul>
+
+<h2>The four lines that are timed differently</h2>
+<p>With those numbers the published programs miss each other: the channel server waits <code>slp 8</code> after saying yellow and then copies the wire, expecting the requesters' first numbers; the requesters need ten instructions from yellow to put them on the wire, so they are there one tick <em>after</em> the server looks. The server sees an empty wire and starts over; the round never books. <b>In the private game, with the programs exactly as published, that is what happens</b> (the server never sends its second yellow); with the first line below changed the server and the stations agree with the simulator tick for tick.</p>
+<table>
+<thead><tr><th>Program</th><th>Line</th><th>Changed to</th><th>Why</th></tr></thead>
+<tbody>
+<tr><td><code>CCKey-S.asm</code></td><td>21: <code>slp 8</code> before the first <code>xmov mem2 red</code></td><td><code>slp 9</code></td><td>the requesters' first number is on the wire one tick after the server looks</td></tr>
+<tr><td><code>CCPROV.asm</code></td><td>17: <code>slp 9</code> before the first <code>xmov mem2 red</code></td><td><code>slp 10</code></td><td>the same pulse, for the providers</td></tr>
+<tr><td><code>CCKey-S.asm</code></td><td>24: <code>slp 58</code> between the two yellows</td><td><code>slp 80</code></td><td>a provider needs about 78 ticks to filter the requests with the vector instructions before the second yellow comes (twelve instructions of four to six ticks)</td></tr>
+<tr><td><code>CCKey-S.asm</code></td><td>44: <code>slp 10</code> after <code>:confirm</code></td><td><code>slp 13</code></td><td>a provider needs a few ticks more to work out the trains before green arrives</td></tr>
+</tbody>
+</table>
+<p>The author tuned these numbers to some version of the mod; with the one used here they are short. If yours is different, these are the places to look.</p>
+
+<h3>Other things the board does for the timing</h3>
+<ul>
+<li>One line of each depot station differs: <code>mov r1 mem1[k]</code>, the author's own instruction to change it for each channel.</li>
+<li>The server's main fCPU starts four ticks after the stations (see <a href="#the-circuit-around-the-programs">the circuit</a>): without it, the providers, which have a longer start than the requesters, are not yet waiting when grey comes and sit out the round.</li>
+<li>The signal names <code>signal-station-number</code> and <code>signal-destination</code> of Smarter Trains become <code>signal-S</code> and <code>signal-Y</code>, as in the CTS.</li>
+</ul>

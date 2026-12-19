@@ -1,0 +1,36 @@
+<h2>What the system is</h2>
+<p>The <b>Cidorz Train System</b> (CTS) is a train dispatcher by <b>cid0rz</b>, written in the assembly language of the <a href="https://mods.factorio.com/mod/fcpu">fCPU</a> mod: a processor you can place in Factorio, program with a few dozen lines of text and wire like a combinator. Where other dispatchers are built from hundreds of combinators, the CTS is six small programs, and the circuit around them is only what connects them: a few combinators that turn one signal into another, and the train stops.</p>
+<p>The source is <a href="https://github.com/cid0rz/CTS-Cidorz-Train-System">github.com/cid0rz/CTS-Cidorz-Train-System</a> (MIT licence). The six programs here are the author's, as published, with the credit and the licence they came with; the board that wires them was rebuilt for this document so that it runs on a real railway in Factorio without Smarter Trains.</p>
+<p>Three kinds of station take part:</p>
+<ul>
+<li>A <b>provider</b> holds goods in chests and loads them into the wagons of a train that comes.</li>
+<li>A <b>requester</b> wants to keep so much of an item in its chests; when it has less, it asks.</li>
+<li>The <b>depot</b> is where empty trains wait. It asks the requesters, one after another, whether they need anything; asks the providers, one after another, whether one can fill the order; works out how many trains it takes; and sends them.</li>
+</ul>
+<p>Nobody addresses anybody by name: stations have <em>numbers</em>, carried as the value of a signal, and the programs speak by putting a number on the one red wire they share. The trains are told where to go by the same kind of number, through a handful of combinators that turn it into the icon of the stop.</p>
+
+<h3>This demo</h3>
+<table>
+<thead><tr><th>Station</th><th>Number</th><th>What it has or wants</th></tr></thead>
+<tbody>
+<tr><td>Provider</td><td><b>4</b></td><td>6000 wood in four chests</td></tr>
+<tr><td>Provider</td><td><b>5</b></td><td>4000 iron plates</td></tr>
+<tr><td>Requester</td><td><b>2</b></td><td>wants to keep 2000 wood</td></tr>
+<tr><td>Requester</td><td><b>3</b></td><td>wants to keep 2000 iron plates</td></tr>
+<tr><td>Depot</td><td>1</td><td>three slots, one train in each (a locomotive and four wagons)</td></tr>
+</tbody>
+</table>
+<p>Five stations and three trains stand on the loop of track of the rail dispatcher showcase: providers along the top, requesters along the bottom, the depot up the left side, trains running clockwise, so that a train that leaves the depot passes the providers, then the requesters, then is home again.</p>
+{{pic overview | The CTS demo in Factorio, from far above: the loop of track with the providers along the top, the requesters along the bottom and the depot on the left.}}
+
+<h2>Running it</h2>
+<h3>In CNSim</h3>
+<p>Open <b>Examples</b> and choose <i>CTS train system by cid0rz</i>. The board is built in code (<code>src/minigame/showcase/cts.ts</code>), opens with named probes in the logic analyzer, and comes with five lessons in the Test bench. The simulator needs no mod: a stand-in with the fCPU's name and size is used unless you imported the real one under <b>Mods</b>.</p>
+<h3>In Factorio</h3>
+<ol>
+<li>Install the <b>fCPU</b> mod (0.5.1 or newer; this document was checked with 0.5.1) and its library <b>flib</b>. The programs use no stack instructions, so no research is needed.</li>
+<li>Copy the blueprint in <code>showcases/cts/demo.txt</code> and import it (<b>Import string</b> in the blueprint library), then place it in the editor or on a flat surface that has room for about 230 by 230 tiles. It holds the track, the stops, the signals, the circuit, the poles, the chests with their stock and the three fuelled trains.</li>
+<li>Give it electricity: connect any of its substations to your grid (or, for a test, place an infinity power source next to one).</li>
+<li>Wait ten seconds or so for the mod to set the programs up, then turn the <b>Start switch</b> (a constant combinator near the depot's circuit) on for a moment. Every processor except the depot's starts halted and waits for it. (A pulse that comes in the first second after the build is lost: the processors are not yet listening.)</li>
+</ol>
+<p>The trains run by themselves from there: the depot polls, books and sends them, about three minutes of game time later two thousand wood and two thousand iron plates lie in the requesters' chests and the trains are home.</p>
