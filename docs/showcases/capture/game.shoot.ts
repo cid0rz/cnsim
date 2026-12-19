@@ -103,8 +103,10 @@ it.skipIf(!shows.includes('ctcs'))('CTCS pictures and clips', async () => {
     if (want('stills')) {
       keep(await s.still('overview', P({ x: 90, y: 100 }), { w: 2000, h: 2200 }, 0.25), out, 'overview');
       keep(await s.still('depot', P({ x: -28, y: 92 }), { w: 1900, h: 1600 }, 0.75), out, 'depot');
-      // the servers and the requesters share a row of the circuit: the middle of their parts
-      const parts = [c.main, c.key, c.depot, ...Object.values(c.requesters)];
+      keep(await s.still('provider', P({ x: c.providerStops[7].position.x - 10, y: c.providerStops[7].position.y - 6 }), { w: 1900, h: 900 }, 1), out, 'provider');
+      keep(await s.still('requester', P({ x: c.requesterStops[1].position.x + 10, y: c.requesterStops[1].position.y + 6 }), { w: 1900, h: 900 }, 1), out, 'requester');
+      // the servers: the middle of their parts
+      const parts = [c.main, c.key, c.depot];
       const mid = { x: parts.reduce((a, e) => a + e.position.x, 0) / parts.length, y: parts.reduce((a, e) => a + e.position.y, 0) / parts.length };
       keep(await s.still('circuit', P(mid), { w: 1900, h: 1000 }, 1), out, 'circuit');
     }
@@ -113,7 +115,27 @@ it.skipIf(!shows.includes('ctcs'))('CTCS pictures and clips', async () => {
     // the trains leaving the depot at the start of a round
     await until(s, `local n=0 for _,t in ipairs(game.train_manager.get_trains{surface=game.surfaces.${s.surface}}) do if t.state~=defines.train_state.wait_station then n=n+1 end end rcon.print(n)`, (r) => Number(r) > 0, 600000);
     if (want('dispatch')) keepClip(await s.clip('dispatch', 100, 10, () => `rcon.print(helpers.table_to_json({x=${P({ x: -28, y: 92 }).x},y=${P({ x: -28, y: 92 }).y}}))`, { w: 1280, h: 960 }, 0.4), out, 'dispatch');
-    if (want('round')) keepClip(await s.clip('round', 100, 30, () => `rcon.print(helpers.table_to_json({x=${P({ x: 90, y: 100 }).x},y=${P({ x: 90, y: 100 }).y}}))`, { w: 1280, h: 1400 }, 0.2), out, 'round');
+    if (want('delivery')) {
+      // one of the trains that set off, not one that waits its turn at the depot
+      await lua(s.server, `for _,t in ipairs(game.train_manager.get_trains{surface=game.surfaces.${s.surface}}) do if t.state~=defines.train_state.wait_station then storage.go=t end end rcon.print(tostring(storage.go~=nil))`);
+      keepClip(await s.clip('delivery', 70, 70, () => `rcon.print(helpers.table_to_json(storage.go.front_stock.position))`, { w: 1280, h: 720 }, 0.5), out, 'delivery');
+    }
+    if (want('loading')) {
+      // whichever provider gets a train first: the dice of the game choose
+      const stops = [7, 8].map((n) => c.providerStops[n].position);
+      const look = stops.map((p) => { const at = P(p); return `do local st=game.surfaces.${s.surface}.find_entities_filtered{name="train-stop",position={${at.x},${at.y}},radius=2}[1] local t=st and st.get_stopped_train() if t and t.get_item_count("wood")<400 then found=${stops.indexOf(p) + 1} end end`; });
+      await lua(s.server, 'game.speed=1 game.tick_paused=true rcon.print("")');
+      let found = 0;
+      for (let i = 0; i < 2000 && !found; i++) {
+        await lua(s.server, 'game.ticks_to_run=30');
+        await wait(60);
+        found = Number(await lua(s.server, `local found=0 ${look.join(' ')} rcon.print(found)`));
+      }
+      if (!found) throw new Error('no train reached a provider');
+      const here = P({ x: stops[found - 1].x - 14, y: stops[found - 1].y - 3 });
+      keepClip(await s.clip('loading', 60, 16, () => `rcon.print(helpers.table_to_json({x=${here.x},y=${here.y}}))`, { w: 1280, h: 560 }, 1), out, 'loading');
+    }
+    if (want('round')) keepClip(await s.clip('round', 60, 50, () => `rcon.print(helpers.table_to_json({x=${P({ x: 90, y: 100 }).x},y=${P({ x: 90, y: 100 }).y}}))`, { w: 1280, h: 1400 }, 0.2), out, 'round');
   } finally {
     await s.stop();
   }

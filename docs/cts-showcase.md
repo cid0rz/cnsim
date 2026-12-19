@@ -6,6 +6,8 @@ The **Cidorz Train System** by cid0rz ([source](https://github.com/cid0rz/CTS-Ci
 
 The programs are the author's, unchanged. One line of one program differs between two stations of the same kind, as the author's readme says it should: a requester names the goods it wants on line 9.
 
+**What is cid0rz's and what was added:** the system, protocol and programs are the author's; the circuit on this board was built for CNSim. The full list is in [authorship](fcpu-showcases-authorship.md).
+
 ## What is on the board
 
 Five stations, three trains. Every station is a pair of fCPUs: a **main** one that talks on the common red wire, and an **aux** one that handles the order once it is booked.

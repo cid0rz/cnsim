@@ -6,6 +6,7 @@ import type { Probe } from '../../core/probes.js';
 import { lessonBoard } from './rail-dispatcher-2-board.js';
 import { ctsBoard } from './cts-board.js';
 import { ctcsBoard } from './ctcs-board.js';
+import { cts2Board, ctcs2Board } from './v2-board.js';
 
 export interface Showcase {
   id: string;
@@ -29,6 +30,20 @@ export const SHOWCASES: Showcase[] = [
     setUp: lessonBoard
   },
   {
+    id: 'ctcs-2',
+    title: 'CTCS concurrent train system 2 (fCPU, three goods, control room)',
+    description:
+      'The CTCS of cid0rz with a control room by the depot and three switches: run once fills every requester, run continuously has robots take the goods back to the providers so it goes round for ever, reset returns to the starting point. Wood, iron and copper; roboports, radar and big electric poles. Needs the fCPU mod for the real thing.',
+    build: ctcs2Board
+  },
+  {
+    id: 'cts-2',
+    title: 'CTS train system 2 (fCPU, three goods, control room)',
+    description:
+      'The CTS of cid0rz, where the depot polls each station in turn, with the same control room, switches, goods and robots as the CTCS 2, to compare the two. Needs the fCPU mod for the real thing.',
+    build: cts2Board
+  },
+  {
     id: 'cts',
     title: 'CTS train system by cid0rz (fCPU, with trains)',
     description:
@@ -39,7 +54,7 @@ export const SHOWCASES: Showcase[] = [
     id: 'ctcs',
     title: 'CTCS concurrent train system by cid0rz (fCPU, with trains)',
     description:
-      'The sequel to the CTS: no one is polled in turn. Requesters pick a channel at random, collisions are settled by trying again, all the requests go out at once, providers bid for them and the depot sends the trains from the station that listens to the order’s channel. The author’s programs, in fCPU assembly, with four timing lines changed. Stands on the rail dispatcher’s loop of track, so that it can be built in the game (showcases/ctcs/demo.txt). Needs the fCPU mod for the real thing; a stand-in lets the board run without it. Eight stations and four trains, with seven lessons.',
+      'The sequel to the CTS: no one is polled in turn. Requesters pick a channel at random, collisions are settled by trying again, all the requests go out at once, providers bid for them and the depot sends the trains from the station that listens to the order’s channel. Goods make the whole trip: loaded from the providers’ chests, delivered into the requesters’. The author’s programs, in fCPU assembly, with a few lines changed or added. Stands on the rail dispatcher’s loop of track, so that it can be built in the game (showcases/ctcs/demo.txt). Needs the fCPU mod for the real thing; a stand-in lets the board run without it. Eight stations and four trains, with seven lessons.',
     build: ctcsBoard
   },
   {

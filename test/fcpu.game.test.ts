@@ -96,7 +96,7 @@ describe.skipIf(!enabled)('fCPU against the real mod', () => {
     }
 
     await prepareSurface(game, 'play', [[-20, -20], [160, 40]]);
-    await lua(game, power('for x=0,140,16 do s.create_entity{name="substation",position={x,8},force="player"} end') + ' game.tick_paused=true');
+    await lua(game, power('for x=0,160,16 do s.create_entity{name="substation",position={x,8},force="player"} end') + ' game.tick_paused=true');
     for (const [k, n] of names.entries()) {
       await lua(
         game,
@@ -123,6 +123,78 @@ rcon.print("ok")`
     };
     // the instruction under test lies between the first two pulses (the first pair is the one to compare)
     for (const [k, n] of names.entries()) expect(gaps(rows.map((r) => r[k]).join('')), n).toEqual(gaps(sim[k].join('')));
+  }, 300000);
+
+  it('clears in as many ticks, and refuses the same writes to memory cells', async () => {
+    const A = '[virtual-signal=signal-A]';
+    const mark = (n: number) => `mov out2 ${n}${A}`;
+    const used = (before: string, x: string) => `${before}\nslp 10\n${mark(1)}\n${x}\n${mark(2)}\nslp 100`;
+    const write = (x: string) => `${mark(1)}\nxmov mem1 red\nslp 10\n${x}\n${mark(2)}\nslp 100`;
+    const BENCH: Record<string, string> = {
+      'clr out, never': `${mark(1)}\nclr out\n${mark(2)}\nslp 100`,
+      'clr out, used': used('xmov out red\nslp 10\nclr out', 'clr out'),
+      'clr mem1, never': `${mark(1)}\nclr mem1\n${mark(2)}\nslp 100`,
+      'clr mem1, used': used('xmov mem1 red', 'clr mem1'),
+      'clr mem1, other used': used('xmov mem2 red', 'clr mem1'),
+      'clr mem': used('xmov mem3 red', 'clr mem'),
+      'clr': used('xmov mem1 red', 'clr'),
+      'mov number into a cell': write('mov mem1[1] 0'),
+      'mov number register into a cell': write('mov r1 5\nmov mem1[1] r1'),
+      'mov type into a cell': write(`mov mem1[1] ${A}`),
+      'mov signal past the end': write(`mov mem1[50] 3${A}`),
+      'mov empty cell into a cell': write('mov mem2[1] mem2[2]'),
+      'ssv an empty cell': write('ssv mem2[1] 5'),
+      'ssv a cell': write(`mov mem2[1] 5${A}\nssv mem2[1] 9`),
+      'add to a cell': write(`mov mem2[1] 5${A}\nadd mem2[1] 2`),
+      'clr a cell': write('clr mem1[1]'),
+      'fid that finds nothing': write(`mov r1 1${A}\nfid r1 mem1 [virtual-signal=signal-Z]\nssv r1 3\nmov out1 r1`),
+      'fir that finds nothing': write(`mov r1 1${A}\nfir r1 [virtual-signal=signal-Z]\nssv r1 3\nmov out1 r1`),
+      'sst a cell': write(`mov mem2[1] 5${A}\nsst mem2[1] [virtual-signal=signal-B]`)
+    };
+    const names = Object.keys(BENCH);
+    const TICKS = 60;
+    /** What one processor did: the line it failed on, or the ticks between its two marks. */
+    const verdict = (seen: number[], line: number) => (line ? `error on line ${line}` : `${seen.indexOf(2) - seen.indexOf(1)} ticks`);
+
+    const world = new SimulationWorld();
+    world.maxHistoryLength = 2;
+    const cpus = names.map((n, k) => {
+      const cpu: any = createEntity('fcpu', world.getNextEntityId(), { x: 4 + 8 * k, y: 0 }, 0);
+      cpu.setProgram(BENCH[n]);
+      world.addEntity(cpu);
+      const c = new ConstantCombinator(world.getNextEntityId(), { x: 4 + 8 * k, y: 4.5 }, 0, [{ enabled: true, filters: [{ signal: { type: 'virtual', name: 'signal-C' }, count: 7 }] }]);
+      world.addEntity(c);
+      world.addWire(cpu.id, 1, c.id, 1, 'red');
+      const probe = new ConstantCombinator(world.getNextEntityId(), { x: 6 + 8 * k, y: 4.5 }, 0, []);
+      world.addEntity(probe);
+      world.addWire(cpu.id, 3, probe.id, 1, 'red');
+      return cpu;
+    });
+    const marks: number[][] = names.map(() => []);
+    for (let t = 0; t < TICKS; t++) {
+      world.step();
+      cpus.forEach((cpu, k) => marks[k].push(world.getNetworkSignals(cpu.id, 3)['virtual:signal-A'] ?? 0));
+    }
+    const sim = names.map((_, k) => verdict(marks[k], cpus[k].debug().status === 'error' ? cpus[k].debug().line : 0));
+
+    await prepareSurface(game, 'play', [[-20, -20], [200, 40]]);
+    await lua(game, power('for x=0,176,16 do s.create_entity{name="substation",position={x,8},force="player"} end') + ' game.tick_paused=true storage.bench={} rcon.print("")');
+    for (const [k, n] of names.entries()) {
+      await lua(
+        game,
+        `local s=game.surfaces.play local g=s.create_entity{name="entity-ghost",inner_name="fcpu",position={${4 + 8 * k},0},force="player",tags={fcpu={t="${escape(BENCH[n])}",r=true}}} g.silent_revive{raise_revive=true}
+local e=s.find_entities_filtered{name="fcpu",position={${4 + 8 * k},0},radius=1}[1] local c=s.create_entity{name="constant-combinator",position={${4 + 8 * k},4.5},force="player"}
+local cb=c.get_or_create_control_behavior() local sec=cb.get_section(1) or cb.add_section() sec.set_slot(1,{value={type="virtual",name="signal-C",quality="normal"},min=7})
+e.get_wire_connector(defines.wire_connector_id.combinator_input_red,true).connect_to(c.get_wire_connector(defines.wire_connector_id.circuit_red,true),false) storage.bench[${k + 1}]=e rcon.print("")`
+      );
+    }
+    // the mod's error signal carries the line that failed (its name would look like a failure of the command)
+    const read = `local o={} for i,e in ipairs(storage.bench) do local mark,line=0,0 for _,x in pairs(e.get_signals(defines.wire_connector_id.combinator_output_red) or {}) do if x.signal.name=="signal-A" then mark=x.count elseif x.signal.name=="signal-fcpu-error" then line=x.count end end o[i]=mark..":"..line end rcon.print(game.tick.." "..table.concat(o," "))`;
+    const base = Number(await lua(game, 'rcon.print(game.tick)'));
+    const rows = (await steps(game, TICKS, read, base)).map((r) => r.split(' ').map((v) => v.split(':').map(Number)));
+    const real = names.map((_, k) => verdict(rows.map((r) => r[k][0]), Math.max(...rows.map((r) => r[k][1]))));
+
+    expect(Object.fromEntries(names.map((n, k) => [n, sim[k]]))).toEqual(Object.fromEntries(names.map((n, k) => [n, real[k]])));
   }, 300000);
 
   /** The channel server's rhythm on the common wire, in the simulator and in the game, for one version of the board. */

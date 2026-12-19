@@ -94,11 +94,11 @@ it('CTCS', () => {
     { group: 'server', label: 'cyan: providers, bid', read: out(world, c.key, R, V('cyan')) },
     { group: 'server', label: 'green: booking over', read: out(world, c.key, R, V('green')) },
     ...[1, 2, 3, 4].map((n) => ({ group: 'the common wire', label: `channel ${n}`, read: net(world, c.key, 1, V(String(n))) })),
+    { group: 'depot', label: 'station 2: P', read: out(world, c.slots[1].fcpu, GR, V('P')) },
     { group: 'depot', label: 'station 3: P', read: out(world, c.slots[2].fcpu, GR, V('P')) },
-    { group: 'depot', label: 'station 4: P', read: out(world, c.slots[3].fcpu, GR, V('P')) },
     { group: 'depot', label: 'white: next round', read: out(world, c.depot, GR, V('white')) }
   ];
-  const ticks = 3300;
+  const ticks = 4300;
   write('ctcs-timeline.json', { ticks, rows: record(world, rows, ticks) });
   const board = new SimulationWorld();
   ctcsBoard(board);

@@ -51,6 +51,7 @@ const fail = (text: string): never => {
 };
 
 const QUALITY_LEVEL: Record<string, number> = { normal: 0, uncommon: 1, rare: 2, epic: 3, legendary: 5 };
+const NOT_A_SIGNAL = 'A memory cell takes a signal, not a bare number or a type alone';
 const lmod = (a: number, b: number) => a - Math.floor(a / b) * b;
 const int = (n: number) => n | 0;
 const I32 = 2 ** 31;
@@ -62,7 +63,13 @@ export const MEMORY_CHANNELS = 4;
  * How long a vector instruction holds the next one back, measured in the game: the coprocessor is
  * a chain of combinators, so a move takes four ticks, arithmetic and comparisons five, a filter six.
  */
-const VECTOR_TICKS = { move: 4, calc: 5, filter: 6, clearFull: 3, clearEmpty: 2 };
+const VECTOR_TICKS = { move: 4, calc: 5, filter: 6 };
+/**
+ * Clearing, measured in the game. A target that a vector instruction has written at least once
+ * takes `used` ticks to clear from then on, empty or not; before that `out` is cleared like any
+ * scalar, and a memory channel (or a bare `clr`) takes two.
+ */
+const CLEAR_TICKS = { used: 3, out: 1, memory: 2 };
 /** What goes to the output through the coprocessor shows (and what clears it goes) this many ticks after the instruction. */
 const VECTOR_OUT_DELAY = 2;
 const rotl = (a: number, b: number) => ((int(a) << (b & 31)) | (int(a) >>> (32 - (b & 31)))) | 0;
@@ -75,6 +82,14 @@ export class FcpuCore {
   out = new Map<number, Sig>();
   /** The four memory channels, and what `xmov out …` put on the output: sets of signals. */
   mem: SignalMap[] = [];
+  /**
+   * The mod's numbering of each channel's cells, measured in the game: a signal gets the next number
+   * the first time it is looked up (`idx`, or a cell read), not its place among the channel's signals.
+   * Writing the channel as a whole, or clearing it, starts over.
+   */
+  private memOrder: (string | undefined)[][] = [];
+  /** What a vector instruction has ever written since the program started: `out` at 0, `mem1`… at 1…4. */
+  private vectorWritten: boolean[] = [];
   vecOut: SignalMap = createSignalMap();
   /** What the vector coprocessor is about to put on the output (or clear from it), and when. */
   private pendingOut: { at: number; map: SignalMap }[] = [];
@@ -133,6 +148,8 @@ export class FcpuCore {
     this.regs = Array.from({ length: REGISTERS + 1 }, () => ({ count: 0 }));
     this.out.clear();
     this.mem = Array.from({ length: MEMORY_CHANNELS }, () => createSignalMap());
+    this.memOrder = [];
+    this.vectorWritten = [];
     this.vecOut = createSignalMap();
     this.pendingOut = [];
     this.busy = 0;
@@ -170,7 +187,7 @@ export class FcpuCore {
   /** Everything that changes while it runs, to go back to a tick. */
   snapshot(): unknown {
     return structuredClone({
-      regs: this.regs, out: [...this.out], mem: this.mem, vecOut: this.vecOut, pendingOut: this.pendingOut, busy: this.busy, rngState: this.rngState, stack: this.stack, sp: this.sp, bp: this.bp, ip: this.ip, status: this.status, clock: this.clock,
+      regs: this.regs, out: [...this.out], mem: this.mem, memOrder: this.memOrder, vectorWritten: this.vectorWritten, vecOut: this.vecOut, pendingOut: this.pendingOut, busy: this.busy, rngState: this.rngState, stack: this.stack, sp: this.sp, bp: this.bp, ip: this.ip, status: this.status, clock: this.clock,
       error: this.error, wakeAt: this.wakeAt, stepOnce: this.stepOnce, sleepAdvances: this.sleepAdvances, seen: [...this.seen]
     });
   }
@@ -179,6 +196,8 @@ export class FcpuCore {
     this.regs = s.regs;
     this.out = new Map(s.out);
     this.mem = s.mem;
+    this.memOrder = s.memOrder ?? [];
+    this.vectorWritten = s.vectorWritten ?? [];
     this.vecOut = s.vecOut;
     this.pendingOut = s.pendingOut ?? [];
     this.busy = s.busy;
@@ -370,7 +389,7 @@ export class FcpuCore {
         return { count: this.program.labels.get(op.name) ?? fail(`There is no label :${op.name}`) };
       case 'mem': {
         const cell = this.memCell(op);
-        return cell === undefined ? fail('A whole memory channel is not a value; use a cell such as mem1[1]') : this.memList(op.n)[cell - 1] ?? { count: 0 };
+        return cell === undefined ? fail('A whole memory channel is not a value; use a cell such as mem1[1]') : this.readCell(op.n, cell);
       }
       default:
         return fail('The logistic network channel is not simulated here yet');
@@ -388,6 +407,20 @@ export class FcpuCore {
     const map = this.channel(n);
     return sortedKeys(map).map((k) => ({ type: parseSignalKey(k), count: map[k] }));
   }
+  private order(n: number): (string | undefined)[] {
+    return (this.memOrder[n - 1] ??= []);
+  }
+  private readCell(n: number, cell: number): Sig {
+    const map = this.channel(n);
+    const order = this.order(n);
+    let key = order[cell - 1];
+    if (key === undefined) {
+      key = sortedKeys(map)[cell - 1];
+      if (key === undefined) return { count: 0 };
+      order[cell - 1] = key;
+    }
+    return { type: parseSignalKey(key), count: map[key] ?? 0 };
+  }
   /** The cell a memory operand names, or undefined for the channel as a whole. */
   private memCell(op: Extract<Operand, { k: 'mem' }>): number | undefined {
     if (op.cell === undefined) return undefined;
@@ -396,8 +429,11 @@ export class FcpuCore {
   private putCell(op: Extract<Operand, { k: 'mem' }>, s: Sig): void {
     const cell = this.memCell(op);
     if (cell === undefined) return fail('Write one cell of a memory channel, such as mem1[1], or use a vector instruction');
+    // (the mod also refuses a register that was given a plain number; here that cannot be told from one that is empty when the number is 0)
+    if (!s.type && s.count) fail(NOT_A_SIGNAL);
     const map = this.channel(op.n);
-    const old = sortedKeys(map)[cell - 1];
+    const old = this.order(op.n)[cell - 1] ?? sortedKeys(map)[cell - 1];
+    if (s.type) this.order(op.n)[cell - 1] = signalKey(s.type);
     if (old !== undefined) delete map[old];
     if (s.type && s.count) map[signalKey(s.type)] = wrap(s.count);
   }
@@ -417,7 +453,9 @@ export class FcpuCore {
     return fail('That is not a set of signals: use red, green, input, a memory channel such as mem1, or out');
   }
   private setVec(op: Operand, map: SignalMap): void {
-    if (op.k === 'mem' && op.cell === undefined) (this.channel(op.n), (this.mem[op.n - 1] = this.clean(map)));
+    if (op.k === 'mem' && op.cell === undefined) this.vectorWritten[op.n] = true;
+    else if (op.k === 'out' && op.bare) this.vectorWritten[0] = true;
+    if (op.k === 'mem' && op.cell === undefined) (this.channel(op.n), (this.memOrder[op.n - 1] = []), (this.mem[op.n - 1] = this.clean(map)));
     else if (op.k === 'out' && op.bare) this.sendOut(map);
     else fail('A vector instruction writes to a memory channel (mem1 to mem4) or to out');
   }
@@ -467,9 +505,13 @@ export class FcpuCore {
     if (op.k === 'mem') return this.putCell(op, s);
     fail(`${op.k === 'wire' || op.k === 'ro' ? 'An input' : 'That'} cannot be written to`);
   }
+  /** What a lookup leaves: a signal that is not there empties the destination, type and all (measured in the game). */
+  private found(op: Operand, type: Sig['type'], count: number | undefined): void {
+    this.put(op, count ? { type, count } : { count: 0 });
+  }
   private setCount(op: Operand, count: number): void {
     if (Number.isNaN(count)) fail('Division by zero');
-    if (op.k === 'mem') return this.putCell(op, { type: this.get(op).type, count });
+    if (op.k === 'mem') return fail('Arithmetic cannot write a memory cell: work in a register and mov it there');
     if (op.k !== 'reg' && op.k !== 'var' && op.k !== 'out') return fail('That cannot be written to');
     const c = this.cell(op);
     c.set({ type: c.get().type, count });
@@ -562,20 +604,24 @@ export class FcpuCore {
           this.out.clear();
           this.sendOut(createSignalMap());
           this.mem = Array.from({ length: MEMORY_CHANNELS }, () => createSignalMap());
-          this.takes(2);
+          this.memOrder = [];
+          this.takes(this.vectorWritten.some(Boolean) ? CLEAR_TICKS.used : CLEAR_TICKS.memory);
         } else {
           for (const op of a) {
             if (op.k === 'out' && op.bare) {
-              this.takes(Object.keys(this.vecOut).length ? VECTOR_TICKS.clearFull : 1);
+              this.takes(this.vectorWritten[0] ? CLEAR_TICKS.used : CLEAR_TICKS.out);
               this.out.clear();
               this.sendOut(createSignalMap());
             } else if (op.k === 'mem' && op.n === 0) {
-              this.takes(this.mem.some((m) => Object.keys(m).length) ? VECTOR_TICKS.clearFull : VECTOR_TICKS.clearEmpty);
+              this.takes(this.vectorWritten.slice(1).some(Boolean) ? CLEAR_TICKS.used : CLEAR_TICKS.memory);
               this.mem = Array.from({ length: MEMORY_CHANNELS }, () => createSignalMap());
+              this.memOrder = [];
             } else if (op.k === 'mem' && op.cell === undefined) {
-              this.takes(Object.keys(this.channel(op.n)).length ? VECTOR_TICKS.clearFull : VECTOR_TICKS.clearEmpty);
+              this.channel(op.n);
+              this.takes(this.vectorWritten[op.n] ? CLEAR_TICKS.used : CLEAR_TICKS.memory);
               this.mem[op.n - 1] = createSignalMap();
-            } else if (op.k === 'mem') this.putCell(op, { count: 0 });
+              this.memOrder[op.n - 1] = [];
+            } else if (op.k === 'mem') fail('A single memory cell cannot be cleared: the mod stops with an error');
             else if (op.k === 'reg' || op.k === 'out' || op.k === 'var') this.put(op, { count: 0 });
             else fail('That cannot be cleared');
           }
@@ -584,14 +630,24 @@ export class FcpuCore {
       }
       case 'mov': {
         need(2, Infinity);
-        const src = this.get(a[a.length - 1]);
-        for (const dst of a.slice(0, -1)) this.put(dst, src);
+        const from = a[a.length - 1];
+        const src = this.get(from);
+        // a cell takes a signal: a number written in the program, or a type without a count, is none
+        const bare = from.k === 'num' || (from.k === 'sig' && from.v === undefined);
+        for (const dst of a.slice(0, -1)) {
+          if (bare && dst.k === 'mem') fail(NOT_A_SIGNAL);
+          this.put(dst, src);
+        }
         return 'next';
       }
       case 'ssv': {
         need(2, Infinity);
         const v = this.value(a[a.length - 1]);
-        for (const dst of a.slice(0, -1)) this.setCount(dst, v);
+        for (const dst of a.slice(0, -1)) {
+          // the one instruction that changes a cell's number, and only when the cell holds a signal
+          if (dst.k === 'mem') this.putCell(dst, { type: this.get(dst).type ?? fail(NOT_A_SIGNAL), count: v });
+          else this.setCount(dst, v);
+        }
         return 'next';
       }
       case 'sst': {
@@ -605,6 +661,7 @@ export class FcpuCore {
         const q = a[a.length - 1];
         const quality = q.k === 'str' ? q.s : q.k === 'sig' ? q.sig.name : (this.type(q)?.quality ?? 'normal');
         for (const dst of a.slice(0, -1)) {
+          if (dst.k === 'mem') fail('The quality of a memory cell cannot be set: the mod stops with an error');
           const s = this.get(dst);
           this.put(dst, { type: s.type && { ...s.type, quality: quality === 'normal' ? undefined : quality }, count: s.count });
         }
@@ -617,18 +674,22 @@ export class FcpuCore {
         const t = this.type(a[name === 'fid' ? 2 : 1]);
         if (name === 'fid' && a[1].k === 'mem') {
           if (!t) fail('That has no type to look for');
-          this.put(a[0], { type: t, count: this.memList(a[1].n).find((s) => sameType(s.type, t))?.count ?? 0 });
+          this.found(a[0], t, this.memList(a[1].n).find((s) => sameType(s.type, t))?.count);
           return 'next';
         }
         const color = name === 'fid' ? wireOf(a[1]) : name === 'fir' ? 'red' : 'green';
-        this.put(a[0], { type: t, count: find(color, t) });
+        this.found(a[0], t, find(color, t));
         return 'next';
       }
       case 'idx': {
         need(3);
         const t = this.type(a[2]);
         if (a[1].k === 'mem') {
-          this.put(a[0], { count: this.memList(a[1].n).findIndex((s) => sameType(s.type, t)) + 1 });
+          if (!t) fail('That has no type to look for');
+          const order = this.order(a[1].n);
+          let at = order.indexOf(signalKey(t!));
+          if (at < 0) order[(at = order.length)] = signalKey(t!);
+          this.put(a[0], { count: at + 1 });
           return 'next';
         }
         const color = wireOf(a[1]);

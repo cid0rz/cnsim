@@ -1,11 +1,23 @@
-<h2>Two rounds of the demo</h2>
-<h3>Round 1: one collision between requesters</h3>
-<p>See <a href="#a-round-step-by-step">the step-by-step chapter</a>: the two requesters pick channel 4 together at tick 33 and agree at tick 61; the providers pick different requests at once; five trains are booked (two on channel 3 for provider 7, three on channel 4 for provider 8), and the round ends when the last of them has left, at tick 2846.</p>
-{{timeline ctcs | 0 | 2900 | Round 1, in the simulator: the booking takes the first 260 ticks; the rest is the trains leaving one by one, each when the one before has come back to its slot.}}
-{{clip round | A round in Factorio, from the depot's side: trains leave their slots one after another and the stations ask for the next.}}
-<h3>Round 2: collisions of providers</h3>
-{{timeline ctcs | 2850 | 3200 | The second round: a requester collision at 2878, then the providers' cyan: both pick the request on channel 4 (tick 3072), try again (both pick channel 1: 3092) and finally separate (3112).}}
-<p>With two requests left, two providers pick the same one about half the time. A provider that has collided picks again (line 45: <code>rnd r7 1 cnm2</code> is inside the loop), so they separate within a few tries; here it takes three. With one request left and two providers, nothing separates them, see <a href="#a-bug-the-author-may-want-to-know">the bug above</a>.</p>
+<h2>The demo's run</h2>
+<h3>The booking and the departures</h3>
+<p>See <a href="#a-round-step-by-step">the step-by-step chapter</a>: the two requesters pick channel 2 together at tick 33 and agree at tick 61; the providers collide twice and separate at tick 267; three trains are booked (one on channel 3 for provider 7, two on channel 2 for provider 8), and the round ends when the last of them has left the depot, at tick 4230.</p>
+{{timeline ctcs | 0 | 4300 | The round in the simulator: the booking takes the first 300 ticks; the rest is the trains leaving the depot.}}
+{{clip round | The round in Factorio: trains leave the depot, load, deliver and come home.}}
+<h3>Where the goods go</h3>
+<table>
+<thead><tr><th>Ticks (about)</th><th>What happens</th></tr></thead>
+<tbody>
+<tr><td>300</td><td>two trains leave the depot, for providers 7 and 8</td></tr>
+<tr><td>800 to 2000</td><td>they load 1000 wood each and leave for requesters 1 and 2</td></tr>
+<tr><td>2600 to 3800</td><td>they unload; requester 1 has all it asked for</td></tr>
+<tr><td>4200</td><td>one of them, home again, leaves for provider 8 with the second load; the depot says white</td></tr>
+<tr><td>4700 to 5900</td><td>it loads and leaves for requester 2</td></tr>
+<tr><td>6600 to 8200</td><td>it unloads (requester 2 now has 2000) and goes home</td></tr>
+</tbody>
+</table>
+<p>At the end the chests hold 1000 and 2000 wood at the requesters, and 5000 and 2000 at the providers: nothing is lost on the way.</p>
+<h3>Collisions of providers</h3>
+<p>With two requests to choose from, two providers pick the same one about half the time. A provider that has collided picks again (line 45: <code>rnd r7 1 cnm2</code> is inside the loop), so they separate within a few tries; here it takes three. With one request left and two providers, nothing separates them, see <a href="#a-bug-the-author-may-want-to-know">the bug above</a>.</p>
 <h3>Lessons</h3>
 <p>The board opens in CNSim with seven lessons that check these moments:</p>
 {{lessons ctcs}}

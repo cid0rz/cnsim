@@ -8,6 +8,7 @@
  */
 import { Direction, BaseEntity } from '../../core/entities/base-entity.js';
 import { Yard } from './yard.js';
+import { wireReach } from '../../core/wire-reach.js';
 import { atBank, atStation, Bank, Point, SPACING, Station } from './rail-layout.js';
 import { LAYOUT_V2 } from './rail-layout.js';
 
@@ -86,7 +87,7 @@ export function reserveRails(yard: Yard, layout: ReturnType<typeof demoLayout>['
 }
 
 /** Entities that use electricity. */
-const POWERED = new Set(['fcpu', 'constant-combinator', 'arithmetic-combinator', 'decider-combinator', 'selector-combinator', 'fast-inserter', 'stack-inserter', 'train-stop', 'small-lamp', 'radar']);
+const POWERED = new Set(['fcpu', 'constant-combinator', 'arithmetic-combinator', 'decider-combinator', 'selector-combinator', 'fast-inserter', 'stack-inserter', 'train-stop', 'small-lamp', 'radar', 'roboport']);
 
 /**
  * Substations over everything that needs power, spaced so that they connect to each other (and to
@@ -96,7 +97,7 @@ export function coverWithPower(yard: Yard, entities: Iterable<BaseEntity>): Base
   const all = [...entities];
   const need = all.filter((e) => POWERED.has(e.name));
   /** Poles that stand already (the relays of the wires): a substation that reaches one is on the network. */
-  const relays = all.filter((e) => e.name === 'medium-electric-pole');
+  const relays = all.filter((e) => e.name === 'medium-electric-pole' || e.name === 'big-electric-pole');
   const poles: BaseEntity[] = [];
   const covered = (e: BaseEntity) => poles.some((p) => Math.abs(p.position.x - e.position.x) < 8.5 && Math.abs(p.position.y - e.position.y) < 8.5);
   const free4 = (p: Point) => [[-1, -1], [0, -1], [-1, 0], [0, 0]].every(([dx, dy]) => !yard.occupied({ x: Math.floor(p.x + dx), y: Math.floor(p.y + dy) }));
@@ -119,12 +120,12 @@ export function coverWithPower(yard: Yard, entities: Iterable<BaseEntity>): Base
 }
 
 /** The longest wire between two poles: the shorter reach of the two. */
-const reachOf = (a: BaseEntity, b: BaseEntity) => (a.name === 'substation' && b.name === 'substation' ? 18 : 9);
+const reachOf = (a: BaseEntity, b: BaseEntity) => Math.min(wireReach(a)!, wireReach(b)!);
 
 /** Poles that still do not reach each other get a chain of relay poles between the two nearest. */
 function joinNetworks(yard: Yard, free4: (p: Point) => boolean, start: BaseEntity[]) {
   const poles = [...start];
-  for (let round = 0; round < 40; round++) {
+  for (let round = 0; round < 200; round++) {
     // the groups of poles that reach one another
     const group = poles.map((_, i) => i);
     const find = (i: number): number => (group[i] === i ? i : (group[i] = find(group[i])));
@@ -137,14 +138,18 @@ function joinNetworks(yard: Yard, free4: (p: Point) => boolean, start: BaseEntit
     const [d, i, j] = best;
     const a = poles[i];
     const b = poles[j];
-    const steps = Math.ceil(d / 8);
+    // big poles make longer hops, and take four tiles each
+    const big = yard.longRange && d > 24;
+    const steps = Math.max(2, Math.ceil(d / (big ? 14 : 8)));
     for (let k = 1; k < steps; k++) {
       const want = { x: a.position.x + ((b.position.x - a.position.x) * k) / steps, y: a.position.y + ((b.position.y - a.position.y) * k) / steps };
       const near: Point[] = [];
-      for (let r = 0; r <= 3; r++) for (let dx = -r; dx <= r; dx++) for (let dy = -r; dy <= r; dy++) if (Math.max(Math.abs(dx), Math.abs(dy)) === r) near.push({ x: Math.floor(want.x) + dx + 0.5, y: Math.floor(want.y) + dy + 0.5 });
-      const spot = near.find((p) => !yard.occupied({ x: Math.floor(p.x), y: Math.floor(p.y) }));
+      const mid = big ? 0 : 0.5;
+      for (let r = 0; r <= (big ? 7 : 3); r++) for (let dx = -r; dx <= r; dx++) for (let dy = -r; dy <= r; dy++) if (Math.max(Math.abs(dx), Math.abs(dy)) === r) near.push({ x: Math.floor(want.x) + dx + mid, y: Math.floor(want.y) + dy + mid });
+      const corners = big ? [[-1, -1], [0, -1], [-1, 0], [0, 0]] : [[0, 0]];
+      const spot = near.find((p) => corners.every(([dx, dy]) => !yard.occupied({ x: Math.floor(p.x + dx), y: Math.floor(p.y + dy) })));
       if (!spot) throw new Error(`no room for a relay pole near ${want.x},${want.y}`);
-      poles.push(yard.pole(spot));
+      poles.push(big ? yard.bigPole(spot) : yard.pole(spot));
     }
   }
   throw new Error('the poles cannot be joined');

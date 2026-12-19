@@ -21,3 +21,6 @@ cnsim-bridge_*.zip
 
 # built releases (npm run package)
 release/
+
+# saves of the showcases, made by docs/showcases/capture/saves.shoot.ts
+saves/

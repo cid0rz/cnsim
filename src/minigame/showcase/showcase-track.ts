@@ -11,11 +11,11 @@ const TRACK = new Set(['straight-rail', 'curved-rail-a', 'curved-rail-b', 'rail-
 const LANDMARK = 'Power-on';
 const firstLine = (text: string | undefined) => (text ?? '').split('\n')[0];
 
-export function layTrack(world: SimulationWorld, demo: string): void {
+export function layTrack(world: SimulationWorld, demo: string, landmark = LANDMARK): void {
   const bp = decodeBlueprintString(demo.trim()).blueprint!;
-  const theirs = bp.entities!.find((e) => firstLine(e.player_description) === LANDMARK);
-  const mine = [...world.entities.values()].find((e) => firstLine(e.notes ?? e.customName) === LANDMARK);
-  if (!theirs || !mine) throw new Error(`the landmark "${LANDMARK}" is lost: the track cannot be placed`);
+  const theirs = bp.entities!.find((e) => firstLine(e.player_description) === landmark);
+  const mine = [...world.entities.values()].find((e) => firstLine(e.notes ?? e.customName) === landmark);
+  if (!theirs || !mine) throw new Error(`the landmark "${landmark}" is lost: the track cannot be placed`);
   const dx = mine.position.x - theirs.position.x;
   const dy = mine.position.y - theirs.position.y;
   const { entities } = importBlueprint({ ...bp, entities: bp.entities!.filter((e) => TRACK.has(e.name)), wires: [], schedules: [] });

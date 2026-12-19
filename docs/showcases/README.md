@@ -33,3 +33,7 @@ It needs Factorio with the fCPU mod and flib in `~/.factorio/mods` (copied into 
 ## Game art in the documentation
 
 Factorio's icons and graphics belong to Wube Software. They may be shown in guides and documentation (screenshots and videos) and are **never shipped with the program**: not in the app, the mod, a build or a release.
+
+## Saves
+
+`npx vitest run --config docs/showcases/capture/shoot.config.mjs saves` puts both showcases in `saves/` (not in the repository): `cts.cnsim.json` and `ctcs.cnsim.json`, boards to open in CNSim (**Boards** → open a file), and `cnsim-cts.zip` and `cnsim-ctcs.zip`, Factorio saves with everything built at the spawn point. In a Factorio save, turn the **Start switch** on and off. Version 2 comes too (`cts-2`, `ctcs-2`): in its control room by the depot, turn on **Run once**, **Run continuously** or **Reset**. They need the fCPU mod.

@@ -68,6 +68,10 @@ export interface ServerOptions {
   released?: boolean;
   /** Mods of the player's own folder to copy in as well, by file name (a private copy: the originals stay as they are). */
   extraMods?: string[];
+  /** A save to start from instead of a new map. */
+  save?: string;
+  /** Without the bridge mod: for making a save that a player opens with no more than their own mods. */
+  bare?: boolean;
 }
 
 /** Starts a private headless Factorio server (localhost only, installed expansions + cnsim-bridge). */
@@ -78,8 +82,9 @@ export async function startServer(options: ServerOptions = {}): Promise<GameServ
 
   fs.rmSync(WORK, { recursive: true, force: true });
   fs.mkdirSync(path.join(WORK, 'write'), { recursive: true });
-  fs.cpSync(MOD, path.join(WORK, 'mods', 'cnsim-bridge'), { recursive: true });
-  if (!options.released) fs.cpSync(TEST_RUNNER, path.join(WORK, 'mods', 'cnsim-bridge'), { recursive: true });
+  fs.mkdirSync(path.join(WORK, 'mods'), { recursive: true });
+  if (!options.bare) fs.cpSync(MOD, path.join(WORK, 'mods', 'cnsim-bridge'), { recursive: true });
+  if (!options.bare && !options.released) fs.cpSync(TEST_RUNNER, path.join(WORK, 'mods', 'cnsim-bridge'), { recursive: true });
   for (const file of options.extraMods ?? []) {
     // a private copy made for this game version: only its info.json says another one
     const from = path.join(process.env.HOME ?? '', '.factorio', 'mods', file);
@@ -113,7 +118,8 @@ export async function startServer(options: ServerOptions = {}): Promise<GameServ
 
   const common = ['--config', config, '--mod-directory', path.join(WORK, 'mods'), '--disable-audio'];
   const save = path.join(WORK, 'test.zip');
-  execFileSync(binary, [...common, '--create', save], { cwd: WORK, stdio: 'pipe', timeout: 90000 });
+  if (options.save) fs.copyFileSync(options.save, save);
+  else execFileSync(binary, [...common, '--create', save], { cwd: WORK, stdio: 'pipe', timeout: 90000 });
 
   const password = crypto.randomBytes(18).toString('hex');
   const rconPort = await freeTcpPort();

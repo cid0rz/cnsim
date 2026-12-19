@@ -85,7 +85,8 @@ describe.each([
     const rails = all.filter((e) => e.name === 'straight-rail');
     expect(rails.length).toBeGreaterThan(500);
     const curves = all.filter((e) => e.name.startsWith('curved-rail'));
-    expect(curves.length).toBe(44);
+    // the loop's own 44, and four more for every bank that grows to another track
+    expect(curves.length).toBeGreaterThanOrEqual(44);
     const tiles = new Set<string>();
     const each = (e: BaseEntity, f: (tile: string) => void) => {
       const size = footprintFor(e.name, e.direction);

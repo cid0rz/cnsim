@@ -1,6 +1,6 @@
 <h2>What the system is</h2>
 <p>The <b>Cidorz Train Concurrent System</b> (CTCS) is the sequel to the <a href="cts-handbook.html">Cidorz Train System</a> by <b>cid0rz</b>, written in the assembly language of the <a href="https://mods.factorio.com/mod/fcpu">fCPU</a> mod. The first system polls: the depot asks requester 1, then 2, then 3… and provider 1, 2, 3… one after another, which gets slow with many stations. The CTCS lets everybody talk <em>at once</em> on one red wire and settles who speaks by chance and by trying again, like a radio net or an Ethernet cable.</p>
-<p>The source is <a href="https://github.com/cid0rz/CTCS-Cidorz-Train-Concurrent-System">github.com/cid0rz/CTCS-Cidorz-Train-Concurrent-System</a> (MIT licence). The six programs are the author's; four timing lines are changed so that they run with the version of the mod used here (<a href="#the-timing-of-the-vector-coprocessor">the timing</a> says which and why), and the programs are shown with the credit and the licence they came with.</p>
+<p>The source is <a href="https://github.com/cid0rz/CTCS-Cidorz-Train-Concurrent-System">github.com/cid0rz/CTCS-Cidorz-Train-Concurrent-System</a> (MIT licence). The six programs are the author's; a few lines are changed or added on the board (<a href="#the-timing-of-the-vector-coprocessor">four timing lines</a>, and <a href="#what-the-board-adds">what the goods need</a>), and the programs are shown with the credit and the licence they came with.</p>
 <p>The idea, in six moves:</p>
 <ol>
 <li>The depot's server starts a <b>round</b> with a tick of <i>grey</i> and sends the <b>dictionary</b> (how many of an item fit in a stack) and the <b>list of channels</b>.</li>
@@ -22,9 +22,12 @@
 <tr><td>Channels</td><td>1 to 4</td><td>signals 1, 2, 3 and 4; the depot has a station for each, with its own track and a train</td></tr>
 </tbody>
 </table>
-<p>The repository holds the programs and a mock-up of the circuit without wires and without a program for the stations that load and unload (the author has not written them yet). So the trains here do what the programs ask of them: they go to the provider the depot station names, wait a few seconds there (the loading that is not written), and come back. The booking, which is the heart of the system, is complete.</p>
-{{pic overview | The CTCS demo in Factorio: the loop of track; the requesters' and servers' circuit at the bottom, the providers along the top, and the depot's four stations up the left side.}}
+<p>The repository holds the programs and a wired mock-up, which also has second fCPUs, with programs, for the stations that load and unload. This board does not use the mock-up's circuit. Here a few combinators do that part (<a href="#the-circuit-around-the-programs">the circuit</a>), so that goods make the whole trip: a provider loads the train from its chests, the train takes the load to the requester that asked, unloads into its chests and goes home. With this demo's numbers that is three trips: one of 1000 wood from provider 7 to requester 1, and two of 1000 from provider 8 to requester 2.</p>
+{{pic overview | The CTCS demo in Factorio: the loop of track, the providers along the top, the requesters and servers along the bottom, and the depot's four stations up the left side.}}
 
+<h3>What is the author's, and what was added</h3>
+<p><b>The author's (cid0rz):</b> the system, its protocol and the six programs, with the rule of one red wire common to the main fCPUs and a green wire private to each station.</p>
+<p><b>Built for CNSim:</b> every combinator, wire, stop, chest, pole and piece of track on the board; the vanilla stops and interrupts in place of Smarter Trains; and the start switch. No wiring from the original mock-up is used. The loading and unloading combinators stand for the second fCPUs of the original mock-up.</p>
 <h2>Running it</h2>
 <h3>In CNSim</h3>
 <p>Open <b>Examples</b> and choose <i>CTCS concurrent train system by cid0rz</i>. It opens with named probes (the signals of the round and the channels on the common wire) and seven lessons in the Test bench. The run is the same every time (each fCPU draws its random numbers from its own seeded sequence); change <code>seed</code> in <code>SETTINGS_CTCS</code> for other rounds.</p>

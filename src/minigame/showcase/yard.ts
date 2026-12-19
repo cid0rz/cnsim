@@ -37,6 +37,8 @@ export class Yard {
   private relays: BaseEntity[] = [];
   /** Where relay poles go by preference, so that they line up between the rows of a grid. */
   public lane?: (t: Tile) => boolean;
+  /** Carries wires over long distances on big electric poles instead of a chain of relay poles. */
+  public longRange = false;
   /**
    * Where a part of the board is built in its own coordinates: every entity added meanwhile is
    * moved (and turned) from those to the map's. A station beside a track is built this way: x runs
@@ -106,6 +108,9 @@ export class Yard {
   pole(p: Point) {
     return this.add(new PowerPole(this.id(), p));
   }
+  bigPole(p: Point) {
+    return this.add(new PowerPole(this.id(), p, 0, 'big-electric-pole'));
+  }
   lamp(p: Point, label: string, signal: SignalID, condition?: CircuitCondition) {
     const lamp = new SmallLamp(this.id(), p, 0, condition ?? { first_signal: signal, comparator: '>', constant: 0 });
     lamp.circuitEnableDisable = true;
@@ -118,8 +123,8 @@ export class Yard {
     panel.staticIcon = icon;
     return this.add(panel);
   }
-  chest(p: Point, label: string) {
-    return this.add(new StorageChest(this.id(), p, 0, []), label);
+  chest(p: Point, label: string, name?: string) {
+    return this.add(new StorageChest(this.id(), p, 0, [], name), label);
   }
   generic(name: string, p: Point, dir: Direction, label: string | undefined, setup: (g: GenericEntity) => void) {
     const g = new GenericEntity(this.id(), name, p, dir);
@@ -154,11 +159,17 @@ export class Yard {
       let from = joined[best[2]];
       let guard = 0;
       while (!canReach(from.e, next.e)) {
-        const relay = this.relayToward(color, from.e, next.e) ?? io(this.relays[this.relays.push(this.pole(this.freeToward(from.e.position, next.e.position, 7))) - 1]);
-        this.used.set(`${relay.e.id}:io:${color}`, color);
-        this.wire(color, from, relay);
-        joined.push(relay);
-        from = relay;
+        const standing = this.relayToward(color, from.e, next.e);
+        const big = !standing && this.longRange && gap(from, next) > 20 ? this.bigToward(from.e, next.e) : undefined;
+        const spot = standing || big ? undefined : this.freeToward(from.e.position, next.e.position, 7);
+        // straight on where there is room; round the reserved ground (a ladder of tracks) where there is not
+        const hops = standing ? [standing] : big ? [big] : (spot ? [spot] : this.around(from.e.position, next.e.position)).map((p) => io(this.relays[this.relays.push(this.pole(p)) - 1]));
+        for (const relay of hops) {
+          this.used.set(`${relay.e.id}:io:${color}`, color);
+          this.wire(color, from, relay);
+          joined.push(relay);
+          from = relay;
+        }
         if (++guard > 80) throw new Error(`cannot string a wire across: ${color} from ${from.e.name} ${from.e.position.x},${from.e.position.y} to ${next.e.customName ?? next.e.name} ${next.e.position.x},${next.e.position.y}`);
       }
       this.wire(color, from, next);
@@ -173,10 +184,26 @@ export class Yard {
       .sort((a, b) => gap(a) - gap(b))[0];
     return pole && io(pole);
   }
+  /** A big pole as far toward `to` as a wire from `from` goes, where there is room for one. */
+  private bigToward(from: BaseEntity, to: BaseEntity): End | undefined {
+    const there = to.position;
+    const left = Math.hypot(there.x - from.position.x, there.y - from.position.y);
+    const heading = Math.atan2(there.y - from.position.y, there.x - from.position.x);
+    for (let d = Math.min(32, Math.floor(left)); d >= 5; d--)
+      for (const turn of [0, 0.15, -0.15, 0.3, -0.3, 0.5, -0.5, 0.8, -0.8]) {
+        const p = { x: Math.round(from.position.x + d * Math.cos(heading + turn)), y: Math.round(from.position.y + d * Math.sin(heading + turn)) };
+        const tiles = [[-1, -1], [0, -1], [-1, 0], [0, 0]].map(([dx, dy]) => ({ x: p.x + dx, y: p.y + dy }));
+        if (tiles.some((t) => this.occupied(t)) || Math.hypot(there.x - p.x, there.y - p.y) > left - 4) continue;
+        if (!canReach(from, new PowerPole(-1, p, 0, 'big-electric-pole'))) continue;
+        const pole = this.add(new PowerPole(this.id(), p, 0, 'big-electric-pole'));
+        this.relays.push(pole);
+        return io(pole);
+      }
+  }
   private wire(color: WireColor, a: End, b: End) {
     this.world.addWire(a.e.id, connectorFor(a.side, color), b.e.id, connectorFor(b.side, color), color);
   }
-  private freeToward(from: Point, to: Point, step: number): Point {
+  private freeToward(from: Point, to: Point, step: number): Point | undefined {
     const d = Math.hypot(to.x - from.x, to.y - from.y);
     const spot = (inLane: boolean) => {
       for (let back = step; back > 2; back -= 0.5) {
@@ -192,9 +219,30 @@ export class Yard {
         }
       }
     };
-    const found = (this.lane && spot(true)) || spot(false);
-    if (!found) throw new Error('no room for a relay pole');
-    return found;
+    return (this.lane && spot(true)) || spot(false);
+  }
+  /** The poles of the shortest way, in hops a wire can make, when the straight line has no room for them. */
+  private around(from: Point, to: Point): Point[] {
+    const HOPS = [-8, -5, 0, 5, 8].flatMap((dx) => [-8, -5, 0, 5, 8].map((dy) => ({ dx, dy }))).filter((h) => (h.dx || h.dy) && Math.hypot(h.dx, h.dy) <= 8.5);
+    const start = { x: Math.floor(from.x), y: Math.floor(from.y) };
+    const key = (t: Tile) => `${t.x},${t.y}`;
+    const came = new Map<string, Tile | undefined>([[key(start), undefined]]);
+    const queue = [start];
+    for (let head = 0; head < queue.length && head < 20000; head++) {
+      const t = queue[head];
+      if (Math.hypot(t.x + 0.5 - to.x, t.y + 0.5 - to.y) <= 8.5) {
+        const path: Point[] = [];
+        for (let at: Tile | undefined = t; at && key(at) !== key(start); at = came.get(key(at))) path.unshift({ x: at.x + 0.5, y: at.y + 0.5 });
+        return path;
+      }
+      for (const { dx, dy } of HOPS) {
+        const n = { x: t.x + dx, y: t.y + dy };
+        if (came.has(key(n)) || this.occupied(n)) continue;
+        came.set(key(n), t);
+        queue.push(n);
+      }
+    }
+    throw new Error(`no room for the relay poles from ${from.x},${from.y} to ${to.x},${to.y}`);
   }
 }
 

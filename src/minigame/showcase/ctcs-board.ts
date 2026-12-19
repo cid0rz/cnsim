@@ -31,13 +31,17 @@ function probes(c: Ctcs): Probe[] {
   add(c.key, OUT_RED, 'output', V('yellow'), 'server: send the request now');
   add(c.key, OUT_RED, 'output', V('cyan'), 'server: providers, bid now');
   add(c.key, OUT_RED, 'output', V('green'), 'server: the booking is over');
+  add(c.slots[1].fcpu, OUT_GREEN, 'output', V('P'), 'depot station 2: send a train to provider');
   add(c.slots[2].fcpu, OUT_GREEN, 'output', V('P'), 'depot station 3: send a train to provider');
-  add(c.slots[3].fcpu, OUT_GREEN, 'output', V('P'), 'depot station 4: send a train to provider');
   add(c.depot, OUT_GREEN, 'output', V('white'), 'depot: every train has left, next round');
+  add(c.chests[7][0], IN_RED, 'network', I('wood'), 'provider 7: wood left in its chests');
+  add(c.chests[8][0], IN_RED, 'network', I('wood'), 'provider 8: wood left in its chests');
+  add(c.chests[1][0], IN_RED, 'network', I('wood'), 'requester 1: wood in its chests');
+  add(c.chests[2][0], IN_RED, 'network', I('wood'), 'requester 2: wood in its chests');
   return list;
 }
 
-function lessons(c: Ctcs): TestCase[] {
+function lessons(c: Ctcs, world: SimulationWorld): TestCase[] {
   const cases: TestCase[] = [];
   const lesson = (name: string, duration: number) => {
     const tc: TestCase = { id: `ctcs-lesson-${cases.length + 1}`, name: `${cases.length + 1}. ${name}`, duration, stimuli: [], checks: [] };
@@ -55,44 +59,46 @@ function lessons(c: Ctcs): TestCase[] {
 
   const bids = bus(lesson('Each requester bids for a channel at random, and collisions are tried again', 100));
   bids(V('pink'), '=', 1, 32, 32, 'pink: bid now');
-  bids(V('4'), '=', 2, 33, 37, 'both requesters picked channel 4: a 2 on the wire, a collision');
+  bids(V('2'), '=', 2, 33, 37, 'both requesters picked channel 2: a 2 on the wire, a collision');
   bids(V('pink'), '=', 1, 60, 60, 'so pink again: each tries once more with the channels that are left…');
-  bids(V('3'), '=', 1, 61, 65, '…and now each has a channel of its own (3 and 4): every value is 1');
-  bids(V('4'), '=', 1, 61, 65, 'they may speak');
+  bids(V('3'), '=', 1, 61, 65, '…and now each has a channel of its own (2 and 3): every value is 1');
+  bids(V('2'), '=', 1, 61, 65, 'they may speak');
 
   const requests = bus(lesson('All the requests, at once', 200));
   requests(V('yellow'), '=', 1, 71, 71, 'yellow: speak now');
-  requests(V('3'), '=', 1004001005, 81, 81, 'each requester puts a number on its own channel: wagons 004, locomotives 001, goods 005 (wood’s place in the dictionary)');
+  requests(V('3'), '=', 1004001001, 81, 81, 'each requester puts a number on its own channel: wagons 004, locomotives 001, goods 001 (the mod numbers the dictionary’s entries in the order they are first looked up, and wood is the only one asked for)');
   requests(V('yellow'), '=', 1, 167, 167, 'yellow again, for the second half');
   requests(V('3'), '=', 2000001001, 168, 168, 'requester 1, on channel 3, asks for 1 thousand (the second number: its station, 001, and the thousands, 001)');
-  requests(V('4'), '=', 2000002002, 168, 168, 'requester 2 asks for 2 thousand');
+  requests(V('2'), '=', 2000002002, 168, 168, 'requester 2, on channel 2, asks for 2 thousand');
 
-  const providers = bus(lesson('Providers bid for a request', 290));
+  const providers = bus(lesson('Providers bid for a request, and collide too', 290));
   providers(V('cyan'), '=', 1, 205, 205, 'cyan: providers, bid now');
-  providers(V('cyan'), '=', 1, 225, 225, 'the providers have filtered the two requests (goods, trains, amount) and each picks one at random…');
-  providers(V('3'), '=', 1, 227, 231, '…one on channel 3, the other on channel 4: no collision, the orders are booked');
-  providers(V('4'), '=', 1, 227, 231, 'a 2 on a channel would be two providers after the same request');
+  providers(V('2'), '=', 2, 227, 231, 'both providers picked the request on channel 2: a collision');
+  providers(V('3'), '=', 2, 247, 251, 'they try again, and both pick channel 3: a collision again');
+  providers(V('3'), '=', 1, 267, 271, '…until each has a request of its own');
+  providers(V('2'), '=', 1, 267, 271, 'the orders are booked');
 
   const booked = bus(lesson('The booking: trains per channel', 300));
-  booked(V('green'), '=', 1, 250, 250, 'green: the booking is over, the providers tell the depot');
-  booked(V('3'), '=', 2, 251, 251, 'two trains on channel 3 (the 1 thousand)…');
-  booked(V('4'), '=', 3, 251, 251, '…and three on channel 4 (the 2 thousand)');
-  booked(V('3'), '=', 7, 252, 252, 'then who delivers: provider 7 on channel 3…');
-  booked(V('4'), '=', 8, 252, 252, '…provider 8 on channel 4');
+  booked(V('green'), '=', 1, 290, 290, 'green: the booking is over, the providers tell the depot');
+  booked(V('3'), '=', 1, 291, 291, 'one train on channel 3 (the 1 thousand)…');
+  booked(V('2'), '=', 2, 291, 291, '…and two on channel 2 (the 2 thousand)');
+  booked(V('3'), '=', 7, 292, 292, 'then who delivers: provider 7 on channel 3…');
+  booked(V('2'), '=', 8, 292, 292, '…provider 8 on channel 2');
 
-  const go = lesson('The depot stations send the trains, one by one', 2900);
-  go(c.slots[2].fcpu, OUT_GREEN, 'output', V('P'), '=', 7, 258, 261, 'the station that listens to channel 3 asks for a train to provider 7; the train standing at its stop leaves');
-  go(c.slots[2].fcpu, OUT_GREEN, 'output', V('P'), '=', 7, 265, 1430, 'and asks again for the second train, which has to come back first');
-  go(c.slots[3].fcpu, OUT_GREEN, 'output', V('P'), '=', 8, 258, 261, 'the station of channel 4 does the same for provider 8');
-  go(c.depot, OUT_GREEN, 'output', V('white'), '=', 1, 2846, 2846, 'when every train has left the depot sends white: the next round begins');
+  const named = (name: string) => [...world.entities.values()].find((e) => e.customName === name)!;
+  const go = lesson('The depot stations send the trains; a provider loads and names the requester', 2100);
+  go(c.slots[2].fcpu, OUT_GREEN, 'output', V('P'), '=', 7, 299, 300, 'the station that listens to channel 3 asks for a train to provider 7; the train standing at its stop leaves');
+  go(c.slots[1].fcpu, OUT_GREEN, 'output', V('P'), '=', 8, 299, 300, 'the station of channel 2 does the same for provider 8');
+  go(named('Provider 7: load'), OUT_GREEN, 'output', V('H'), '=', 1, 900, 1800, 'the train has arrived and has less than its load: the inserters work');
+  go(named('Provider 7: go to requester 1'), OUT_GREEN, 'output', V('1'), '=', 1, 1985, 1986, '1000 wood aboard: the stop is told the icon [1], and the train leaves for [1] Requester');
 
-  const again = bus(lesson('The next round: collisions of requesters and of providers', 3200));
-  again(V('grey'), '=', 1, 2859, 2859, 'grey: the second round');
-  again(V('2'), '=', 2, 2878, 2882, 'two requesters on channel 2: a collision, as in the first round');
-  again(V('cyan'), '=', 1, 3050, 3050, 'cyan: providers, bid now');
-  again(V('4'), '=', 2, 3072, 3076, 'both providers picked the request on channel 4: a collision between providers');
-  again(V('1'), '=', 2, 3092, 3096, 'one drops it and picks the other, but so does the other: a collision again');
-  again(V('1'), '=', 1, 3112, 3116, '…until each has a request of its own');
+  const done = lesson('The goods arrive, and the trains go home', 8400);
+  const wood = (n: number, comparator: Check['comparator'], value: number, from: number, to: number, note: string) => done(c.chests[n][0], IN_RED, 'network', I('wood'), comparator, value, from, to, note);
+  wood(1, '≥', 1000, 3800, 8400, 'requester 1 has its thousand');
+  wood(7, '=', 5000, 2100, 8400, 'taken out of provider 7’s six thousand');
+  done(c.depot, OUT_GREEN, 'output', V('white'), '=', 1, 4230, 4230, 'every booked train has left the depot: white, the next round begins. Requester 2 asks for nothing more: a train of its is still to come');
+  wood(2, '≥', 2000, 7800, 8400, 'requester 2 has both its trainloads');
+  wood(8, '=', 2000, 7000, 8400, 'out of provider 8’s four thousand');
   return cases;
 }
 
@@ -101,6 +107,6 @@ export function ctcsBoard(world: SimulationWorld): Probe[] {
   ensureFcpu();
   const c = buildCtcs(world);
   layTrack(world, demo);
-  world.bench = { cases: lessons(c), activeCaseId: null, live: true };
+  world.bench = { cases: lessons(c, world), activeCaseId: null, live: true };
   return probes(c);
 }

@@ -33,6 +33,13 @@ async function until(game: GameServer, surface: string, done: (s: Awaited<Return
   return now;
 }
 
+/** Lets the rounds go on for a while, and counts the processors that stopped with an error. */
+async function errorsLater(game: GameServer, surface: string, ticks: number) {
+  const from = (await demoState(game, surface)).tick;
+  while ((await demoState(game, surface)).tick < from + ticks) await wait(400);
+  return Number(await lua(game, `local n=0 for _,e in pairs(game.surfaces.${surface}.find_entities_filtered{name="fcpu"}) do for _,x in pairs(e.get_signals(defines.wire_connector_id.combinator_output_red) or {}) do if x.signal.name=="signal-fcpu-error" then n=n+1 end end end rcon.print(n)`));
+}
+
 const total = (s: { chests: Record<string, number> }, band: (y: number) => boolean) => Object.entries(s.chests).filter(([k]) => band(Number(k.slice(1)))).reduce((a, [, v]) => a + v, 0);
 const home = (s: { trains: string[] }) => s.trains.every((t) => t.startsWith('wait_station>') && !t.includes('Provider') && !t.includes('Requester'));
 
@@ -72,32 +79,22 @@ describe.skipIf(!enabled)('the showcases as demos in the real game', () => {
     expect(home(end)).toBe(true);
   }, 600000);
 
-  it('CTCS: books on random channels and sends the trains to the providers and back', async () => {
+  it('CTCS: books on random channels, loads, delivers and brings every train home', async () => {
     const world = new SimulationWorld();
     world.maxHistoryLength = 2;
     const c = ctcs.buildCtcs(world);
-    const spec: DemoSpec = { world, layout: c.layout, landmark: 'Power-on', depots: c.tracks.filter((t) => t.role === 'depot'), cars: ctcs.SETTINGS_CTCS.locomotives + ctcs.SETTINGS_CTCS.wagons, group: ctcs.TRAIN_GROUP, records: [ctcs.DEPOT_RECORD], interrupts: ctcs.INTERRUPTS, label: 'CNSim CTCS demo', stock: [] as { at: Point; item: string; count: number }[] };
+    const stock = Object.entries(c.providers).flatMap(([n]) => c.chests[Number(n)].map((chest) => ({ at: chest.position, item: 'wood', count: ctcs.SETTINGS_CTCS.providers[Number(n)] / c.chests[Number(n)].length })));
+    const spec: DemoSpec = { world, layout: c.layout, landmark: 'Power-on', depots: c.tracks.filter((t) => t.role === 'depot'), cars: ctcs.SETTINGS_CTCS.locomotives + ctcs.SETTINGS_CTCS.wagons, group: ctcs.TRAIN_GROUP, records: [ctcs.DEPOT_RECORD], interrupts: ctcs.INTERRUPTS, label: 'CNSim CTCS demo', stock };
     await prepareDemoSurface(game, 'play2');
     await assembleDemo(game, 'play2', spec);
     await wait(1500);
     expect((await powerReport(game, 'play2')).unpowered).toEqual([]);
     write('ctcs', await exportDemo(game, 'play2', spec));
     await flickStartSwitch(game, 'play2');
-    // at least five trips to a provider (the first round books five trains), and then they are all home
-    let trips = 0;
-    let busy = false;
-    const end = await until(
-      game,
-      'play2',
-      (s) => {
-        const out = s.trains.filter((t) => t.includes('Provider')).length;
-        if (out && !busy) trips += out;
-        busy = out > 0;
-        return trips >= 1 && s.tick > 6000 && home(s) && !busy;
-      },
-      60000
-    );
-    expect(end.tick).toBeGreaterThan(6000);
+    // the requesters' chests are at the bottom of the loop (y > 150): 1000 and 2000 wood arrive, and the trains come home
+    const end = await until(game, 'play2', (s) => total(s, (y) => y >= 150) >= 3000 && home(s) && s.tick > 6000, 60000);
+    expect(total(end, (y) => y >= 150)).toBeGreaterThanOrEqual(3000);
+    expect(await errorsLater(game, 'play2', 6000)).toBe(0);
   }, 600000);
 
   /** The exported demo built again on a clean surface, powered and started. */
@@ -118,21 +115,10 @@ describe.skipIf(!enabled)('the showcases as demos in the real game', () => {
     expect(total(end, (y) => y >= 150)).toBeGreaterThanOrEqual(4000);
   }, 900000);
 
-  it('builds the CTCS demo blueprint again, and its trains go to the providers and back', async () => {
+  it('builds the CTCS demo blueprint again, and it works the same', async () => {
     await again('ctcs', 'again2');
-    let trips = 0;
-    let busy = false;
-    await until(
-      game,
-      'again2',
-      (s) => {
-        const out = s.trains.filter((t) => t.includes('Provider')).length;
-        if (out && !busy) trips += out;
-        busy = out > 0;
-        return trips >= 1 && s.tick > 6000 && home(s) && !busy;
-      },
-      80000
-    );
-    expect(trips).toBeGreaterThanOrEqual(1);
+    const end = await until(game, 'again2', (s) => total(s, (y) => y >= 150) >= 3000 && home(s) && s.tick > 6000, 80000);
+    expect(total(end, (y) => y >= 150)).toBeGreaterThanOrEqual(3000);
+    expect(await errorsLater(game, 'again2', 6000)).toBe(0);
   }, 900000);
 });

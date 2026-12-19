@@ -31,6 +31,8 @@ export interface DemoSpec {
   records: ScheduleRecord[];
   interrupts: Interrupt[];
   label: string;
+  /** Fills the roboports with logistic and construction robots. */
+  robots?: boolean;
 }
 
 export const prepareDemoSurface = (game: GameServer, name: string) => prepareSurface(game, name, DEMO_AREA);
@@ -131,8 +133,13 @@ local e=s.create_entity{name="electric-energy-interface",position=at,force="play
 
   await lua(
     game,
-    `local s=${s} for _,c in ipairs(${json(spec.stock)}) do assert(s.find_entity("steel-chest",c.at) or s.find_entity("wooden-chest",c.at) or s.find_entity("iron-chest",c.at),"no chest at "..c.at.x..","..c.at.y).insert{name=c.item,count=c.count} end`
+    `local s=${s} for _,c in ipairs(${json(spec.stock)}) do assert(s.find_entity("steel-chest",c.at) or s.find_entity("wooden-chest",c.at) or s.find_entity("iron-chest",c.at) or s.find_entity("requester-chest",c.at),"no chest at "..c.at.x..","..c.at.y).insert{name=c.item,count=c.count} end`
   );
+  // cheat settings for the demo: everything researched, robots much faster that rarely need charging
+  if (spec.robots)
+    await lua(game, `local f=game.forces.player f.research_all_technologies() f.worker_robots_speed_modifier=20 f.worker_robots_battery_modifier=20 rcon.print("")`);
+  if (spec.robots)
+    await lua(game, `for _,p in pairs(${s}.find_entities_filtered{name="roboport"}) do p.insert{name="logistic-robot",count=40} p.insert{name="construction-robot",count=10} end rcon.print("")`);
   await placeTrains(game, surface, spec);
 }
 
@@ -210,8 +217,8 @@ export async function exportDemo(game: GameServer, surface: string, spec: DemoSp
 }
 
 /** Turns the start switch on for a moment: the main fCPUs run. */
-export async function flickStartSwitch(game: GameServer, surface: string): Promise<void> {
-  await lua(game, `local s=game.surfaces["${surface}"] for _,c in pairs(s.find_entities_filtered{name="constant-combinator"}) do if (c.combinator_description or ""):find("^Start switch") then storage.sw=c c.get_or_create_control_behavior().enabled=true end end rcon.print(tostring(storage.sw ~= nil))`);
+export async function flickStartSwitch(game: GameServer, surface: string, name = 'Start switch'): Promise<void> {
+  await lua(game, `local s=game.surfaces["${surface}"] for _,c in pairs(s.find_entities_filtered{name="constant-combinator"}) do if (c.combinator_description or ""):find("^${name}") then storage.sw=c c.get_or_create_control_behavior().enabled=true end end rcon.print(tostring(storage.sw ~= nil))`);
   await new Promise((r) => setTimeout(r, 400));
   await lua(game, `storage.sw.get_or_create_control_behavior().enabled=false rcon.print("off")`);
 }

@@ -362,6 +362,73 @@ describe('the vector instructions', () => {
     expect(e.cpu.error).toBeUndefined();
   });
 
+  it('takes a tick or two more to clear what a vector instruction has written, for good', () => {
+    // the ticks from the instruction under test to the next one, after `before`
+    const dur = (before: string, x: string) => {
+      const prelude = before ? `${before}\nslp 10\n` : '';
+      const at = (program: string) => {
+        for (let ticks = 1; ticks < 60; ticks++) if (run(program, ticks, () => wires({ [signalKey(iron)]: 1 })).cpu.regs[9].count === 1) return ticks;
+        return -1;
+      };
+      return at(`${prelude}${x}\ninc r9\nhlt`) - at(`${prelude}inc r9\nhlt`);
+    };
+    // never written by a vector instruction: a bare clr clears r9 too, so it is timed with a register it leaves alone
+    expect(dur('', 'clr out')).toBe(1);
+    expect(dur('', 'clr mem1')).toBe(2);
+    expect(dur('', 'clr mem')).toBe(2);
+    // written, then already cleared: it keeps costing three
+    expect(dur('xmov out red\nslp 4\nclr out', 'clr out')).toBe(3);
+    expect(dur('xmov mem1 red\nclr mem1', 'clr mem1')).toBe(3);
+    expect(dur('xmov mem3 red', 'clr mem')).toBe(3);
+    // each target for itself; a single output or a register is a tick as ever
+    expect(dur('xmov mem1 red', 'clr out')).toBe(1);
+    expect(dur('xmov mem2 red', 'clr mem1')).toBe(2);
+    expect(dur('xmov out red', 'clr mem1')).toBe(2);
+    expect(dur('xmov out red', 'clr out1')).toBe(1);
+  });
+
+  it('takes three ticks for a bare clr once any vector instruction has written', () => {
+    const second = (before: string) => {
+      const e = run(`${before}\nmov out2 1[virtual-signal=signal-A]\nclr\nmov out2 2[virtual-signal=signal-A]\nhlt`, 40, () => wires({ [signalKey(iron)]: 1 }));
+      const seen = e.outputs.map((o) => o[sig('signal-A')] ?? 0);
+      return seen.indexOf(2) - seen.indexOf(1);
+    };
+    expect(second('nop')).toBe(3);
+    expect(second('xmov mem1 red')).toBe(4);
+  });
+
+  it('stops with an error where the mod does on writing a memory cell', () => {
+    const failing = [
+      'mov mem1[1] 0',
+      'mov mem1[50] 5',
+      'mov r1 5\nmov mem2[1] r1',
+      'mov mem2[1] [virtual-signal=signal-A]',
+      'ssv mem2[1] 5',
+      'clr mem1[1]',
+      'mov mem2[1] 5[virtual-signal=signal-A]\nadd mem2[1] 2',
+      "mov mem2[1] 5[virtual-signal=signal-A]\nssq mem2[1] 'rare'"
+    ];
+    for (const text of failing) {
+      const { cpu } = run(`${text}\nhlt`, 6);
+      expect(cpu.error?.line, text).toBe(text.split('\n').length);
+    }
+    const fine = run(
+      'xmov mem1 red\nslp 6\nmov mem1[50] 3[virtual-signal=signal-A]\nmov r1 mem1[50]\nmov mem2[1] mem2[2]\nmov mem2[1] r5\nmov mem2[1] 5[virtual-signal=signal-A]\nssv mem2[1] 9\nsst mem2[1] [item=iron-plate]\nhlt',
+      20,
+      () => wires({ [signalKey(copper)]: 2 })
+    );
+    expect(fine.cpu.error).toBeUndefined();
+    expect(fine.cpu.regs[1]).toEqual({ type: A, count: 3 });
+    expect(fine.cpu.mem[1]).toEqual({ [signalKey(iron)]: 9 });
+  });
+
+  it('empties the destination, type and all, when a lookup finds nothing', () => {
+    for (const find of ['fid r1 mem1 [virtual-signal=signal-Z]', 'fir r1 [virtual-signal=signal-Z]', 'fig r1 [virtual-signal=signal-Z]']) {
+      const { cpu } = run(`xmov mem1 red\nmov r1 5[virtual-signal=signal-A]\n${find}\nhlt`, 12, () => wires({ [signalKey(iron)]: 2 }));
+      expect(cpu.regs[1], find).toEqual({ count: 0 });
+    }
+  });
+
   it('adds the vector output to the scalar one, and clr out clears both', () => {
     const e = run('xmov out red\nmov out1 2[virtual-signal=signal-B]\nhlt', 8, () => wires({ [signalKey(iron)]: 4 }));
     expect(e.outputs[7]).toEqual({ [signalKey(iron)]: 4, [sig('signal-B')]: 2 });

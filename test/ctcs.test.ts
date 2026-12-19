@@ -12,7 +12,7 @@ import { appliedPacks } from '../src/core/mods/registry.js';
 import { ensureFcpu } from '../src/plugins/fcpu/builtin.js';
 import { FcpuEntity } from '../src/plugins/fcpu/entity.js';
 import { ctcsBoard } from '../src/minigame/showcase/ctcs-board.js';
-import { buildCtcs, PROGRAMS, PROGRAMS_RUN, RETIMINGS, SETTINGS_CTCS } from '../src/minigame/showcase/ctcs.js';
+import { ADDITIONS, buildCtcs, PROGRAMS, PROGRAMS_RUN, RETIMINGS, SETTINGS_CTCS } from '../src/minigame/showcase/ctcs.js';
 import { vanilla } from '../src/minigame/showcase/cts.js';
 import { SHOWCASES } from '../src/minigame/showcase/showcases.js';
 
@@ -31,11 +31,13 @@ describe('CTCS showcase', () => {
   it('runs the author’s programs, with the few lines the board retimes and the station’s own channel', () => {
     const { ctcs } = setUp();
     const text = (e: any) => e.programText as string;
-    expect(text(ctcs.main)).toBe(vanilla(PROGRAMS.MAIN));
+    expect(changed(PROGRAMS.MAIN, text(ctcs.main))).toHaveLength(1);
     expect(text(ctcs.depot)).toBe(vanilla(PROGRAMS.DEPOT));
-    expect(changed(PROGRAMS.KEY, text(ctcs.key))).toHaveLength(3);
-    for (const r of Object.values(ctcs.requesters)) expect(text(r)).toBe(vanilla(PROGRAMS.REQUESTER));
-    for (const p of Object.values(ctcs.providers)) expect(changed(PROGRAMS.PROVIDER, text(p))).toHaveLength(1);
+    expect(changed(PROGRAMS.KEY, text(ctcs.key))).toHaveLength(4);
+    // the stations' programs differ from the author's by the listed changes and nothing else
+    const undone = (name: 'REQUESTER' | 'PROVIDER', run: string) => [...RETIMINGS, ...ADDITIONS].filter((r) => r.program === name).reduceRight((t, r) => t.replace(r.to, r.from), run);
+    for (const r of Object.values(ctcs.requesters)) expect(undone('REQUESTER', text(r))).toBe(vanilla(PROGRAMS.REQUESTER));
+    for (const p of Object.values(ctcs.providers)) expect(undone('PROVIDER', text(p))).toBe(vanilla(PROGRAMS.PROVIDER));
     // the depot's stations differ in one line each: which of the channels they listen to
     ctcs.slots.forEach((s, k) => {
       expect(changed(PROGRAMS.STATION, text(s.fcpu))).toHaveLength(k === 0 ? 0 : 1);
@@ -43,7 +45,7 @@ describe('CTCS showcase', () => {
     });
     // every retiming is said, and explained
     expect(PROGRAMS_RUN.KEY).not.toBe(PROGRAMS.KEY);
-    for (const r of RETIMINGS) expect(r.why.length).toBeGreaterThan(20);
+    for (const r of [...RETIMINGS, ...ADDITIONS]) expect(r.why.length).toBeGreaterThan(20);
   });
 
   it('starts as the game would build it: the server halted, the rest running', () => {
@@ -54,27 +56,27 @@ describe('CTCS showcase', () => {
     expect(Object.values(ctcs.requesters).every((e) => tag(e).r === true)).toBe(true);
   });
 
-  it('books on random channels, sends every train and starts the next round', () => {
+  it('books on random channels, loads, delivers and brings every train home', () => {
     const { world, ctcs } = setUp();
-    const departures: number[] = [];
-    const seen = world.trains.states.map(() => '');
-    const whites: number[] = [];
-    for (let t = 1; t <= 3000; t++) {
+    let white = 0;
+    let rounds = 0;
+    let grey = false;
+    for (let t = 1; t <= 9000; t++) {
       world.step();
-      world.trains.states.forEach((s, n) => {
-        if (s.status === 'moving' && seen[n] !== 'moving' && /Provider/.test(world.trains.getStop(s.target)?.raw.station ?? '')) departures.push(t);
-        seen[n] = s.status;
-      });
-      if (ctcs.depot.debug().outputs.some((o) => /white/i.test(o.text))) whites.push(t);
+      const now = ctcs.main.debug().outputs.some((o) => /grey/i.test(o.text));
+      if (now && !grey) rounds++;
+      grey = now;
+      if (!white && ctcs.depot.debug().outputs.some((o) => /white/i.test(o.text))) white = t;
     }
-    // the first round books two orders of two trains, all four leave, and the depot says the round is done
-    expect(departures.length).toBeGreaterThanOrEqual(5);
-    expect(whites.length).toBeGreaterThanOrEqual(1);
-    expect(whites[0]).toBeGreaterThan(departures[4] - 1);
-    // trains went to both providers, and come home
-    const names = new Set<string>();
-    world.trains.states.forEach((s) => names.add(world.trains.getStop(s.stop)?.raw.station ?? ''));
-    expect([...names].filter(Boolean).every((n) => /Provider|Depot/.test(n))).toBe(true);
+    const wood = (n: number) => ctcs.chests[n].reduce((sum, chest) => sum + chest.contents().reduce((a, i) => a + i.count, 0), 0);
+    // each requester has what it lacked, taken out of the providers' chests, to within what the inserters overshoot
+    expect(wood(1)).toBeGreaterThanOrEqual(1000);
+    expect(wood(2)).toBeGreaterThanOrEqual(2000);
+    expect(wood(1) + wood(2) + wood(7) + wood(8)).toBe(10000);
+    expect(white).toBeGreaterThan(0);
+    // the rounds go on after the orders are served, though nobody asks for anything: no station is left waiting for ever
+    expect(rounds).toBeGreaterThan(10);
+    expect(world.trains.states.every((s) => world.trains.getStop(s.stop)?.raw.station === 'Depot' && s.status !== 'moving')).toBe(true);
   }, 300000);
 
   it('is the same every time, and the seed changes the dice', () => {
