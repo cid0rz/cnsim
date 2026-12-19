@@ -10,6 +10,8 @@ import { Probe, channelOf } from '../../core/probes.js';
 import { SignalID } from '../../core/types/signal.js';
 import { ensureFcpu } from '../../plugins/fcpu/builtin.js';
 import { I, V } from '../builder.js';
+import demo from '../../../showcases/ctcs/demo.txt?raw';
+import { layTrack } from './showcase-track.js';
 import { buildCtcs, Ctcs } from './ctcs.js';
 
 /** Pins of an entity, as the simulator numbers them. */
@@ -98,6 +100,7 @@ function lessons(c: Ctcs): TestCase[] {
 export function ctcsBoard(world: SimulationWorld): Probe[] {
   ensureFcpu();
   const c = buildCtcs(world);
+  layTrack(world, demo);
   world.bench = { cases: lessons(c), activeCaseId: null, live: true };
   return probes(c);
 }

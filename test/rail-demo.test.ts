@@ -9,6 +9,8 @@ import { BaseEntity } from '../src/core/entities/base-entity.js';
 import { ensureFcpu } from '../src/plugins/fcpu/builtin.js';
 import { buildCts } from '../src/minigame/showcase/cts.js';
 import { buildCtcs } from '../src/minigame/showcase/ctcs.js';
+import { ctsBoard } from '../src/minigame/showcase/cts-board.js';
+import { ctcsBoard } from '../src/minigame/showcase/ctcs-board.js';
 import { longWires } from '../src/core/wire-reach.js';
 import { footprintFor } from '../src/core/geometry.js';
 import { atBank, SPACING } from '../src/minigame/showcase/rail-layout.js';
@@ -68,6 +70,31 @@ describe.each([
       const y0 = e.position.y - f.h / 2 + 0.01;
       const y1 = e.position.y + f.h / 2 - 0.01;
       for (const s of strips) expect(x1 <= s.x0 || x0 >= s.x1 || y1 <= s.y0 || y0 >= s.y1, `${e.name} at ${e.position.x},${e.position.y} stands on a track`).toBe(true);
+    }
+  });
+});
+
+describe.each([
+  ['CTS', ctsBoard],
+  ['CTCS', ctcsBoard]
+])('%s as the app opens it', (_name, board) => {
+  it('has the track under it, with no part of the circuit standing on a straight rail', () => {
+    const world = new SimulationWorld();
+    board(world);
+    const all = [...world.entities.values()];
+    const rails = all.filter((e) => e.name === 'straight-rail');
+    expect(rails.length).toBeGreaterThan(500);
+    const curves = all.filter((e) => e.name.startsWith('curved-rail'));
+    expect(curves.length).toBe(44);
+    const tiles = new Set<string>();
+    const each = (e: BaseEntity, f: (tile: string) => void) => {
+      const size = footprintFor(e.name, e.direction);
+      for (let dx = 0; dx < size.w; dx++) for (let dy = 0; dy < size.h; dy++) f(`${Math.floor(e.position.x - size.w / 2 + 0.5) + dx},${Math.floor(e.position.y - size.h / 2 + 0.5) + dy}`);
+    };
+    rails.forEach((r) => each(r, (t) => tiles.add(t)));
+    for (const e of all) {
+      if (/rail|locomotive|wagon|train-stop/.test(e.name)) continue;
+      each(e, (t) => expect(tiles.has(t), `${e.name} at ${e.position.x},${e.position.y} stands on a rail`).toBe(false));
     }
   });
 });
