@@ -54,4 +54,4 @@ Finally, a **power-on pulse** at the depot starts the five main fCPUs a few tick
 
 ## What is not simulated
 
-fCPU vector instructions and memory channels (the **CTCS** system, the author's second one, uses them) are not simulated yet. Trains travel in straight lines between stops, without rails, signals or fuel.
+The **CTCS** system, the author's second one, is not on a board yet. Trains travel in straight lines between stops, without rails, signals or fuel.

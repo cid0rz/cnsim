@@ -3,8 +3,9 @@
  * each hold a signal, a stack of 4096, labels and procedure calls, tests and branches, waiting for
  * signals on the wires, and output registers that become the combinator's output the next tick.
  *
- * Not here yet: the vector instructions (`x…`), memory channels and the logistic network channel.
- * A program that uses them stops with an error that says so, as one with a mistake does.
+ * The vector instructions (`x…`) work on whole sets of signals: the four memory channels, the input
+ * wires and the output. Only the logistic network channel is not here yet; a program that uses it
+ * stops with an error that says so, as one with a mistake does.
  */
 import { SignalID, SignalMap, createSignalMap, parseSignalKey, signalKey, sortedKeys } from '../../core/types/signal.js';
 import { Operand, Program, parseProgram } from './program.js';
@@ -40,7 +41,8 @@ const ERROR = 'signal-fcpu-error';
 export const MNEMONICS = new Set(
   ('nop clr mov ssv sst ssq fid fir fig idx qn swp swpt swpv swpq add sub mul div mod pow inc dec subi divi modi powi rnd fract floor round ceil dig dis ' +
     'cos sin tan sqrt exp ln atan2 band bor bxor bnot bsl bsr brl brr lea jmp hlt slp call ret enter leave push pop teq tne tgt tlt tge tle beq bne bgt blt bge ble ' +
-    'tas tad bas bad bkr bkg btr btg bti btrc btgc btic').split(' ')
+    'tas tad bas bad bkr bkg btr btg bti btrc btgc btic ' +
+    'emit xmov xuni xflt xadd xsub xmul xdiv xmod xpow xceq xcne xcgt xclt xcge xcle xand xor xxor xsl xsr xmin xmax xavg xmini xmaxi').split(' ')
 );
 
 class Failure extends Error {}
@@ -51,6 +53,13 @@ const fail = (text: string): never => {
 const QUALITY_LEVEL: Record<string, number> = { normal: 0, uncommon: 1, rare: 2, epic: 3, legendary: 5 };
 const lmod = (a: number, b: number) => a - Math.floor(a / b) * b;
 const int = (n: number) => n | 0;
+const I32 = 2 ** 31;
+const wrap = (n: number) => (Number.isFinite(n) ? Math.trunc(n) | 0 : 0);
+const clamp = (n: number) => (Number.isNaN(n) ? 0 : Math.max(-I32, Math.min(I32 - 1, Math.trunc(n))));
+/** The channels the vector instructions use. */
+export const MEMORY_CHANNELS = 4;
+/** A vector instruction that reads the wires takes this many ticks, as the mod's readme says. */
+const WIRE_READ_TICKS = 3;
 const rotl = (a: number, b: number) => ((int(a) << (b & 31)) | (int(a) >>> (32 - (b & 31)))) | 0;
 
 type Flow = 'next' | 'jumped' | 'halt' | 'sleep' | 'block' | 'chain' | 'skip';
@@ -59,6 +68,11 @@ export class FcpuCore {
   program: Program = parseProgram('');
   regs: Sig[] = [];
   out = new Map<number, Sig>();
+  /** The four memory channels, and what `xmov out …` put on the output: sets of signals. */
+  mem: SignalMap[] = [];
+  vecOut: SignalMap = createSignalMap();
+  /** Ticks the next instruction waits after a vector instruction that reads the wires. */
+  private busy = 0;
   stack: Sig[] = [];
   sp = STACK_SIZE;
   bp = STACK_SIZE;
@@ -84,7 +98,7 @@ export class FcpuCore {
     // an instruction that is not one is found now, not when it is reached
     this.program.lines.forEach((l, i) => {
       if (l.type === 'op' && !MNEMONICS.has(l.name) && !this.program.errors.has(i + 1)) {
-        this.program.errors.set(i + 1, l.name.startsWith('x') ? `The vector instruction ${l.name} is not simulated here yet` : `${l.name} is not an instruction${['bkl', 'btl', 'btlc', 'ugpf', 'uiss', 'nmd'].includes(l.name) ? ' that is simulated here yet' : ''}`);
+        this.program.errors.set(i + 1, `${l.name} is not an instruction${['bkl', 'btl', 'btlc', 'ugpf', 'uiss', 'nmd'].includes(l.name) ? ' that is simulated here yet' : ''}`);
       }
     });
     this.reset();
@@ -94,6 +108,9 @@ export class FcpuCore {
   reset(): void {
     this.regs = Array.from({ length: REGISTERS + 1 }, () => ({ count: 0 }));
     this.out.clear();
+    this.mem = Array.from({ length: MEMORY_CHANNELS }, () => createSignalMap());
+    this.vecOut = createSignalMap();
+    this.busy = 0;
     this.stack = [];
     this.sp = STACK_SIZE;
     this.bp = STACK_SIZE;
@@ -127,7 +144,7 @@ export class FcpuCore {
   /** Everything that changes while it runs, to go back to a tick. */
   snapshot(): unknown {
     return structuredClone({
-      regs: this.regs, out: [...this.out], stack: this.stack, sp: this.sp, bp: this.bp, ip: this.ip, status: this.status, clock: this.clock,
+      regs: this.regs, out: [...this.out], mem: this.mem, vecOut: this.vecOut, busy: this.busy, stack: this.stack, sp: this.sp, bp: this.bp, ip: this.ip, status: this.status, clock: this.clock,
       error: this.error, wakeAt: this.wakeAt, stepOnce: this.stepOnce, sleepAdvances: this.sleepAdvances, seen: [...this.seen]
     });
   }
@@ -135,6 +152,9 @@ export class FcpuCore {
     const s = structuredClone(state);
     this.regs = s.regs;
     this.out = new Map(s.out);
+    this.mem = s.mem;
+    this.vecOut = s.vecOut;
+    this.busy = s.busy;
     this.stack = s.stack;
     this.sp = s.sp;
     this.bp = s.bp;
@@ -219,6 +239,7 @@ export class FcpuCore {
   private sleepAdvances = true;
 
   private run(): void {
+    if (this.busy > 0) return void this.busy--;
     for (let n = 0; n < CHAIN && this.status === 'running'; n++) {
       const line = this.program.lines[this.ip - 1];
       if (!line || line.type !== 'op') {
@@ -305,9 +326,67 @@ export class FcpuCore {
         return fail(`The text '${op.s}' is not a value`);
       case 'label':
         return { count: this.program.labels.get(op.name) ?? fail(`There is no label :${op.name}`) };
+      case 'mem': {
+        const cell = this.memCell(op);
+        return cell === undefined ? fail('A whole memory channel is not a value; use a cell such as mem1[1]') : this.memList(op.n)[cell - 1] ?? { count: 0 };
+      }
       default:
-        return fail(`${op.k === 'mem' ? 'Memory channels' : 'The logistic network channel'} are not simulated here yet`);
+        return fail('The logistic network channel is not simulated here yet');
     }
+  }
+
+  // ------------------------------------------------------------------ memory and sets of signals
+
+  private channel(n: number): SignalMap {
+    if (!(n >= 1 && n <= MEMORY_CHANNELS)) fail(`There is no memory channel ${n}`);
+    return this.mem[n - 1];
+  }
+  /** A channel's signals as a list, in the order the wires have: the cells `mem1[1]`, `mem1[2]`, … */
+  private memList(n: number): Sig[] {
+    const map = this.channel(n);
+    return sortedKeys(map).map((k) => ({ type: parseSignalKey(k), count: map[k] }));
+  }
+  /** The cell a memory operand names, or undefined for the channel as a whole. */
+  private memCell(op: Extract<Operand, { k: 'mem' }>): number | undefined {
+    if (op.cell === undefined) return undefined;
+    return Math.trunc(op.ind ? this.regs[this.checkReg(op.cell)].count : op.cell);
+  }
+  private putCell(op: Extract<Operand, { k: 'mem' }>, s: Sig): void {
+    const cell = this.memCell(op);
+    if (cell === undefined) return fail('Write one cell of a memory channel, such as mem1[1], or use a vector instruction');
+    const map = this.channel(op.n);
+    const old = sortedKeys(map)[cell - 1];
+    if (old !== undefined) delete map[old];
+    if (s.type && s.count) map[signalKey(s.type)] = wrap(s.count);
+  }
+
+  /** What a vector instruction reads: the signals of a wire, a channel or the output buffer. */
+  private vec(op: Operand): SignalMap {
+    if (op.k === 'wire' && op.n === undefined) {
+      const merged = createSignalMap();
+      for (const c of op.color === 'input' ? (['red', 'green'] as const) : ([op.color] as const)) {
+        for (const [k, v] of Object.entries(this.wires[c])) merged[k] = (merged[k] ?? 0) + v;
+      }
+      return this.clean(merged);
+    }
+    if (op.k === 'mem' && op.cell === undefined) return { ...this.channel(op.n) };
+    if (op.k === 'out' && op.bare) return { ...this.vecOut };
+    if (op.k === 'lgn') return fail('The logistic network channel is not simulated here yet');
+    return fail('That is not a set of signals: use red, green, input, a memory channel such as mem1, or out');
+  }
+  private setVec(op: Operand, map: SignalMap): void {
+    if (op.k === 'mem' && op.cell === undefined) (this.channel(op.n), (this.mem[op.n - 1] = this.clean(map)));
+    else if (op.k === 'out' && op.bare) this.vecOut = this.clean(map);
+    else fail('A vector instruction writes to a memory channel (mem1 to mem4) or to out');
+  }
+  /** Whole numbers only, zero is no signal. */
+  private clean(map: SignalMap): SignalMap {
+    const r = createSignalMap();
+    for (const [k, v] of Object.entries(map)) {
+      const n = wrap(v);
+      if (n) r[k] = n;
+    }
+    return r;
   }
 
   private readOnly(name: string): number {
@@ -338,10 +417,12 @@ export class FcpuCore {
   }
   private put(op: Operand, s: Sig): void {
     if (op.k === 'reg' || op.k === 'var' || op.k === 'out') return this.cell(op).set(s);
+    if (op.k === 'mem') return this.putCell(op, s);
     fail(`${op.k === 'wire' || op.k === 'ro' ? 'An input' : 'That'} cannot be written to`);
   }
   private setCount(op: Operand, count: number): void {
     if (Number.isNaN(count)) fail('Division by zero');
+    if (op.k === 'mem') return this.putCell(op, { type: this.get(op).type, count });
     if (op.k !== 'reg' && op.k !== 'var' && op.k !== 'out') return fail('That cannot be written to');
     const c = this.cell(op);
     c.set({ type: c.get().type, count });
@@ -399,6 +480,30 @@ export class FcpuCore {
       return this.wireList(color).find((s) => sameType(s.type, t))?.count ?? 0;
     };
 
+    // vector arithmetic: dst = dst op val, or dst = src op val; val is one number or, from a wire or a channel, one per signal
+    const vmath = (f: (x: number, y: number) => number): Flow => {
+      need(2, 3);
+      const dst = a[0];
+      const src = this.vec(a.length === 3 ? a[1] : dst);
+      const val = a[a.length - 1];
+      const each = (val.k === 'wire' && val.n === undefined) || (val.k === 'mem' && val.cell === undefined) ? this.vec(val) : undefined;
+      const one = each ? 0 : Math.trunc(this.value(val));
+      const out = createSignalMap();
+      for (const [k, v] of Object.entries(src)) out[k] = f(v, each ? (each[k] ?? 0) : one);
+      this.setVec(dst, out);
+      return 'next';
+    };
+    // vector comparison: keeps the signals whose value passes against one number
+    const vtest = (f: (x: number, y: number) => boolean): Flow => {
+      need(2, 3);
+      const src = this.vec(a.length === 3 ? a[1] : a[0]);
+      const val = this.value(a[a.length - 1]);
+      const out = createSignalMap();
+      for (const [k, v] of Object.entries(src)) if (f(v, val)) out[k] = v;
+      this.setVec(a[0], out);
+      return 'next';
+    };
+
     switch (name) {
       case 'nop':
         return 'next';
@@ -406,9 +511,17 @@ export class FcpuCore {
         if (!a.length) {
           this.regs = Array.from({ length: REGISTERS + 1 }, () => ({ count: 0 }));
           this.out.clear();
+          this.vecOut = createSignalMap();
+          this.mem = Array.from({ length: MEMORY_CHANNELS }, () => createSignalMap());
         } else {
           for (const op of a) {
-            if (op.k === 'reg' || op.k === 'out' || op.k === 'var') this.put(op, { count: 0 });
+            if (op.k === 'out' && op.bare) {
+              this.out.clear();
+              this.vecOut = createSignalMap();
+            } else if (op.k === 'mem' && op.n === 0) this.mem = Array.from({ length: MEMORY_CHANNELS }, () => createSignalMap());
+            else if (op.k === 'mem' && op.cell === undefined) (this.channel(op.n), (this.mem[op.n - 1] = createSignalMap()));
+            else if (op.k === 'mem') this.putCell(op, { count: 0 });
+            else if (op.k === 'reg' || op.k === 'out' || op.k === 'var') this.put(op, { count: 0 });
             else fail('That cannot be cleared');
           }
         }
@@ -446,15 +559,24 @@ export class FcpuCore {
       case 'fir':
       case 'fig': {
         need(name === 'fid' ? 3 : 2);
-        const color = name === 'fid' ? wireOf(a[1]) : name === 'fir' ? 'red' : 'green';
         const t = this.type(a[name === 'fid' ? 2 : 1]);
+        if (name === 'fid' && a[1].k === 'mem') {
+          if (!t) fail('That has no type to look for');
+          this.put(a[0], { type: t, count: this.memList(a[1].n).find((s) => sameType(s.type, t))?.count ?? 0 });
+          return 'next';
+        }
+        const color = name === 'fid' ? wireOf(a[1]) : name === 'fir' ? 'red' : 'green';
         this.put(a[0], { type: t, count: find(color, t) });
         return 'next';
       }
       case 'idx': {
         need(3);
-        const color = wireOf(a[1]);
         const t = this.type(a[2]);
+        if (a[1].k === 'mem') {
+          this.put(a[0], { count: this.memList(a[1].n).findIndex((s) => sameType(s.type, t)) + 1 });
+          return 'next';
+        }
+        const color = wireOf(a[1]);
         this.put(a[0], { count: this.wireList(color).findIndex((s) => sameType(s.type, t)) + 1 });
         return 'next';
       }
@@ -690,8 +812,97 @@ export class FcpuCore {
         this.put(a[0], { type: mine.type, count: now });
         return 'chain';
       }
+      // ---- the vector instructions: whole sets of signals at once
+      case 'emit': {
+        need(2, Infinity);
+        const dst = this.vec(a[0]);
+        for (const op of a.slice(1)) {
+          const v = this.get(op);
+          if (!v.type) return fail('A value to emit needs a signal type');
+          dst[signalKey(v.type)] = wrap(v.count);
+        }
+        this.setVec(a[0], dst);
+        return 'next';
+      }
+      case 'xmov': {
+        need(2);
+        this.setVec(a[0], this.vec(a[1]));
+        if (a[1].k === 'wire') this.busy = WIRE_READ_TICKS - 1;
+        return 'next';
+      }
+      case 'xuni': {
+        need(3);
+        const sum = this.vec(a[1]);
+        for (const [k, v] of Object.entries(this.vec(a[2]))) sum[k] = (sum[k] ?? 0) + v;
+        this.setVec(a[0], sum);
+        return 'next';
+      }
+      case 'xflt': {
+        need(2, 3);
+        const src = this.vec(a.length === 3 ? a[1] : a[0]);
+        const mask = this.vec(a[a.length - 1]);
+        const keep = createSignalMap();
+        for (const [k, v] of Object.entries(src)) if (mask[k] !== undefined) keep[k] = v;
+        this.setVec(a[0], keep);
+        return 'next';
+      }
+      case 'xadd':
+        return vmath((x, y) => wrap(x + y));
+      case 'xsub':
+        return vmath((x, y) => wrap(x - y));
+      case 'xmul':
+        return vmath((x, y) => wrap(x * y));
+      case 'xdiv':
+        return vmath((x, y) => (y === 0 ? 0 : Math.trunc(x / y)));
+      case 'xmod':
+        return vmath((x, y) => (y === 0 ? 0 : x % y));
+      case 'xpow':
+        return vmath((x, y) => clamp(x ** y));
+      case 'xand':
+        return vmath((x, y) => x & y);
+      case 'xor':
+        return vmath((x, y) => x | y);
+      case 'xxor':
+        return vmath((x, y) => x ^ y);
+      case 'xsl':
+        return vmath((x, y) => x << (y & 31));
+      case 'xsr':
+        return vmath((x, y) => x >> (y & 31));
+      case 'xceq':
+        return vtest((x, y) => x === y);
+      case 'xcne':
+        return vtest((x, y) => x !== y);
+      case 'xcgt':
+        return vtest((x, y) => x > y);
+      case 'xclt':
+        return vtest((x, y) => x < y);
+      case 'xcge':
+        return vtest((x, y) => x >= y);
+      case 'xcle':
+        return vtest((x, y) => x <= y);
+      case 'xmin':
+      case 'xmax':
+      case 'xmini':
+      case 'xmaxi': {
+        need(2);
+        const set = this.vec(a[1]);
+        const list = sortedKeys(set).map((k) => ({ k, v: set[k] }));
+        let best = -1;
+        list.forEach((e, i) => {
+          if (best < 0 || (name.startsWith('xmin') ? e.v < list[best].v : e.v > list[best].v)) best = i;
+        });
+        if (name.endsWith('i')) this.put(a[0], { count: best + 1 });
+        else this.put(a[0], best < 0 ? { count: 0 } : { type: parseSignalKey(list[best].k)!, count: list[best].v });
+        return 'next';
+      }
+      case 'xavg': {
+        need(2);
+        const values = Object.values(this.vec(a[1]));
+        this.put(a[0], { count: values.length ? values.reduce((x, y) => x + y, 0) / values.length : 0 });
+        return 'next';
+      }
       default:
-        return fail(name.startsWith('x') ? `The vector instruction ${name} is not simulated here yet` : `${name} is not an instruction${['bkl', 'btl', 'btlc', 'ugpf', 'uiss', 'nmd'].includes(name) ? ' that is simulated here yet' : ''}`);
+        return fail(`${name} is not an instruction${['bkl', 'btl', 'btlc', 'ugpf', 'uiss', 'nmd'].includes(name) ? ' that is simulated here yet' : ''}`);
     }
   }
 
@@ -705,6 +916,7 @@ export class FcpuCore {
       const key = signalKey(s.type);
       map[key] = (map[key] ?? 0) + Math.trunc(s.count);
     }
+    for (const [k, v] of Object.entries(this.vecOut)) map[k] = (map[k] ?? 0) + v;
     if (this.error) map[signalKey({ type: 'virtual', name: ERROR })] = this.error.line;
     return map;
   }

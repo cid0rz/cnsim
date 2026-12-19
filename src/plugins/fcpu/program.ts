@@ -13,8 +13,10 @@ export type Operand =
   | { k: 'reg'; n: number; ind: boolean }
   | { k: 'var'; n: number; ind: boolean }
   | { k: 'ro'; name: 'ipt' | 'clk' | 'cnr' | 'cng' | 'cnl' | 'sp' | 'bp' }
-  | { k: 'out'; n: number; ind: boolean }
+  /** `bare` is the word `out` alone: every output, for `clr out` and the vector instructions. */
+  | { k: 'out'; n: number; ind: boolean; bare?: boolean }
   | { k: 'wire'; color: 'red' | 'green' | 'input'; n?: number; ind: boolean }
+  /** `n` 0 is the word `mem` alone: every channel, for `clr mem`. */
   | { k: 'mem'; n: number; cell?: number; ind: boolean }
   | { k: 'lgn'; n?: number; ind: boolean }
   | { k: 'label'; name: string };
@@ -69,7 +71,8 @@ export function parseOperand(token: string): Operand {
   if ((m = /^(?:reg|r)(@?)(\d+)$/.exec(t))) return { k: 'reg', n: Number(m[2]), ind: m[1] === '@' };
   if ((m = /^(?:var|v)(@?)(\d+)$/.exec(t))) return { k: 'var', n: Number(m[2]), ind: m[1] === '@' };
   if (/^(ipt|clk|cnr|cng|cnl|sp|bp)$/.test(t)) return { k: 'ro', name: t as 'ipt' };
-  if ((m = /^out(@?)(\d*)$/.exec(t))) return { k: 'out', n: m[2] === '' ? 1 : Number(m[2]), ind: m[1] === '@' };
+  if ((m = /^out(@?)(\d*)$/.exec(t))) return { k: 'out', n: m[2] === '' ? 1 : Number(m[2]), ind: m[1] === '@', ...(t === 'out' ? { bare: true } : {}) };
+  if (t === 'mem') return { k: 'mem', n: 0, ind: false };
   if ((m = /^(red|green|input)(@?)(\d*)$/.exec(t))) return { k: 'wire', color: m[1] as 'red', n: num(m[3]), ind: m[2] === '@' };
   if ((m = /^(?:mem|m)(\d)(?:\[(\d+)\]|(@)(\d+))?$/.exec(t))) return { k: 'mem', n: Number(m[1]), cell: num(m[2] ?? m[4]), ind: m[3] === '@' };
   if ((m = /^(?:lgn|logi|lnc)(?:\[(\d+)\]|(@)(\d+))?$/.exec(t))) return { k: 'lgn', n: num(m[1] ?? m[3]), ind: m[2] === '@' };

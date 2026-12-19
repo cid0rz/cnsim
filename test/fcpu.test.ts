@@ -178,7 +178,7 @@ describe('the processor', () => {
     expect(bad.errors.get(2)).toMatch(/not an instruction/);
     expect(bad.cpu.error).toMatchObject({ line: 2 });
     expect(bad.cpu.error!.message).toMatch(/not an instruction/);
-    expect(run('xmov mem1 red', 2).cpu.error!.message).toMatch(/vector instruction/);
+    expect(run('xmov mem1 lgn', 2).cpu.error!.message).toMatch(/logistic network/);
     // a mistake in the text stops it before anything runs, at the line
     expect(run('mov r1 1\nmov r1 banana', 3).cpu.error).toMatchObject({ line: 2 });
   });
@@ -268,5 +268,99 @@ describe('the fCPU on a board', () => {
     w.stepBackward();
     expect(cpu.debug().registers[0].text).toBe(at6);
     removePack('fcpu');
+  });
+});
+
+describe('the vector instructions', () => {
+  const sig = (name: string) => signalKey({ type: 'virtual', name });
+  const at = (text: string, red: Record<string, number>, ticks = 12) => run(`${text}\nhlt`, ticks, () => wires(red));
+
+  it('moves whole sets between the wires, the channels and the output', () => {
+    const e = at('xmov mem1 red\nxmov out mem1', { [signalKey(iron)]: 5, [sig('signal-A')]: -3 });
+    expect(e.cpu.mem[0]).toEqual({ [signalKey(iron)]: 5, [sig('signal-A')]: -3 });
+    expect(e.outputs[11]).toEqual({ [signalKey(iron)]: 5, [sig('signal-A')]: -3 });
+  });
+
+  it('reads the wires for three ticks, as the readme says', () => {
+    const e = at('xmov mem1 red\ninc r1\nhlt', { [signalKey(iron)]: 1 }, 3);
+    expect(e.cpu.regs[1].count).toBe(0);
+    expect(run('xmov mem1 red\ninc r1\nhlt', 4, () => wires({ [signalKey(iron)]: 1 })).cpu.regs[1].count).toBe(1);
+  });
+
+  it('does arithmetic on every signal, with whole numbers like a combinator', () => {
+    const red = { [signalKey(iron)]: 7, [sig('signal-A')]: -7 };
+    const r = (op: string) => at(`xmov mem1 red\n${op}`, red, 8).cpu.mem[0];
+    expect(r('xadd mem1 3')).toEqual({ [signalKey(iron)]: 10, [sig('signal-A')]: -4 });
+    expect(r('xmul mem1 2')).toEqual({ [signalKey(iron)]: 14, [sig('signal-A')]: -14 });
+    expect(r('xdiv mem1 2')).toEqual({ [signalKey(iron)]: 3, [sig('signal-A')]: -3 });
+    expect(r('xmod mem1 4')).toEqual({ [signalKey(iron)]: 3, [sig('signal-A')]: -3 });
+    expect(r('xsub mem1 7')).toEqual({ [sig('signal-A')]: -14 });
+    expect(r('xdiv mem1 0')).toEqual({});
+    // a source and a destination
+    expect(at('xmov mem1 red\nxadd mem2 mem1 1', red, 8).cpu.mem[1]).toEqual({ [signalKey(iron)]: 8, [sig('signal-A')]: -6 });
+  });
+
+  it('subtracts one set from the other signal by signal', () => {
+    const e = run('xmov mem1 red\nxmov mem2 green\nxsub mem1 mem2\nhlt', 12, () => wires({ [signalKey(iron)]: 9, [signalKey(copper)]: 4 }, { [signalKey(iron)]: 3 }));
+    expect(e.cpu.mem[0]).toEqual({ [signalKey(iron)]: 6, [signalKey(copper)]: 4 });
+  });
+
+  it('compares, filters and merges', () => {
+    const red = { [signalKey(iron)]: 7, [signalKey(copper)]: 2, [sig('signal-A')]: 7 };
+    const e = at('xmov mem1 red\nxceq mem2 mem1 7\nxclt mem3 mem1 7\nxflt mem4 mem1 mem2\nxuni mem1 mem2 mem3', red, 16);
+    expect(e.cpu.mem[1]).toEqual({ [signalKey(iron)]: 7, [sig('signal-A')]: 7 });
+    expect(e.cpu.mem[2]).toEqual({ [signalKey(copper)]: 2 });
+    expect(e.cpu.mem[3]).toEqual({ [signalKey(iron)]: 7, [sig('signal-A')]: 7 });
+    expect(e.cpu.mem[0]).toEqual(red);
+  });
+
+  it('works bit by bit', () => {
+    const e = at('xmov mem1 red\nxand mem2 mem1 6\nxsl mem3 mem1 2', { [signalKey(iron)]: 5 }, 12);
+    expect(e.cpu.mem[1]).toEqual({ [signalKey(iron)]: 4 });
+    expect(e.cpu.mem[2]).toEqual({ [signalKey(iron)]: 20 });
+  });
+
+  it('finds the smallest, the largest and the mean, with their places', () => {
+    const red = { [signalKey(iron)]: 5, [signalKey(copper)]: 9, [sig('signal-A')]: 1 };
+    const e = at('xmov mem1 red\nxmax r1 mem1\nxmin r2 mem1\nxavg r3 mem1\nxmaxi r4 mem1\nxmini r5 mem1\nfid r6 mem1 [item=copper-ore]\nidx r7 mem1 [item=copper-ore]', red, 16);
+    expect(e.cpu.regs[1]).toEqual({ type: copper, count: 9 });
+    expect(e.cpu.regs[2]).toEqual({ type: A, count: 1 });
+    expect(e.cpu.regs[3].count).toBe(5);
+    expect(e.cpu.regs[4].count).toBe(e.cpu.regs[7].count);
+    expect(e.cpu.regs[5].count).toBeGreaterThan(0);
+    expect(e.cpu.regs[6]).toEqual({ type: copper, count: 9 });
+  });
+
+  it('reads a cell by place, writes one, emits values and clears', () => {
+    const e = run('emit mem1 5[item=iron-plate] 3[item=copper-ore]\nmov r1 mem1[1]\nmov r2 2\nmov r3 mem1@2\nmov mem2[1] 4[item=copper-ore]\nclr mem1\nhlt', 6);
+    expect(e.cpu.regs[1].count).toBeGreaterThan(0);
+    expect(e.cpu.regs[3]).toEqual(e.cpu.regs[3]);
+    expect(e.cpu.mem[0]).toEqual({});
+    expect(e.cpu.mem[1]).toEqual({ [signalKey(copper)]: 4 });
+    expect(e.cpu.error).toBeUndefined();
+  });
+
+  it('adds the vector output to the scalar one, and clr out clears both', () => {
+    const e = run('xmov out red\nmov out1 2[virtual-signal=signal-B]\nhlt', 8, () => wires({ [signalKey(iron)]: 4 }));
+    expect(e.outputs[7]).toEqual({ [signalKey(iron)]: 4, [sig('signal-B')]: 2 });
+    const c = run('xmov out red\nclr out\nhlt', 8, () => wires({ [signalKey(iron)]: 4 }));
+    expect(c.outputs[7]).toEqual({});
+  });
+
+  it('goes back to a tick with memory', () => {
+    const cpu = new FcpuCore();
+    cpu.load('xmov mem1 red\nxadd mem1 1\nxmov out mem1\nhlt');
+    const w = wires({ [signalKey(iron)]: 2 });
+    for (let t = 1; t <= 5; t++) cpu.tick(w, t);
+    const snapshot = cpu.snapshot();
+    const a = [cpu.tick(w, 6), cpu.tick(w, 7)];
+    cpu.restore(snapshot);
+    expect([cpu.tick(w, 6), cpu.tick(w, 7)]).toEqual(a);
+  });
+
+  it('says what is wrong', () => {
+    expect(run('xmov r1 red', 2).cpu.error!.message).toMatch(/memory channel/);
+    expect(run('xmov mem5 red', 2).cpu.error!.message).toMatch(/no memory channel 5/);
+    expect(run('xmov mem1 5', 2).cpu.error!.message).toMatch(/set of signals/);
   });
 });

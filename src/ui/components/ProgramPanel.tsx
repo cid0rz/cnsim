@@ -105,7 +105,7 @@ export const ProgramState: React.FC<{ entity: BaseEntity & Programmable }> = ({ 
           ))}
         </div>
       )}
-      <p className="text-zinc-600">Edit the program with double-click. Vector instructions and memory channels are not simulated yet.</p>
+      <p className="text-zinc-600">Edit the program with double-click. The logistic network channel is not simulated yet.</p>
     </div>
   );
 };
