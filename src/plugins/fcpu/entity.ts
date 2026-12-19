@@ -26,7 +26,7 @@ export class FcpuEntity extends ScriptedEntity implements Programmable {
     super(id, name, position, direction, true);
   }
 
-  private tag(): { t?: string; n?: string; d?: boolean } {
+  private tag(): { t?: string; n?: string; d?: boolean; r?: boolean; s?: number } {
     return (this.raw.tags?.fcpu as { t?: string }) ?? {};
   }
 
@@ -41,9 +41,15 @@ export class FcpuEntity extends ScriptedEntity implements Programmable {
     const text = this.programText;
     if (text !== this.loaded) {
       this.loaded = text;
-      this.core = new FcpuCore();
+      this.core = new FcpuCore(undefined, this.tag().s ?? this.id);
       this.core.load(text);
+      this.start();
     }
+  }
+
+  /** The mod keeps whether the processor was running in the blueprint's tag (`r`): a fCPU built without it begins halted. */
+  private start(): void {
+    if (this.tag().r !== true) this.core.control('halt');
   }
 
   check(text: string): { line: number; message: string }[] {
@@ -51,7 +57,8 @@ export class FcpuEntity extends ScriptedEntity implements Programmable {
   }
 
   setProgram(text: string): void {
-    this.raw = { ...this.raw, tags: { ...(this.raw.tags ?? {}), fcpu: { ...this.tag(), t: text } } };
+    // a program that is typed in is running, as it is in the game once the player presses run
+    this.raw = { ...this.raw, tags: { ...(this.raw.tags ?? {}), fcpu: { ...this.tag(), t: text, r: this.tag().r ?? true } } };
     this.loaded = undefined;
     this.sync();
     this.scriptOutput = {};
@@ -71,6 +78,7 @@ export class FcpuEntity extends ScriptedEntity implements Programmable {
   protected reset(): void {
     this.sync();
     this.core.reset();
+    this.start();
   }
 
   debug(): ProgramDebug {

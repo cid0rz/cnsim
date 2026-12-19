@@ -43,22 +43,22 @@ function lessons({ stations }: Cts): TestCase[] {
   const depot = stations[1];
 
   const poll = lesson('The depot polls the requesters, then the providers', 100);
-  poll(depot.main, V('grey'), '=', 2, 15, 15, 'grey 1, then 2, go out in turn: requester 2 is the first that exists');
-  poll(stations[2].main, V('station-number'), '=', 2, 18, 18, 'requester 2 answers with its own number…');
-  poll(stations[2].main, I('wood'), '=', 2000, 22, 22, '…then what it lacks: 2000 wood');
-  poll(depot.main, V('yellow'), '=', 4, 76, 76, 'with an order in hand the depot polls the providers: yellow 1, 2, 3, 4');
-  poll(stations[4].main, V('green'), '=', 4, 87, 87, 'provider 4 holds 6000 wood, so it answers green = its number');
+  poll(depot.main, V('grey'), '=', 2, 16, 16, 'grey 1, then 2, go out in turn: requester 2 is the first that exists');
+  poll(stations[2].main, V('station-number'), '=', 2, 19, 19, 'requester 2 answers with its own number…');
+  poll(stations[2].main, I('wood'), '=', 2000, 23, 23, '…then what it lacks: 2000 wood');
+  poll(depot.main, V('yellow'), '=', 4, 77, 77, 'with an order in hand the depot polls the providers: yellow 1, 2, 3, 4');
+  poll(stations[4].main, V('green'), '=', 4, 88, 88, 'provider 4 holds 6000 wood, so it answers green = its number');
 
   const book = lesson('The booking: three trains of wood', 200);
-  book(depot.main, V('Z'), '=', 3, 94, 94, '2000 wood, 800 per train (wood stacks of 5 × 40 slots × 4 wagons): two trains and one more to round up');
-  book(stations[4].main, V('Z'), '=', 3, 98, 98, 'the provider hears the number of trains…');
-  book(stations[4].main, V('R'), '=', 2, 99, 99, '…and which requester they are for');
+  book(depot.main, V('Z'), '=', 3, 95, 95, '2000 wood, 800 per train (wood stacks of 5 × 40 slots × 4 wagons): two trains and one more to round up');
+  book(stations[4].main, V('Z'), '=', 3, 99, 99, 'the provider hears the number of trains…');
+  book(stations[4].main, V('R'), '=', 2, 100, 100, '…and which requester they are for');
   book(stations[2].aux, V('D'), '=', 1, 103, 200, 'the requester’s aux fCPU starts saying D = 1: trains come, and go back to the depot afterwards');
   book(depot.aux, V('P'), '=', 4, 107, 200, 'the depot’s aux fCPU now holds the provider to send trains to');
 
   const slots = lesson('One train at a time, slot by slot', 260);
   slots(depot.aux, V('info'), '=', 10, 111, 133, 'it offers the order to depot slot 10; the train standing there is told [4] Provider and leaves');
-  slots(depot.aux, V('black'), '=', 1, 134, 134, 'it saw the departure (the memory cell) and cleared it with black');
+  slots(depot.aux, V('black'), '=', 1, 135, 135, 'it saw the departure (the memory cell) and cleared it with black');
   slots(depot.aux, V('info'), '=', 20, 165, 189, 'the next train: slot 20 (that train must wait for provider 4’s stop, but it has been told)');
 
   const load = lesson('The provider releases a train only when it is loaded', 1200);

@@ -58,8 +58,13 @@ const wrap = (n: number) => (Number.isFinite(n) ? Math.trunc(n) | 0 : 0);
 const clamp = (n: number) => (Number.isNaN(n) ? 0 : Math.max(-I32, Math.min(I32 - 1, Math.trunc(n))));
 /** The channels the vector instructions use. */
 export const MEMORY_CHANNELS = 4;
-/** A vector instruction that reads the wires takes this many ticks, as the mod's readme says. */
-const WIRE_READ_TICKS = 3;
+/**
+ * How long a vector instruction holds the next one back, measured in the game: the coprocessor is
+ * a chain of combinators, so a move takes four ticks, arithmetic and comparisons five, a filter six.
+ */
+const VECTOR_TICKS = { move: 4, calc: 5, filter: 6, clearFull: 3, clearEmpty: 2 };
+/** What goes to the output through the coprocessor shows (and what clears it goes) this many ticks after the instruction. */
+const VECTOR_OUT_DELAY = 2;
 const rotl = (a: number, b: number) => ((int(a) << (b & 31)) | (int(a) >>> (32 - (b & 31)))) | 0;
 
 type Flow = 'next' | 'jumped' | 'halt' | 'sleep' | 'block' | 'chain' | 'skip';
@@ -71,7 +76,9 @@ export class FcpuCore {
   /** The four memory channels, and what `xmov out …` put on the output: sets of signals. */
   mem: SignalMap[] = [];
   vecOut: SignalMap = createSignalMap();
-  /** Ticks the next instruction waits after a vector instruction that reads the wires. */
+  /** What the vector coprocessor is about to put on the output (or clear from it), and when. */
+  private pendingOut: { at: number; map: SignalMap }[] = [];
+  /** Ticks the next instruction waits after a vector instruction. */
   private busy = 0;
   stack: Sig[] = [];
   sp = STACK_SIZE;
@@ -88,7 +95,24 @@ export class FcpuCore {
   /** Waits that look at the wire's last signals: what was there when the wait began. */
   private seen = new Map<number, string>();
 
-  constructor(private random: () => number = Math.random) {
+  /** The generator behind `rnd` when none is given: seeded, so that a run repeats, and part of what a snapshot keeps. */
+  private rngState: number;
+  private random: () => number;
+
+  /** `seed` tells processors apart: the stations of a system must not all draw the same numbers. */
+  constructor(random?: () => number, private seed = 1) {
+    // neighbouring seeds must not draw neighbouring numbers
+    this.rngState = Math.imul(seed ^ 0x9e3779b9, 0x85ebca6b) >>> 0;
+    this.random =
+      random ??
+      (() => {
+        // mulberry32
+        this.rngState = (this.rngState + 0x6d2b79f5) >>> 0;
+        let t = this.rngState;
+        t = Math.imul(t ^ (t >>> 15), t | 1);
+        t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      });
     this.reset();
   }
 
@@ -110,7 +134,9 @@ export class FcpuCore {
     this.out.clear();
     this.mem = Array.from({ length: MEMORY_CHANNELS }, () => createSignalMap());
     this.vecOut = createSignalMap();
+    this.pendingOut = [];
     this.busy = 0;
+    this.rngState = Math.imul(this.seed ^ 0x9e3779b9, 0x85ebca6b) >>> 0;
     this.stack = [];
     this.sp = STACK_SIZE;
     this.bp = STACK_SIZE;
@@ -144,7 +170,7 @@ export class FcpuCore {
   /** Everything that changes while it runs, to go back to a tick. */
   snapshot(): unknown {
     return structuredClone({
-      regs: this.regs, out: [...this.out], mem: this.mem, vecOut: this.vecOut, busy: this.busy, stack: this.stack, sp: this.sp, bp: this.bp, ip: this.ip, status: this.status, clock: this.clock,
+      regs: this.regs, out: [...this.out], mem: this.mem, vecOut: this.vecOut, pendingOut: this.pendingOut, busy: this.busy, rngState: this.rngState, stack: this.stack, sp: this.sp, bp: this.bp, ip: this.ip, status: this.status, clock: this.clock,
       error: this.error, wakeAt: this.wakeAt, stepOnce: this.stepOnce, sleepAdvances: this.sleepAdvances, seen: [...this.seen]
     });
   }
@@ -154,7 +180,9 @@ export class FcpuCore {
     this.out = new Map(s.out);
     this.mem = s.mem;
     this.vecOut = s.vecOut;
+    this.pendingOut = s.pendingOut ?? [];
     this.busy = s.busy;
+    this.rngState = s.rngState ?? this.rngState;
     this.stack = s.stack;
     this.sp = s.sp;
     this.bp = s.bp;
@@ -187,6 +215,7 @@ export class FcpuCore {
   tick(wires: Wires, tick: number): SignalMap {
     this.wires = wires;
     this.tickNow = tick;
+    this.landOutput();
     this.interrupts();
     if (this.status === 'sleeping' && tick >= this.wakeAt) {
       this.status = 'running';
@@ -206,6 +235,19 @@ export class FcpuCore {
       }
     }
     return this.output();
+  }
+
+  /** What the coprocessor was told to put on the output a couple of ticks ago arrives. */
+  private landOutput(): void {
+    while (this.pendingOut.length && this.pendingOut[0].at <= this.tickNow) this.vecOut = this.pendingOut.shift()!.map;
+  }
+  /** Sets (or clears, with an empty set) the vector part of the output as the coprocessor does: a little later. */
+  private sendOut(map: SignalMap): void {
+    this.pendingOut.push({ at: this.tickNow + VECTOR_OUT_DELAY, map: this.clean(map) });
+  }
+  /** The next instruction waits for a vector instruction that takes `ticks`. */
+  private takes(ticks: number): void {
+    this.busy = Math.max(this.busy, ticks - 1);
   }
 
   private control_value(name: string): number {
@@ -376,7 +418,7 @@ export class FcpuCore {
   }
   private setVec(op: Operand, map: SignalMap): void {
     if (op.k === 'mem' && op.cell === undefined) (this.channel(op.n), (this.mem[op.n - 1] = this.clean(map)));
-    else if (op.k === 'out' && op.bare) this.vecOut = this.clean(map);
+    else if (op.k === 'out' && op.bare) this.sendOut(map);
     else fail('A vector instruction writes to a memory channel (mem1 to mem4) or to out');
   }
   /** Whole numbers only, zero is no signal. */
@@ -403,6 +445,11 @@ export class FcpuCore {
         return this.sp;
       case 'bp':
         return this.bp;
+      case 'cnm1':
+      case 'cnm2':
+      case 'cnm3':
+      case 'cnm4':
+        return Object.keys(this.mem[Number(name[3]) - 1] ?? {}).length;
       default:
         return 0;
     }
@@ -491,6 +538,7 @@ export class FcpuCore {
       const out = createSignalMap();
       for (const [k, v] of Object.entries(src)) out[k] = f(v, each ? (each[k] ?? 0) : one);
       this.setVec(dst, out);
+      this.takes(VECTOR_TICKS.calc);
       return 'next';
     };
     // vector comparison: keeps the signals whose value passes against one number
@@ -501,6 +549,7 @@ export class FcpuCore {
       const out = createSignalMap();
       for (const [k, v] of Object.entries(src)) if (f(v, val)) out[k] = v;
       this.setVec(a[0], out);
+      this.takes(VECTOR_TICKS.calc);
       return 'next';
     };
 
@@ -511,16 +560,22 @@ export class FcpuCore {
         if (!a.length) {
           this.regs = Array.from({ length: REGISTERS + 1 }, () => ({ count: 0 }));
           this.out.clear();
-          this.vecOut = createSignalMap();
+          this.sendOut(createSignalMap());
           this.mem = Array.from({ length: MEMORY_CHANNELS }, () => createSignalMap());
+          this.takes(2);
         } else {
           for (const op of a) {
             if (op.k === 'out' && op.bare) {
+              this.takes(Object.keys(this.vecOut).length ? VECTOR_TICKS.clearFull : 1);
               this.out.clear();
-              this.vecOut = createSignalMap();
-            } else if (op.k === 'mem' && op.n === 0) this.mem = Array.from({ length: MEMORY_CHANNELS }, () => createSignalMap());
-            else if (op.k === 'mem' && op.cell === undefined) (this.channel(op.n), (this.mem[op.n - 1] = createSignalMap()));
-            else if (op.k === 'mem') this.putCell(op, { count: 0 });
+              this.sendOut(createSignalMap());
+            } else if (op.k === 'mem' && op.n === 0) {
+              this.takes(this.mem.some((m) => Object.keys(m).length) ? VECTOR_TICKS.clearFull : VECTOR_TICKS.clearEmpty);
+              this.mem = Array.from({ length: MEMORY_CHANNELS }, () => createSignalMap());
+            } else if (op.k === 'mem' && op.cell === undefined) {
+              this.takes(Object.keys(this.channel(op.n)).length ? VECTOR_TICKS.clearFull : VECTOR_TICKS.clearEmpty);
+              this.mem[op.n - 1] = createSignalMap();
+            } else if (op.k === 'mem') this.putCell(op, { count: 0 });
             else if (op.k === 'reg' || op.k === 'out' || op.k === 'var') this.put(op, { count: 0 });
             else fail('That cannot be cleared');
           }
@@ -827,7 +882,7 @@ export class FcpuCore {
       case 'xmov': {
         need(2);
         this.setVec(a[0], this.vec(a[1]));
-        if (a[1].k === 'wire') this.busy = WIRE_READ_TICKS - 1;
+        this.takes(VECTOR_TICKS.move);
         return 'next';
       }
       case 'xuni': {
@@ -835,6 +890,7 @@ export class FcpuCore {
         const sum = this.vec(a[1]);
         for (const [k, v] of Object.entries(this.vec(a[2]))) sum[k] = (sum[k] ?? 0) + v;
         this.setVec(a[0], sum);
+        this.takes(VECTOR_TICKS.calc);
         return 'next';
       }
       case 'xflt': {
@@ -844,6 +900,7 @@ export class FcpuCore {
         const keep = createSignalMap();
         for (const [k, v] of Object.entries(src)) if (mask[k] !== undefined) keep[k] = v;
         this.setVec(a[0], keep);
+        this.takes(VECTOR_TICKS.filter);
         return 'next';
       }
       case 'xadd':

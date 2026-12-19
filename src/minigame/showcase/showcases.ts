@@ -5,6 +5,7 @@ import type { SimulationWorld } from '../../core/engine/simulation-world.js';
 import type { Probe } from '../../core/probes.js';
 import { lessonBoard } from './rail-dispatcher-2-board.js';
 import { ctsBoard } from './cts-board.js';
+import { ctcsBoard } from './ctcs-board.js';
 
 export interface Showcase {
   id: string;
@@ -33,6 +34,13 @@ export const SHOWCASES: Showcase[] = [
     description:
       'A depot polls requesters and providers, books the order and sends the trains one by one, all in fCPU assembly. The author’s own programs run as published; Smarter Trains’ smart stops are replaced by vanilla stops and Factorio 2.0 interrupts. Needs the fCPU mod for the real thing; a stand-in lets the board run without it. Five stations, three trains, five lessons.',
     build: ctsBoard
+  },
+  {
+    id: 'ctcs',
+    title: 'CTCS concurrent train system by cid0rz (fCPU, with trains)',
+    description:
+      'The sequel to the CTS: no one is polled in turn. Requesters pick a channel at random, collisions are settled by trying again, all the requests go out at once, providers bid for them and the depot sends the trains from the station that listens to the order’s channel. The author’s programs, in fCPU assembly, with four timing lines changed. Needs the fCPU mod for the real thing; a stand-in lets the board run without it. Eight stations and six trains, with seven lessons.',
+    build: ctcsBoard
   },
   {
     id: 'rail-dispatcher',

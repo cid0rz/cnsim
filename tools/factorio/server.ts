@@ -60,6 +60,8 @@ export interface ServerOptions {
   folder?: string;
   /** The mod exactly as players get it, without the test commands (so `call` does not work). */
   released?: boolean;
+  /** Mods of the player's own folder to copy in as well, by file name (a private copy: the originals stay as they are). */
+  extraMods?: string[];
 }
 
 /** Starts a private headless Factorio server (localhost only, installed expansions + cnsim-bridge). */
@@ -72,6 +74,19 @@ export async function startServer(options: ServerOptions = {}): Promise<GameServ
   fs.mkdirSync(path.join(WORK, 'write'), { recursive: true });
   fs.cpSync(MOD, path.join(WORK, 'mods', 'cnsim-bridge'), { recursive: true });
   if (!options.released) fs.cpSync(TEST_RUNNER, path.join(WORK, 'mods', 'cnsim-bridge'), { recursive: true });
+  for (const file of options.extraMods ?? []) {
+    // a private copy made for this game version: only its info.json says another one
+    const from = path.join(process.env.HOME ?? '', '.factorio', 'mods', file);
+    const unpacked = path.join(WORK, 'unpacked');
+    fs.rmSync(unpacked, { recursive: true, force: true });
+    fs.mkdirSync(unpacked, { recursive: true });
+    execFileSync('unzip', ['-q', from, '-d', unpacked]);
+    const folder = fs.readdirSync(unpacked)[0];
+    const info = path.join(unpacked, folder, 'info.json');
+    fs.writeFileSync(info, fs.readFileSync(info, 'utf8').replace(/"factorio_version"\s*:\s*"[^"]*"/, '"factorio_version": "2.1"'));
+    fs.cpSync(path.join(unpacked, folder), path.join(WORK, 'mods', folder), { recursive: true });
+    fs.rmSync(unpacked, { recursive: true, force: true });
+  }
   const config = path.join(WORK, 'config.ini');
   fs.writeFileSync(config, `[path]\nread-data=${data}\nwrite-data=${path.join(WORK, 'write')}\n`);
   const settings = path.join(WORK, 'server-settings.json');

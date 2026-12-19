@@ -12,7 +12,7 @@ export type Operand =
   | { k: 'str'; s: string }
   | { k: 'reg'; n: number; ind: boolean }
   | { k: 'var'; n: number; ind: boolean }
-  | { k: 'ro'; name: 'ipt' | 'clk' | 'cnr' | 'cng' | 'cnl' | 'sp' | 'bp' }
+  | { k: 'ro'; name: 'ipt' | 'clk' | 'cnr' | 'cng' | 'cnl' | 'sp' | 'bp' | 'cnm1' | 'cnm2' | 'cnm3' | 'cnm4' }
   /** `bare` is the word `out` alone: every output, for `clr out` and the vector instructions. */
   | { k: 'out'; n: number; ind: boolean; bare?: boolean }
   | { k: 'wire'; color: 'red' | 'green' | 'input'; n?: number; ind: boolean }
@@ -70,7 +70,7 @@ export function parseOperand(token: string): Operand {
   let m: RegExpExecArray | null;
   if ((m = /^(?:reg|r)(@?)(\d+)$/.exec(t))) return { k: 'reg', n: Number(m[2]), ind: m[1] === '@' };
   if ((m = /^(?:var|v)(@?)(\d+)$/.exec(t))) return { k: 'var', n: Number(m[2]), ind: m[1] === '@' };
-  if (/^(ipt|clk|cnr|cng|cnl|sp|bp)$/.test(t)) return { k: 'ro', name: t as 'ipt' };
+  if (/^(ipt|clk|cnr|cng|cnl|sp|bp|cnm[1-4])$/.test(t)) return { k: 'ro', name: t as 'ipt' };
   if ((m = /^out(@?)(\d*)$/.exec(t))) return { k: 'out', n: m[2] === '' ? 1 : Number(m[2]), ind: m[1] === '@', ...(t === 'out' ? { bare: true } : {}) };
   if (t === 'mem') return { k: 'mem', n: 0, ind: false };
   if ((m = /^(red|green|input)(@?)(\d*)$/.exec(t))) return { k: 'wire', color: m[1] as 'red', n: num(m[3]), ind: m[2] === '@' };
@@ -91,7 +91,7 @@ export function parseProgram(text: string): Program {
     const words = tokenize(row);
     if (!words.length) return void lines.push({ type: 'nop' });
     if (words[0].startsWith(':')) {
-      if (words.length > 1) errors.set(line, 'A label stands on a line of its own');
+      // words after a label's name are taken as a remark: the author's own programs have one
       const name = words[0].slice(1);
       if (!name) errors.set(line, 'A label needs a name');
       else if (labels.has(name)) errors.set(line, `The label :${name} is already on line ${labels.get(name)}`);

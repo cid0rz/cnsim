@@ -10,6 +10,7 @@ import { SimulationWorld } from '../src/core/engine/simulation-world.js';
 import { ConstantCombinator } from '../src/core/entities/constant-combinator.js';
 import { ArithmeticCombinator } from '../src/core/entities/arithmetic-combinator.js';
 import { signalKey } from '../src/core/types/signal.js';
+import { ensureFcpu } from '../src/plugins/fcpu/builtin.js';
 
 const wires = (red: Record<string, number> = {}, green: Record<string, number> = {}): Wires => ({ red, green });
 const copper = { type: 'item' as const, name: 'copper-ore' };
@@ -281,10 +282,31 @@ describe('the vector instructions', () => {
     expect(e.outputs[11]).toEqual({ [signalKey(iron)]: 5, [sig('signal-A')]: -3 });
   });
 
-  it('reads the wires for three ticks, as the readme says', () => {
-    const e = at('xmov mem1 red\ninc r1\nhlt', { [signalKey(iron)]: 1 }, 3);
-    expect(e.cpu.regs[1].count).toBe(0);
-    expect(run('xmov mem1 red\ninc r1\nhlt', 4, () => wires({ [signalKey(iron)]: 1 })).cpu.regs[1].count).toBe(1);
+  it('holds the next instruction back as long as the game does', () => {
+    // measured in the game: a move takes four ticks, arithmetic five, a filter six; a statistic or a cell, one
+    const dur = (x: string) => {
+      for (let ticks = 1; ticks < 12; ticks++) {
+        const e = run(`${x}\ninc r1\nhlt`, ticks, () => wires({ [signalKey(iron)]: 1 }));
+        if (e.cpu.regs[1].count === 1) return ticks - 1;
+      }
+      return -1;
+    };
+    expect(dur('xmov mem1 red')).toBe(4);
+    expect(dur('xmov mem2 mem1')).toBe(4);
+    expect(dur('xadd mem1 1')).toBe(5);
+    expect(dur('xceq mem2 mem1 1')).toBe(5);
+    expect(dur('xflt mem2 mem1 mem1')).toBe(6);
+    expect(dur('xmax r2 mem1')).toBe(1);
+    expect(dur('mov r2 mem1[1]')).toBe(1);
+    expect(dur('clr mem1')).toBe(2);
+  });
+
+  it('shows what the coprocessor sends to the output two ticks later, and clears it as late', () => {
+    const e = run('xmov out red\nslp 6\nclr out\nhlt', 20, () => wires({ [signalKey(iron)]: 4 }));
+    const seen = e.outputs.map((o) => (o[signalKey(iron)] ? 1 : 0));
+    expect(seen.indexOf(1)).toBe(2);
+    // exec at tick 1 (index 0), appears at index 2... see the first and last tick it shows
+    expect(seen.lastIndexOf(1) - seen.indexOf(1)).toBeGreaterThanOrEqual(8);
   });
 
   it('does arithmetic on every signal, with whole numbers like a combinator', () => {
@@ -362,5 +384,59 @@ describe('the vector instructions', () => {
     expect(run('xmov r1 red', 2).cpu.error!.message).toMatch(/memory channel/);
     expect(run('xmov mem5 red', 2).cpu.error!.message).toMatch(/no memory channel 5/);
     expect(run('xmov mem1 5', 2).cpu.error!.message).toMatch(/set of signals/);
+  });
+});
+
+describe('what the author’s programs need', () => {
+  it('takes words after a label’s name as a remark', () => {
+    const e = run(':calculate number of trains\ninc r1\nhlt', 3);
+    expect(e.errors.size).toBe(0);
+    expect(e.cpu.regs[1].count).toBe(1);
+  });
+
+  it('counts the signals in a memory channel (cnm1 to cnm4)', () => {
+    const e = run('xmov mem2 red\nmov r1 cnm2\nmov r2 cnm1\nhlt', 8, () => wires({ [signalKey(iron)]: 1, [signalKey(copper)]: 2 }));
+    expect(e.cpu.regs[1].count).toBe(2);
+    expect(e.cpu.regs[2].count).toBe(0);
+  });
+
+  it('draws the same random numbers every run, and other ones for another seed', () => {
+    const draw = (seed: number) => {
+      const cpu = new FcpuCore(undefined, seed);
+      cpu.load('rnd r1 1 1000\nrnd r2 1 1000\nhlt');
+      for (let t = 1; t <= 4; t++) cpu.tick(wires(), t);
+      return `${cpu.regs[1].count},${cpu.regs[2].count}`;
+    };
+    expect(draw(7)).toBe(draw(7));
+    expect(draw(7)).not.toBe(draw(8));
+    // a snapshot keeps the dice
+    const cpu = new FcpuCore(undefined, 5);
+    cpu.load('nop\nrnd r1 1 1000\nrnd r2 1 1000\nhlt');
+    cpu.tick(wires(), 1);
+    const snap = cpu.snapshot();
+    cpu.tick(wires(), 2);
+    cpu.tick(wires(), 3);
+    const a = [cpu.regs[1].count, cpu.regs[2].count];
+    cpu.restore(snap);
+    cpu.tick(wires(), 2);
+    cpu.tick(wires(), 3);
+    expect([cpu.regs[1].count, cpu.regs[2].count]).toEqual(a);
+  });
+
+  it('starts halted when a blueprint says it was not running, and runs when it was', () => {
+    ensureFcpu();
+    const make = (tags: object) => {
+      const cpu: any = createEntity('fcpu', 1, { x: 0, y: 0 }, 0);
+      cpu.raw = { ...cpu.raw, tags: { fcpu: { t: 'inc r1', ...tags } } };
+      cpu.reset();
+      return cpu;
+    };
+    expect(make({ r: true }).debug().status).toBe('running');
+    expect(make({}).debug().status).toBe('halted');
+    expect(make({ r: false }).debug().status).toBe('halted');
+    // a program typed in is running
+    const typed: any = createEntity('fcpu', 2, { x: 0, y: 0 }, 0);
+    typed.setProgram('inc r1');
+    expect(typed.debug().status).toBe('running');
   });
 });
