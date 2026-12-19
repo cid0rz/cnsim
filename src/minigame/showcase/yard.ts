@@ -58,6 +58,14 @@ export class Yard {
   private id() {
     return this.world.getNextEntityId();
   }
+  /** The id the next entity gets, for building one elsewhere (a mod's) and placing it here. */
+  nextId() {
+    return this.id();
+  }
+  /** Places an entity that was built elsewhere. */
+  place<T extends BaseEntity>(e: T, label?: string): T {
+    return this.add(e, label);
+  }
   /** Keeps relay poles off a rectangle of tiles, given by two opposite corners (a track, say). */
   reserve(from: Point, to: Point) {
     for (let x = Math.floor(Math.min(from.x, to.x)); x < Math.max(from.x, to.x); x++)

@@ -4,14 +4,18 @@ import railDispatcher2 from '../../../showcases/rail-dispatcher-2/demo.txt?raw';
 import type { SimulationWorld } from '../../core/engine/simulation-world.js';
 import type { Probe } from '../../core/probes.js';
 import { lessonBoard } from './rail-dispatcher-2-board.js';
+import { ctsBoard } from './cts-board.js';
 
 export interface Showcase {
   id: string;
   title: string;
   description: string;
-  blueprint: string;
+  /** The board as a blueprint string; or built in code by `build`. */
+  blueprint?: string;
   /** Adds test cases to the loaded board and returns the probes to show. */
   setUp?: (world: SimulationWorld) => Probe[];
+  /** Builds the board into the (empty) world, adds its test cases and returns the probes to show. */
+  build?: (world: SimulationWorld) => Probe[];
 }
 
 export const SHOWCASES: Showcase[] = [
@@ -22,6 +26,13 @@ export const SHOWCASES: Showcase[] = [
       'Start here: any item, exact loads, priorities and fault lamps, laid out one step per row. Opens with named probes in the logic analyzer and seven lessons in the Test tab. Three trains; most of its 1400 entities are rail.',
     blueprint: railDispatcher2.trim(),
     setUp: lessonBoard
+  },
+  {
+    id: 'cts',
+    title: 'CTS train system by cid0rz (fCPU, with trains)',
+    description:
+      'A depot polls requesters and providers, books the order and sends the trains one by one, all in fCPU assembly. The author’s own programs run as published; Smarter Trains’ smart stops are replaced by vanilla stops and Factorio 2.0 interrupts. Needs the fCPU mod for the real thing; a stand-in lets the board run without it. Five stations, three trains, five lessons.',
+    build: ctsBoard
   },
   {
     id: 'rail-dispatcher',

@@ -163,8 +163,13 @@ export const BlueprintModal: React.FC<Props> = ({ world, isOpen, initialTab = 'i
                   key={s.id}
                   onClick={() => {
                     onBeforeChange();
-                    world.loadBlueprint(s.blueprint);
-                    onLoaded([], s.setUp?.(world));
+                    if (s.build) {
+                      world.clear();
+                      onLoaded([], s.build(world));
+                    } else {
+                      world.loadBlueprint(s.blueprint ?? '');
+                      onLoaded([], s.setUp?.(world));
+                    }
                     onClose();
                   }}
                   className="w-full text-left p-3 rounded border border-zinc-700 bg-zinc-800/50 hover:bg-zinc-800 hover:border-amber-600/60"
