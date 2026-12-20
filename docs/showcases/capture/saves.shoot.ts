@@ -25,6 +25,7 @@ import { startServer } from '../../../tools/factorio/server.js';
 import { fcpuMods } from '../../../tools/factorio/mods.js';
 import { assembleDemo, demoState, DemoSpec, flickStartSwitch, powerReport, prepareDemoSurface } from '../../../tools/factorio/showcase/demo.js';
 import { lua } from '../../../tools/factorio/showcase/dispatcher.js';
+import { addCheats } from '../../../tools/factorio/showcase/save-cheats.js';
 
 const OUT = 'saves';
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -84,6 +85,7 @@ it.concurrent.each(['cts', 'ctcs', 'cts-2', 'ctcs-2'] as const)('saves the %s sh
     for (let i = 0; i < 100 && !fs.existsSync(zip); i++) await wait(200);
     await wait(2000);
     fs.copyFileSync(zip, path.join(OUT, `cnsim-${show}.zip`));
+    if (demo.robots) addCheats(path.join(OUT, `cnsim-${show}.zip`), `cnsim-${show}`);
   } finally {
     await game.stop();
   }

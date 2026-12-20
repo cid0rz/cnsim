@@ -82,10 +82,12 @@ Open the example, choose a lesson in the **Test bench** or turn on a switch, and
 analyzer from top to bottom: the probes are numbered in the order an order goes through the system,
 followed by the stock and the goods received.
 
-## Fast robots in the game
+## Cheats and fast robots in the game
 
-The version 2 saves already have everything researched and robots that are much faster and rarely
-need charging. In a world of your own (this turns achievements off):
+The version 2 saves have everything researched and robots that are much faster and rarely need
+charging, and you get cheat mode when you join. A small script in each save does it, because
+Factorio resets the robot values when your mods are not those the save was made with. In a world of
+your own (this turns achievements off):
 
 ```
 /c local f=game.player.force f.research_all_technologies() f.worker_robots_speed_modifier=20 f.worker_robots_battery_modifier=20 game.player.cheat_mode=true
