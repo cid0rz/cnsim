@@ -32,6 +32,8 @@ export interface Driver {
 }
 
 const drivers = new Map<string, Driver>();
+/** The player's own plugins, which stand over the app's for the entities they name. */
+const userDrivers = new Map<string, Driver>();
 const applied = new Map<string, ModPack>();
 const factories = new Map<string, EntityFactory>();
 /** What applying a pack put in the shared tables, to take it out again. */
@@ -43,19 +45,43 @@ export function registerDriver(driver: Driver): void {
   if (pack) applyPack(pack); // a plugin that arrives after its mod was imported
 }
 
-export const driverFor = (mod: string) => drivers.get(mod);
+export function registerUserDriver(driver: Driver): void {
+  userDrivers.set(driver.mod, driver);
+  const pack = applied.get(driver.mod);
+  if (pack) applyPack(pack);
+}
+
+export function unregisterUserDriver(mod: string): void {
+  if (!userDrivers.delete(mod)) return;
+  const pack = applied.get(mod);
+  if (pack) applyPack(pack);
+}
+
+export function driverFor(mod: string): Driver | undefined {
+  const own = userDrivers.get(mod);
+  const app = drivers.get(mod);
+  return own && app ? { mod, entities: { ...app.entities, ...own.entities } } : (own ?? app);
+}
 export const appliedPacks = (): ModPack[] => [...applied.values()];
 export const isFromMod = (name: string): string | undefined => catalogEntry(name)?.mod;
 export const modEntityFactory = (name: string): EntityFactory | undefined => factories.get(name);
 
 /** Whether a plugin stands for the entity, which then does what the mod's scripts do. */
 export function hasBehaviour(mod: string, entity: string): boolean {
-  return !!drivers.get(mod)?.entities[entity];
+  return !!driverFor(mod)?.entities[entity];
 }
 
 function factoryOf(mod: string, e: ModPackEntity): EntityFactory {
-  const driver = drivers.get(mod)?.entities[e.name];
-  if (driver) return driver;
+  const driver = driverFor(mod)?.entities[e.name];
+  if (driver) {
+    if (!userDrivers.get(mod)?.entities[e.name]) return driver;
+    // a player's plugin says what the entity does; what it looks like to wires comes from the mod
+    return (id, position, direction) => {
+      const made = driver(id, position, direction);
+      if (made instanceof GenericEntity) made.combinatorLike = /combinator$/.test(e.type);
+      return made;
+    };
+  }
   const placeholder: EntityFactory = (id, position, direction) => {
     const g = new GenericEntity(id, e.name, position, direction);
     g.combinatorLike = /combinator$/.test(e.type);
@@ -116,7 +142,7 @@ export function applyPack(pack: ModPack): void {
       category: e.category,
       cn: e.wired ? (e.scripted && !behaves ? "Moved by the mod's scripts: a wired placeholder" : SIM_TEXT[e.sim] ?? 'Wired placeholder from the mod') : undefined,
       rotatable: e.rotatable,
-      simulated: behaves && e.sim !== 'generic' ? true : behaves && e.scripted ? true : undefined,
+      simulated: hasBehaviour(mod, e.name) || (behaves && e.sim !== 'generic') ? true : undefined,
       hidden: !e.wired,
       mod
     };

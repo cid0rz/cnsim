@@ -23,7 +23,7 @@ export interface Overview {
 
 export interface PlanView {
   order: { name: string; version: string; title: string }[];
-  problems: { text: string; kind: string; mod: string }[];
+  problems: { text: string; fix: string; kind: string; mod: string }[];
   optional: string[];
   onlyVersion: boolean;
 }

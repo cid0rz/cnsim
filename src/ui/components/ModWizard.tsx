@@ -1,9 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, Blocks, Check, CheckCircle2, ChevronRight, Loader2, Package, Plug, RefreshCw, Trash2, X } from 'lucide-react';
+import { AlertTriangle, Blocks, Check, CheckCircle2, ChevronRight, Download, Loader2, Package, Plug, RefreshCw, Trash2, X } from 'lucide-react';
 import type { Store } from '../../core/board-store.js';
 import { getOverview, getPlan, ModListingView, Overview, PlanView, runImport } from '../../core/mods/api.js';
 import type { ModPack } from '../../core/mods/pack.js';
 import { driverFor } from '../../core/mods/registry.js';
+import { entityStatus, missingOf, pluginTemplate } from '../../core/mods/report.js';
+import { addPlugin, listPlugins, removePlugin } from '../../core/mods/user-plugins.js';
+import { downloadText } from '../download.js';
 import { deletePack, listPacks, savePack } from '../../core/mods/store.js';
 import { compareVersions } from '../../core/version.js';
 
@@ -35,8 +38,50 @@ function newestOf(mods: ModListingView[]): ModListingView[] {
 
 const Count: React.FC<{ n: number; one: string; many?: string }> = ({ n, one, many }) => (n ? <span className="text-zinc-300">{plural(n, one, many)}</span> : null);
 
+const STATUS = {
+  unwired: ['text-zinc-500', 'only recognised'],
+  scripted: ['text-amber-400', 'does nothing yet: needs a plugin'],
+  plugin: ['text-emerald-400', 'behaviour plugin'],
+  simulated: ['text-emerald-400', 'simulated'],
+  placeholder: ['text-sky-300', 'wired, no behaviour']
+} as const;
+
+const names = (list: { label: string }[]) => list.slice(0, 8).map((e) => e.label).join(', ') + (list.length > 8 ? ` and ${list.length - 8} more` : '');
+
+/** What does not work here, why, and the way to fix it. */
+const Missing: React.FC<{ pack: ModPack; onAddPlugin: () => void }> = ({ pack, onAddPlugin }) => {
+  const { scripted, placeholders } = missingOf(pack);
+  if (!scripted.length && !placeholders.length) return null;
+  return (
+    <div className="rounded border border-amber-700/60 bg-amber-900/10 p-2 space-y-1.5">
+      <p className="font-semibold text-amber-300 flex items-center gap-1.5">
+        <AlertTriangle className="w-3.5 h-3.5" /> What is missing
+      </p>
+      {scripted.length > 0 && (
+        <p className="text-zinc-300">
+          {plural(scripted.length, 'entity', 'entities')} will do nothing: {names(scripted)}. The mod’s own scripts make {scripted.length === 1 ? 'it' : 'them'} work, and the simulator does not run a mod’s scripts.
+        </p>
+      )}
+      {placeholders.length > 0 && (
+        <p className="text-zinc-400">
+          {plural(placeholders.length, 'entity', 'entities')} can be wired and nothing more: {names(placeholders)}. The simulator has no behaviour for that kind.
+        </p>
+      )}
+      <p className="text-zinc-300">To fix it, write a plugin: download the template, fill in what each entity does, and add the file.</p>
+      <div className="flex gap-2">
+        <button className={button} onClick={() => downloadText(`${pack.mod.name}.cnsim-plugin.js`, pluginTemplate(pack), 'text/javascript')}>
+          <Download className="w-3 h-3" /> Download plugin template
+        </button>
+        <button className={button} onClick={onAddPlugin}>
+          <Plug className="w-3 h-3" /> Add plugin file…
+        </button>
+      </div>
+    </div>
+  );
+};
+
 /** What a pack holds, in a line each. */
-const PackSummary: React.FC<{ pack: ModPack; picture?: boolean }> = ({ pack, picture }) => (
+const PackSummary: React.FC<{ pack: ModPack; picture?: boolean; onAddPlugin: () => void }> = ({ pack, picture, onAddPlugin }) => (
   <div className="rounded border border-zinc-700 bg-zinc-950/50 p-2 space-y-1.5">
     <div className="flex items-baseline gap-2">
       <b className="text-zinc-100">{pack.mod.title}</b>
@@ -58,27 +103,21 @@ const PackSummary: React.FC<{ pack: ModPack; picture?: boolean }> = ({ pack, pic
               {e.w}×{e.h} · {e.type}
             </span>
             <span className="flex-1" />
-            {!e.wired ? (
-              <span className="text-zinc-500">only recognised</span>
-            ) : e.scripted && !driverFor(pack.mod.name)?.entities[e.name] ? (
-              <span className="text-amber-400">wired placeholder (scripts)</span>
-            ) : e.scripted ? (
-              <span className="text-emerald-400">behaviour plugin</span>
-            ) : e.sim !== 'generic' ? (
-              <span className="text-emerald-400">simulated as {e.sim}</span>
-            ) : (
-              <span className="text-sky-300">wired placeholder</span>
-            )}
+            {(() => {
+              const [tone, label] = STATUS[entityStatus(pack.mod.name, e)];
+              return <span className={tone}>{label === 'simulated' ? `simulated as ${e.sim}` : label}</span>;
+            })()}
           </li>
         ))}
       </ul>
     )}
+    <Missing pack={pack} onAddPlugin={onAddPlugin} />
     {Object.keys(pack.changed).length > 0 && (
       <p className="text-zinc-500">
-        It also changes {Object.entries(pack.changed).map(([k, n]) => `${plural(n, k)}`).join(', ')} of the game's own: not imported.
+        It also changes {Object.entries(pack.changed).map(([k, n]) => `${plural(n, k)}`).join(', ')} of the game's own: not imported, and a plugin cannot add it.
       </p>
     )}
-    {pack.notes.map((n, i) => (
+    {pack.notes.filter((n) => !n.includes("is moved by the mod's own scripts")).map((n, i) => (
       <p key={i} className="text-zinc-500">
         {n}
       </p>
@@ -90,7 +129,7 @@ const PackSummary: React.FC<{ pack: ModPack; picture?: boolean }> = ({ pack, pic
 export const ModWizard: React.FC<Props> = ({ store, running: inGameList = [], onClose, onChanged }) => {
   const inGame = useMemo(() => new Map(inGameList.map((m) => [m.slice(0, m.indexOf('=')), m.slice(m.indexOf('=') + 1)])), [inGameList]);
   const [onlyRunning, setOnlyRunning] = useState(inGameList.length > 0);
-  const [tab, setTab] = useState<'import' | 'kept'>('import');
+  const [tab, setTab] = useState<'import' | 'kept' | 'plugins'>('import');
   const [overview, setOverview] = useState<Overview | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [query, setQuery] = useState('');
@@ -105,6 +144,29 @@ export const ModWizard: React.FC<Props> = ({ store, running: inGameList = [], on
   const [added, setAdded] = useState(false);
   const [kept, setKept] = useState(() => listPacks(store));
   const asked = useRef(0);
+  const [plugins, setPlugins] = useState(() => listPlugins(store));
+  const [pluginNote, setPluginNote] = useState<{ ok: boolean; text: string } | null>(null);
+  const pluginFile = useRef<HTMLInputElement>(null);
+
+  const pickPlugin = () => pluginFile.current?.click();
+  const readPlugin = async (file: File) => {
+    if (!confirm(`A plugin is a program: it runs with the same rights as this app. Add “${file.name}” only if you wrote it or trust who did.`)) return;
+    try {
+      const mod = await addPlugin(store, file.name, await file.text());
+      setPlugins(listPlugins(store));
+      setPluginNote({ ok: true, text: `The plugin for ${mod} is added. Reload the page so that entities already on the board use it.` });
+      onChanged();
+    } catch (e) {
+      setPluginNote({ ok: false, text: (e as Error).message });
+    }
+    setTab('plugins');
+  };
+  const dropPlugin = (mod: string) => {
+    removePlugin(store, mod);
+    setPlugins(listPlugins(store));
+    setPluginNote({ ok: true, text: `The plugin for ${mod} is removed. Reload the page so that entities on the board stop using it.` });
+    onChanged();
+  };
 
   useEffect(() => {
     getOverview().then(setOverview, (e) => setProblem((e as Error).message));
@@ -191,9 +253,9 @@ export const ModWizard: React.FC<Props> = ({ store, running: inGameList = [], on
           <Blocks className="w-4 h-4 text-amber-400" />
           <h2 className="font-bold text-sm text-amber-300">Mods</h2>
           <div className="flex gap-1 ml-3">
-            {(['import', 'kept'] as const).map((t) => (
+            {(['import', 'kept', 'plugins'] as const).map((t) => (
               <button key={t} onClick={() => setTab(t)} className={`px-2.5 py-1 rounded ${tab === t ? 'bg-zinc-700 text-amber-300' : 'text-zinc-400 hover:text-zinc-200'}`}>
-                {t === 'import' ? 'Import' : `Imported (${kept.length})`}
+                {t === 'import' ? 'Import' : t === 'kept' ? `Imported (${kept.length})` : `Plugins (${plugins.length})`}
               </button>
             ))}
           </div>
@@ -212,6 +274,59 @@ export const ModWizard: React.FC<Props> = ({ store, running: inGameList = [], on
           </div>
         )}
 
+        <input
+          ref={pluginFile}
+          type="file"
+          accept=".js,.mjs,text/javascript"
+          aria-label="Plugin file"
+          className="hidden"
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            e.target.value = '';
+            if (file) void readPlugin(file);
+          }}
+        />
+
+        {tab === 'plugins' && (
+          <div className="flex-1 overflow-y-auto p-4 space-y-3">
+            <p className="text-zinc-400 leading-relaxed">
+              A plugin says what the entities of a mod put on their wires, tick by tick, in one JavaScript file. Import the mod, download its template under “What is missing”, fill it in and add it here. The{' '}
+              <a className="text-amber-300 underline" href="https://github.com/cid0rz/cnsim/blob/main/docs/plugins.md" target="_blank" rel="noreferrer">
+                plugin guide
+              </a>{' '}
+              has the details. fCPU’s plugin is built in.
+            </p>
+            {pluginNote && (
+              <p role="status" className={pluginNote.ok ? 'text-emerald-400' : 'text-red-300'}>
+                {pluginNote.text}{' '}
+                {pluginNote.ok && (
+                  <button className="underline" onClick={() => location.reload()}>
+                    Reload now
+                  </button>
+                )}
+              </p>
+            )}
+            {plugins.map((p) => (
+              <div key={p.mod} className="flex items-center gap-2 rounded border border-zinc-700 bg-zinc-950/50 p-2">
+                <Plug className="w-3.5 h-3.5 text-emerald-400" />
+                <b>{p.mod}</b>
+                <span className="text-zinc-500">{p.file}</span>
+                {!kept.some((k) => k.mod.name === p.mod) && <span className="text-amber-400">its mod is not imported yet: import it to use the plugin</span>}
+                <span className="flex-1" />
+                <button className={button} onClick={() => downloadText(p.file, p.source, 'text/javascript')}>
+                  <Download className="w-3 h-3" /> Download
+                </button>
+                <button className={button} onClick={() => dropPlugin(p.mod)}>
+                  <Trash2 className="w-3 h-3" /> Remove
+                </button>
+              </div>
+            ))}
+            <button className={primary} onClick={pickPlugin}>
+              <Plug className="w-4 h-4" /> Add plugin file…
+            </button>
+          </div>
+        )}
+
         {tab === 'kept' && (
           <div className="flex-1 overflow-y-auto p-4 space-y-3">
             {!kept.length && <p className="text-zinc-500">Nothing imported yet. A mod you import adds its entities to the palette, its signals to the pickers, and its recipes to the build costs.</p>}
@@ -220,7 +335,7 @@ export const ModWizard: React.FC<Props> = ({ store, running: inGameList = [], on
               const plugin = driverFor(p.mod.name);
               return (
                 <div key={p.mod.name} className="space-y-1">
-                  <PackSummary pack={p} picture />
+                  <PackSummary pack={p} picture onAddPlugin={pickPlugin} />
                   <div className="flex items-center gap-2 text-zinc-500">
                     {plugin && (
                       <span className="flex items-center gap-1 text-emerald-400">
@@ -301,7 +416,7 @@ export const ModWizard: React.FC<Props> = ({ store, running: inGameList = [], on
               {!chosen.length && !result && !running && (
                 <div className="text-zinc-400 leading-relaxed space-y-2">
                   <p>Pick the mods whose entities, signals and recipes you want here. Factorio itself is asked what each one defines, in a folder of its own: your game, saves and mods are not touched, and the game need not be closed.</p>
-                  <p>Entities that the simulator knows how to run (combinators, lamps, chests, poles…) are run; ones whose mod moves them with its own scripts are wired placeholders, until a behaviour plugin for that mod exists.</p>
+                  <p>Entities that the simulator knows how to run (combinators, lamps, chests, poles…) are run; ones whose mod moves them with its own scripts are wired placeholders, until a behaviour plugin for that mod is added. After the import, this window says what is missing and how to add it.</p>
                 </div>
               )}
 
@@ -328,7 +443,11 @@ export const ModWizard: React.FC<Props> = ({ store, running: inGameList = [], on
                       {plan.optional.length > 0 && <p className="text-zinc-500">Also installed, and not loaded: {plan.optional.join(', ')}. They only add what the mod does with them.</p>}
                       {plan.problems.map((p, i) => (
                         <p key={i} className={`flex gap-2 ${p.kind === 'game' && relax ? 'text-zinc-500' : 'text-amber-300'}`}>
-                          <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" /> {p.text}
+                          <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                          <span>
+                            {p.text}
+                            <span className="block text-zinc-400">How to fix: {p.fix}</span>
+                          </span>
                         </p>
                       ))}
                       {plan.onlyVersion && (
@@ -338,9 +457,6 @@ export const ModWizard: React.FC<Props> = ({ store, running: inGameList = [], on
                             Try anyway, through a private copy that says it is made for this game. The mod on disk is not changed. If its data scripts use something the game has changed, the game says so and nothing is imported.
                           </span>
                         </label>
-                      )}
-                      {!plan.problems.length || (plan.onlyVersion && relax) ? null : plan.onlyVersion ? null : (
-                        <p className="text-zinc-500">Install or update what is missing from the mod portal, with Factorio closed, and come back.</p>
                       )}
                     </>
                   )}
@@ -382,7 +498,7 @@ export const ModWizard: React.FC<Props> = ({ store, running: inGameList = [], on
                     <CheckCircle2 className="w-4 h-4" /> {added ? 'Added to the app.' : `Found ${plural(result.reduce((n, p) => n + p.entities.filter((e) => e.wired).length, 0), 'entity', 'entities')}, ${plural(result.reduce((n, p) => n + p.signals.length, 0), 'signal')} and ${plural(result.reduce((n, p) => n + p.recipes.length, 0), 'recipe')}.`}
                   </p>
                   {result.map((p) => (
-                    <PackSummary key={p.mod.name} pack={p} picture />
+                    <PackSummary key={p.mod.name} pack={p} picture onAddPlugin={pickPlugin} />
                   ))}
                   {added ? (
                     <p className="text-zinc-400">The entities are under <b>⋯</b> (all entities) in the toolbar, the signals in every signal picker, and the recipes count in what a blueprint costs. They stay until you remove them.</p>

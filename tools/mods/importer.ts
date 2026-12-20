@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { buildPack } from './build-pack.js';
-import { describeProblem, fitsGame, Installed, plan as planMods, Plan } from './deps.js';
+import { describeProblem, fixProblem, fitsGame, Installed, plan as planMods, Plan } from './deps.js';
 import { DataRaw, DumpError, fingerprints, runDump } from './dump.js';
 import { byName, findGame, findModsFolder, GameInstall, listInstalled, ModListing } from './scan.js';
 import { openSource } from './source.js';
@@ -44,7 +44,7 @@ export function planFor(names: string[], list: ModListing[], game: string): { pl
     plan: p,
     view: {
       order: p.order.map((m) => ({ name: m.name, version: m.version, title: title.get(`${m.name}@${m.version}`) ?? m.name })),
-      problems: p.problems.map((x) => ({ text: describeProblem(x), kind: x.kind, mod: x.mod })),
+      problems: p.problems.map((x) => ({ text: describeProblem(x), fix: fixProblem(x), kind: x.kind, mod: x.mod })),
       optional: p.optional,
       onlyVersion: p.problems.length > 0 && p.problems.every((x) => x.kind === 'game')
     }

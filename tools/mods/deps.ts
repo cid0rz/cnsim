@@ -155,6 +155,24 @@ export function plan(wanted: string[], installed: Map<string, Installed[]>, game
   return { order, problems, optional: [...optional].filter((n) => !chosen.has(n)).sort() };
 }
 
+/** What the player can do about a problem. */
+export function fixProblem(p: Problem): string {
+  switch (p.kind) {
+    case 'missing':
+      return `Install ${p.mod} from the game's mod list (Mods > Install), with its version${p.wanted ? ` ${p.wanted}` : ''}, then open this window again.`;
+    case 'too-old':
+      return p.mod === 'base' ? 'Update the game.' : `Update ${p.mod} in the game (Mods > Updates), then open this window again.`;
+    case 'too-new':
+      return `Install an older ${p.mod}, or a newer version of ${p.neededBy} that accepts this one.`;
+    case 'game':
+      return `Look for a version of ${p.mod} made for this game, or tick “Try anyway” below.`;
+    case 'incompatible':
+      return `Untick one of the two: ${p.mod} or ${p.with}.`;
+    case 'cycle':
+      return 'Only the mod\'s author can fix this.';
+  }
+}
+
 /** A sentence for a problem, as the wizard shows it. */
 export function describeProblem(p: Problem): string {
   switch (p.kind) {
