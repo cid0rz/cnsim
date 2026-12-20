@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { compareVersionText, describeProblem, fitsGame, Installed, parseDependency, plan, satisfies } from '../tools/mods/deps.js';
-import { listInstalled, byName } from '../tools/mods/scan.js';
+import { listInstalled, byName, findGame } from '../tools/mods/scan.js';
 import { openSource, ModSource } from '../tools/mods/source.js';
 import { buildPack, readLocale, scriptedNames } from '../tools/mods/build-pack.js';
 import { fingerprints } from '../tools/mods/dump.js';
@@ -223,8 +223,11 @@ describe('the importer\'s server', () => {
       expect(overview.folder).toBe(dir);
       expect(overview.mods.map((m: { name: string }) => m.name)).toEqual(['alpha']);
       const plan = async (body: unknown, type = 'application/json') => fetch(`${s.base}/mods/api/plan`, { method: 'POST', headers: { 'Content-Type': type }, body: JSON.stringify(body) });
-      const planned = await (await plan({ names: ['alpha'] })).json();
-      expect(planned.problems.map((p: { text: string }) => p.text).join(' ')).toMatch(/ghost is needed by alpha/);
+      // planning needs the game's version: where there is no game, as on GitHub, it says so
+      const answer = await plan({ names: ['alpha'] });
+      const planned = await answer.json();
+      if (findGame()) expect(planned.problems.map((p: { text: string }) => p.text).join(' ')).toMatch(/ghost is needed by alpha/);
+      else expect(answer.status).toBe(409);
       expect((await plan({ names: [] })).status).toBe(400);
       expect((await plan({ names: ['../x'] })).status).toBe(400);
       expect((await plan({ names: ['alpha'] }, 'text/plain')).status).toBe(415);

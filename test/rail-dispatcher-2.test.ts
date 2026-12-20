@@ -194,7 +194,8 @@ describe('rail dispatcher 2.0: the dispatcher', { timeout: 60000 }, () => {
   });
 });
 
-describe('rail dispatcher 2.0: deliveries', { timeout: 60000 }, () => {
+// long simulated runs: GitHub's Windows machines are several times slower than a developer's
+describe('rail dispatcher 2.0: deliveries', { timeout: 240000 }, () => {
   it('fills every request exactly and brings the trains home', () => {
     const { run, stockOf, total, trips, orders, idle, stations, faults } = setUp();
     const before = ITEMS_V2.map(total);
