@@ -4,8 +4,9 @@
  * signals on the wires, and output registers that become the combinator's output the next tick.
  *
  * The vector instructions (`x…`) work on whole sets of signals: the four memory channels, the input
- * wires and the output. Only the logistic network channel is not here yet; a program that uses it
- * stops with an error that says so, as one with a mistake does.
+ * wires and the output. Two things of the mod are not here yet: the logistic network channel (a
+ * program that uses it stops with an error that says so, as one with a mistake does) and infrared
+ * (the ports porta to porth are unknown names, and the IR Transceiver has no behaviour).
  */
 import { SignalID, SignalMap, createSignalMap, parseSignalKey, signalKey, sortedKeys } from '../../core/types/signal.js';
 import { Operand, Program, parseProgram } from './program.js';

@@ -3,7 +3,8 @@
 > **Experimental.** Importing mods and writing your own plugins are new and have been tried with only
 > a few mods. Expect gaps, and check what a plugin does against the game. The plugin interface may
 > still change. **fCPU is the exception:** its support was written specially for it, is built into
-> the app, and is tested against the real mod.
+> the app, and is tested against the real mod. It does not cover the IR Transceiver, the infrared
+> ports or the logistic network channel.
 
 CNSim can import any installed mod, but it does not run a mod's scripts. An entity that only works
 because of those scripts is a wired placeholder that does nothing. A plugin says what it does. fCPU's
