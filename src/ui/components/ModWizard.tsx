@@ -114,7 +114,7 @@ const PackSummary: React.FC<{ pack: ModPack; picture?: boolean; onAddPlugin: () 
     <Missing pack={pack} onAddPlugin={onAddPlugin} />
     {Object.keys(pack.changed).length > 0 && (
       <p className="text-zinc-500">
-        It also changes {Object.entries(pack.changed).map(([k, n]) => `${plural(n, k)}`).join(', ')} of the game's own: not imported, and a plugin cannot add it.
+        It also changes {Object.entries(pack.changed).map(([k, n]) => plural(n, k, k.endsWith('y') ? `${k.slice(0, -1)}ies` : undefined)).join(', ')} of the game's own: not imported, and a plugin cannot add it.
       </p>
     )}
     {pack.notes.filter((n) => !n.includes("is moved by the mod's own scripts")).map((n, i) => (

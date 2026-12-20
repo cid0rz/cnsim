@@ -1,5 +1,10 @@
 # Writing a CNSim plugin
 
+> **Experimental.** Importing mods and writing your own plugins are new and have been tried with only
+> a few mods. Expect gaps, and check what a plugin does against the game. The plugin interface may
+> still change. **fCPU is the exception:** its support was written specially for it, is built into
+> the app, and is tested against the real mod.
+
 CNSim can import any installed mod, but it does not run a mod's scripts. An entity that only works
 because of those scripts is a wired placeholder that does nothing. A plugin says what it does. fCPU's
 plugin is built into the app; this page is for writing your own, in one JavaScript file, without
@@ -50,6 +55,15 @@ export default {
   stepping back works. It starts again when the simulation is reset.
 - `settings`: the entity's fields as blueprints keep them, `tags` included: where a mod stores what
   the player set on the entity.
+- `data`: facts about the game and the imported mods, for combinators that work with them:
+
+  | Call | Gives |
+  | --- | --- |
+  | `data.stackSize('item:iron-plate')` | `100`; nothing for what is not an item |
+  | `data.recipe('iron-gear-wheel')` | `{ ingredients: { 'item:iron-plate': 2 }, products: { 'item:iron-gear-wheel': 1 } }` |
+  | `data.recipesFor('item:iron-gear-wheel')` | the names of the recipes that make it |
+
+  For example, each item count turned into whole stacks: `Math.ceil(count / data.stackSize(signal))`.
 - Write plain JavaScript (not TypeScript) and import nothing.
 - A plugin that throws an error, or returns something that is not a signal, stops until the next
   reset; the entity's panel shows the message. A loop that never ends freezes the page: reload it.

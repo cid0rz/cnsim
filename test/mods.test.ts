@@ -248,6 +248,12 @@ describe('turning what a mod adds into a pack', () => {
     expect([...scriptedNames(source, ['brain', 'big-chest', 'fast-decider'])]).toEqual(['brain']);
   });
 
+  it('finds a name a script puts together from a prefix, but not by one of the game\'s own names', () => {
+    const source = memorySource({ 'lib/constants.lua': "local prefix = 'hg__' local name = 'stack-combinator' local base = 'arithmetic-combinator'" });
+    const found = scriptedNames(source, ['hg__stack-combinator', 'small-arithmetic-combinator'], new Set(['arithmetic-combinator']));
+    expect([...found]).toEqual(['hg__stack-combinator']);
+  });
+
   it('keeps what a player can place, as the simulator can use it, and leaves helpers out', () => {
     const { before, after } = dumpWithMod();
     const source = memorySource({ 'locale/en/demo.cfg': '[entity-name]\nbrain=Brain\n[item-name]\nfast-decider=Fast decider\ndemo-ore=Demo ore\n[virtual-signal-name]\nsignal-demo=Demo signal\n', 'control.lua': 'local x = "brain"' });

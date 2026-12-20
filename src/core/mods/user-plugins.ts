@@ -9,7 +9,7 @@
  *     entities: {
  *       'the-entity': {
  *         state: () => ({ count: 0 }),                       // optional
- *         tick({ red, green, state, tick, settings }) {      // once a tick
+ *         tick({ red, green, state, tick, settings, data }) { // once a tick
  *           return { 'virtual:signal-A': 1 };                // what goes on the output wires
  *         }
  *       }
@@ -19,6 +19,7 @@
 import type { Store } from '../board-store.js';
 import { Direction, SimulationContext } from '../entities/base-entity.js';
 import { parseSignalKey, SIGNAL_TYPE_ORDER, SignalMap } from '../types/signal.js';
+import { pluginData, PluginData } from './plugin-data.js';
 import { registerUserDriver, unregisterUserDriver, Driver, EntityFactory } from './registry.js';
 import { Inputs, ScriptedEntity } from './scripted.js';
 
@@ -36,6 +37,8 @@ export interface PluginTick {
   tick: number;
   /** The entity's settings as blueprints keep them (tags and whatever else the mod stores). */
   settings: Record<string, any>;
+  /** Stack sizes and recipes of the game and of the imported mods. */
+  data: PluginData;
 }
 
 export interface PluginEntity {
@@ -92,7 +95,7 @@ class PluginDriven extends ScriptedEntity {
         this.state = this.plugin.state?.();
         this.started = true;
       }
-      return cleanSignals(this.plugin.tick({ red: { ...inputs.red }, green: { ...inputs.green }, state: this.state, tick: ctx.tick, settings: structuredClone(this.raw) }));
+      return cleanSignals(this.plugin.tick({ red: { ...inputs.red }, green: { ...inputs.green }, state: this.state, tick: ctx.tick, settings: structuredClone(this.raw), data: pluginData }));
     } catch (e) {
       this.error = (e as Error)?.message ?? String(e);
       return {};

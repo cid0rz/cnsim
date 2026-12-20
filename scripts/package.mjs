@@ -6,6 +6,7 @@
  *   cnsim_<version>_windows-x64.zip       the app with its own Node.js: nothing to install
  *   cnsim_<version>_linux-x64.tar.gz      the same for Linux
  *   cnsim_<version>.zip                   the app alone, for a computer that has Node
+ *   cnsim-cts-2.zip, cnsim-ctcs-2.zip     Factorio saves of the two showcases, if saves/ holds them
  *
  *   npm run package                       (--no-bundles: without the two that hold Node)
  *
@@ -87,6 +88,13 @@ if (!process.argv.includes('--no-bundles')) {
   made.push({ name: `${windows}.zip`, data: makeZip(inside(windows, [...common, startBat, readmeFor('windows'), { name: 'node/node.exe', data: node.windows }, licence])) });
   const linux = `cnsim_${version}_linux-x64`;
   made.push({ name: `${linux}.tar.gz`, data: makeTarGz(inside(linux, [...common, startSh, readmeFor('linux'), { name: 'node/node', data: node.linux, mode: 0o755 }, licence])) });
+}
+
+// the showcases ready to load in Factorio; making them takes the game, so they are not built here
+for (const name of ['cnsim-cts-2.zip', 'cnsim-ctcs-2.zip']) {
+  const save = path.join(ROOT, 'saves', name);
+  if (fs.existsSync(save)) made.push({ name, data: fs.readFileSync(save) });
+  else console.warn(`No saves/${name}: it is not part of this release (see RELEASING.md)`);
 }
 
 const out = path.join(ROOT, 'release');

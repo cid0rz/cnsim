@@ -62,9 +62,11 @@ const plain = (s: string | undefined) => s?.replace(/__[A-Z_0-9]+__/g, '').repla
 
 /**
  * Whether the mod's runtime scripts mention an entity: anything that is not a data-stage file
- * (prototypes/, data*.lua, settings*.lua) and names it between quotes.
+ * (prototypes/, data*.lua, settings*.lua) and names it between quotes. Some mods build the name
+ * from a prefix, so the quoted end of a name counts too, unless it is one of the game's own names
+ * (`known`): a script naming "arithmetic-combinator" says nothing about a mod's smaller one.
  */
-export function scriptedNames(source: ModSource, names: string[]): Set<string> {
+export function scriptedNames(source: ModSource, names: string[], known: ReadonlySet<string> = new Set()): Set<string> {
   const out = new Set<string>();
   if (!names.length) return out;
   for (const file of source.files()) {
@@ -72,7 +74,9 @@ export function scriptedNames(source: ModSource, names: string[]): Set<string> {
     const bytes = source.read(file);
     if (!bytes || bytes.length > 600_000) continue;
     const text = bytes.toString('utf8');
-    for (const name of names) if (!out.has(name) && (text.includes(`"${name}"`) || text.includes(`'${name}'`))) out.add(name);
+    const quoted = new Set([...text.matchAll(/(["'])([\w-]+)\1/g)].map((m) => m[2]));
+    const ends = (name: string) => [...name.matchAll(/[-_]/g)].map((m) => name.slice(m.index + 1)).filter((end) => end.length >= 8 && /[-_]/.test(end) && !known.has(end));
+    for (const name of names) if (!out.has(name) && [name, ...ends(name)].some((n) => quoted.has(n))) out.add(name);
   }
   return out;
 }
@@ -125,7 +129,7 @@ export function buildPack(mod: ModListing, source: ModSource | undefined, after:
       if (hasBox(p) && isNew(category, name) && placing.has(name)) candidates.push({ name, p, category });
     }
   }
-  const scripted = source ? scriptedNames(source, candidates.map((c) => c.name)) : new Set<string>();
+  const scripted = source ? scriptedNames(source, candidates.map((c) => c.name), new Set(Object.values(before).flatMap(Object.keys))) : new Set<string>();
   const entities: ModPackEntity[] = candidates.map(({ name, p, category }) => {
     const wired = typeof p.circuit_wire_max_distance === 'number' || typeof p.maximum_wire_distance === 'number';
     const [w, h] = boxSize(p);

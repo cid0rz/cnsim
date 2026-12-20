@@ -140,7 +140,7 @@ export function applyPack(pack: ModPack): void {
       w: e.w,
       h: e.h,
       category: e.category,
-      cn: e.wired ? (e.scripted && !behaves ? "Moved by the mod's scripts: a wired placeholder" : SIM_TEXT[e.sim] ?? 'Wired placeholder from the mod') : undefined,
+      cn: e.wired ? (e.scripted ? (behaves ? 'Its signals come from a plugin' : "Moved by the mod's scripts: a wired placeholder") : SIM_TEXT[e.sim] ?? 'Wired placeholder from the mod') : undefined,
       rotatable: e.rotatable,
       simulated: hasBehaviour(mod, e.name) || (behaves && e.sim !== 'generic') ? true : undefined,
       hidden: !e.wired,

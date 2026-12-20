@@ -30,7 +30,7 @@ export function pluginTemplate(pack: ModPack): string {
       `    // ${e.label.replace(/\s+/g, ' ')} (${e.type}, ${e.w}x${e.h})`,
       `    ${q(e.name)}: {`,
       `      state: () => ({}),`,
-      `      tick({ red, green, state, tick, settings }) {`,
+      `      tick({ red, green, state, tick, settings, data }) {`,
       `        // Write here what the mod does with it. This passes on what comes in on the red wire.`,
       `        return { ...red };`,
       `      }`,

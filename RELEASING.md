@@ -12,7 +12,7 @@
 
 The mod portal is for the mod **only**. The app is a web page served on the player's own computer and cannot live there; the portal page says so and links to the releases. Never published: `factorio-mod/test-runner` (the test commands), `docs/private/`, `factorio-assets/` and anything with Factorio's art.
 
-`npm run package` makes the four downloads in `release/`, with `SHA256SUMS.txt` (`-- --no-bundles` leaves out the two that hold Node). Each app download holds the mod zip too, so one download is enough offline.
+`npm run package` makes the four downloads and copies the two showcase saves to `release/`, with `SHA256SUMS.txt` (`-- --no-bundles` leaves out the two that hold Node). Each app download holds the mod zip too, so one download is enough offline.
 
 The bundles carry the official Node.js named in `scripts/lib/node-runtime.mjs`, downloaded from nodejs.org on first use, checked against its published checksums and kept in `release/cache/`. Node's licence travels with it in `node/LICENSE`. Raise the number there to a newer LTS when you release, and security fixes of Node are a reason to release.
 
@@ -53,12 +53,12 @@ A number that was uploaded cannot be used again, and a bad file cannot be swappe
 
 1. Choose the new number. Write what changed in `CHANGELOG.md` (newest first, `## x.y.z - DD/MM/YYYY`) and in `factorio-mod/cnsim-bridge/changelog.txt` (say "nothing changed in the mod" if so), and raise `package.json` and `info.json` to it.
 2. `npm test`, then `npm run build`, then `npm run game-test` (needs Factorio 2.1).
-3. `npm run package`. Read the list it prints.
+3. Make the showcase saves again if the showcases changed (needs Factorio, the fCPU mod and 7z): `npx vitest run --config docs/showcases/capture/shoot.config.mjs saves`. Then `npm run package`. Read the list it prints: it warns about a save that is missing.
 4. Try what you made, from the downloads and not from the source folder:
    - `node scripts/smoke.mjs`, then unpack a bundle somewhere else and start it: the app opens and works;
    - with Factorio closed, put `cnsim-bridge_<version>.zip` (zipped) in a clean mods folder, start the game with `--enable-lua-udp 34200`, and check that the Game tab turns green and following works.
 5. Commit, tag, push with the tag. Wait for the checks on GitHub to pass, Windows included.
-6. **GitHub**: make a release for the tag and attach the four downloads and `SHA256SUMS.txt` from `release/` (that version's only). Paste the changelog entries as its text.
+6. **GitHub**: make a release for the tag and attach the four downloads, the two saves (`cnsim-cts-2.zip`, `cnsim-ctcs-2.zip`) and `SHA256SUMS.txt` from `release/` (that version's only). Paste the changelog entries as its text.
 7. **Mod portal** (https://mods.factorio.com/mod/cnsim-bridge, sign in with your Factorio account): upload the new `cnsim-bridge_<version>.zip` as an update on the mod's page; the portal reads the changelog from the zip. The texts of the page are in [factorio-mod/PORTAL.md](factorio-mod/PORTAL.md).
 
 The first time only, on GitHub: **Settings → Pages → Source: GitHub Actions**, and **Settings → Code security → Private vulnerability reporting: enable** (SECURITY.md points there).

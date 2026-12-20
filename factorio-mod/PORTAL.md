@@ -22,7 +22,7 @@ With both:
 
 - **Watch your circuits live** in the app: every wire's signals tick by tick, lamps, trains with their cargo and schedules, plotted by a logic analyzer. Every tick arrives, so a pulse of one tick is not missed.
 - **Pause, step and slow down** the game from the app, or with hotkeys (`Ctrl+Alt+P` pause, `Ctrl+Alt+O` one tick, `/cnsim-step 10`).
-- **Import your mods**: the app learns which mods your game runs and offers to import their entities and signals.
+- **Import your mods**: the app learns which mods your game runs and offers to import their entities and signals. Importing mods is experimental; fCPU support was implemented specially and is tested against the real mod.
 - **Send circuits both ways**: select an area in the game (`Ctrl+Alt+C`) or hold a blueprint (`Ctrl+Alt+V`) to bring it into the app; send a board from the app into your cursor, then follow it where you build it.
 - **In multiplayer**, several players can watch the same circuit, each in their own app.
 

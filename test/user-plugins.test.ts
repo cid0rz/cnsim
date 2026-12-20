@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { pluginData } from '../src/core/mods/plugin-data.js';
 import { applyPack, hasBehaviour, removePack } from '../src/core/mods/registry.js';
 import { readPack } from '../src/core/mods/pack.js';
 import { entityStatus, missingOf, pluginTemplate } from '../src/core/mods/report.js';
@@ -25,6 +26,27 @@ const COUNTER = `export default { mod: 'up-mod', entities: { 'up-counter': {
   state: () => ({ n: 0 }),
   tick({ red, state }) { state.n++; return { 'virtual:signal-A': state.n, 'item:iron-plate': (red['item:iron-plate'] || 0) * 2 }; }
 } } };`;
+
+describe('what a plugin can ask about the game', () => {
+  it('knows stack sizes and recipes, and hands out copies', () => {
+    expect(pluginData.stackSize('item:iron-plate:rare')).toBe(100);
+    expect(pluginData.stackSize('virtual:signal-A')).toBeUndefined();
+    expect(pluginData.stackSize('constructor')).toBeUndefined();
+    const gear = pluginData.recipe('recipe:iron-gear-wheel')!;
+    expect(gear).toEqual({ ingredients: { 'item:iron-plate': 2 }, products: { 'item:iron-gear-wheel': 1 } });
+    gear.ingredients['item:iron-plate'] = 0;
+    expect(pluginData.recipe('iron-gear-wheel')!.ingredients['item:iron-plate']).toBe(2);
+    expect(pluginData.recipesFor('item:iron-gear-wheel')).toContain('iron-gear-wheel');
+  });
+
+  it('is given to tick()', async () => {
+    const driver = driverOf(await evaluatePlugin("export default { mod: 'm', entities: { e: { tick: ({ data }) => ({ 'virtual:signal-S': data.stackSize('item:iron-plate') }) } } };"));
+    const world = new SimulationWorld();
+    world.addEntity(driver.entities.e(1, { x: 0, y: 0 }, 0));
+    world.step();
+    expect(world.getEntity(1)!.ownSignals()).toEqual({ 'virtual:signal-S': 100 });
+  });
+});
 
 describe('what is missing from an imported mod', () => {
   it('says which entities need a plugin and writes a template that runs', async () => {
