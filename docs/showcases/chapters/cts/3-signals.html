@@ -10,7 +10,7 @@
 <tr><td><b>Z</b></td><td>depot main</td><td>how many trains the order takes</td></tr>
 <tr><td><span class="sig">red</span></td><td>depot main</td><td>no provider found: forget it</td></tr>
 <tr><td><span class="sig">white</span> = 1</td><td>a main fCPU</td><td>an order is booked: wake my aux fCPU, and here are its data on the next ticks</td></tr>
-<tr><td><span class="sig">fcpu-run</span></td><td>an aux fCPU, the power-on pulse</td><td>wake the halted fCPU</td></tr>
+<tr><td><span class="sig">fcpu-run</span></td><td>an aux fCPU, the control room's start pulse</td><td>wake the halted fCPU</td></tr>
 <tr><td><b>P</b> = n</td><td>depot aux</td><td>send trains to provider n</td></tr>
 <tr><td><span class="sig">info</span> = 10, 20…</td><td>depot aux</td><td>this depot slot is the one offered the order</td></tr>
 <tr><td><b>R</b> = n</td><td>provider aux</td><td>the train that is loaded goes to requester n</td></tr>
@@ -19,5 +19,7 @@
 <tr><td><b>Y</b> (destination)</td><td>a departure circuit</td><td>one tick: a train has just left</td></tr>
 <tr><td><span class="sig">black</span> = 1</td><td>depot aux</td><td>clear the departure memory</td></tr>
 <tr><td><b>H</b></td><td>a provider's circuit</td><td>the train here has been released: do not count it again, do not load it more</td></tr>
+<tr><td><b>O</b>, <b>C</b>, <b>R</b></td><td>the three switches</td><td>run once, run continuously, reset. (R on the control wire is the reset switch; on a provider's wires R is the requester's number.)</td></tr>
+<tr><td><b>E</b>, <b>D</b></td><td>the control room</td><td>the requesters may ask; send the delivered goods back. (This D is on the control wire; a requester's aux fCPU says its own D.)</td></tr>
 </tbody>
 </table>

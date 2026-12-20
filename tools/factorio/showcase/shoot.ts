@@ -1,12 +1,8 @@
 /**
- * Pictures and clips of the fCPU showcases, taken in a private game: the demo blueprint (the file
- * the player gets) is built on a clean surface, a graphical client joins the server, and
- * `game.take_screenshot` photographs it. Clips are made of one picture every few ticks, put
- * together with ffmpeg. Needs Factorio with the fCPU mod and ffmpeg.
- *
- *   SHOW=cts|ctcs  npx tsx tools/factorio/showcase/shoot.ts [still|clip|all]
- *
- * The result goes to docs/showcases/media/<show>/ (WebP pictures, MP4 clips).
+ * Pictures and clips of the fCPU showcases, taken in a private game: a showcase save (the file the
+ * player gets, made by docs/showcases/capture/saves.shoot.ts) is loaded, a graphical client joins
+ * the server, and `game.take_screenshot` photographs it. Clips are made of one picture every few
+ * ticks, put together with ffmpeg. Needs Factorio with the fCPU mod and ffmpeg.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -14,8 +10,7 @@ import { execFileSync } from 'node:child_process';
 import { GameServer, startServer } from '../server.js';
 import { GameClient, startClient } from '../client.js';
 import { fcpuMods } from '../mods.js';
-import { prepareDemoSurface, flickStartSwitch } from './demo.js';
-import { deploy, lua } from './dispatcher.js';
+import { lua } from './dispatcher.js';
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -30,15 +25,15 @@ export interface Shooter {
   stop(): Promise<void>;
 }
 
-/** Builds the demo blueprint on a clean surface, powers it, and joins a graphical client. */
-export async function startShooting(demo: string, surface = 'shoot'): Promise<Shooter> {
-  const server = await startServer({ folder: '.game-test/shoot', extraMods: fcpuMods() });
-  await prepareDemoSurface(server, surface);
-  const result = await deploy(server, surface, fs.readFileSync(demo, 'utf8').trim(), { x: 50, y: 95 });
-  if (result.missing.length) throw new Error(`not built: ${result.missing.join(', ')}`);
-  await lua(server, `local s=game.surfaces.${surface} local sub=s.find_entities_filtered{name="substation"}[1] local at=s.find_non_colliding_position("electric-energy-interface",sub.position,12,1) local e=s.create_entity{name="electric-energy-interface",position=at,force="player"} e.power_production=2000000 e.electric_buffer_size=1e11 e.energy=1e11 game.tick_paused=false`);
+/** Loads a showcase save (what the player gets) and joins a graphical client. */
+export async function startShooting(save: string, folder: string): Promise<Shooter> {
+  const server = await startServer({ folder, extraMods: fcpuMods(), bare: true, save });
+  const surface = 'nauvis';
+  await lua(server, 'rcon.print("")');
+  await lua(server, 'game.tick_paused=false');
   const client = await startClient(server, { width: 1920, height: 1080 });
-  await lua(server, `game.connected_players[1].teleport({60,100},"${surface}") rcon.print("ok")`);
+  // the player's body out of the pictures
+  await lua(server, `game.connected_players[1].set_controller{type=defines.controllers.god} rcon.print("ok")`);
   await wait(3000);
   let counter = 0;
   const shot = async (rel: string, at: { x: number; y: number }, size: { w: number; h: number }, zoom: number, extra = '') => {
@@ -83,5 +78,3 @@ export async function startShooting(demo: string, surface = 'shoot'): Promise<Sh
     }
   };
 }
-
-export { flickStartSwitch };

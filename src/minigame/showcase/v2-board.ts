@@ -47,7 +47,7 @@ function dress(world: SimulationWorld, settings: Goods, chests: (n: number) => S
   probe(drain, OUT_GREEN, 'output', DRAIN, 'robots take the goods back (D)');
   // the order's way through the system, step by step
   story(named, (entity, signal, name, pin) => probe(entity, pin === 'in' ? RED : OUT_GREEN, pin === 'in' ? 'network' : 'output', signal, name));
-  for (const [n, p] of Object.entries(settings.providers)) probe(chests(Number(n))[0], RED, 'network', I(p.item), `provider ${n}: ${p.item} in stock`);
+  for (const [n, p] of Object.entries(settings.providers)) probe(chests(Number(n))[0], RED, 'output', I(p.item), `provider ${n}: ${p.item} in stock`);
   for (const [n, r] of Object.entries(settings.requesters)) probe(chests(Number(n))[0], RED, 'network', I(r.item), `requester ${n}: ${r.item} received`);
 
   const cases: TestCase[] = [];

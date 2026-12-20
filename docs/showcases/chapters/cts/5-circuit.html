@@ -11,7 +11,9 @@
 <tr><td><b>Departure memory</b> (decider feeding itself)</td><td>depot</td><td>Keeps a departure on until <code>black</code>. The aux fCPU may be busy polling the slots when a train leaves, and a one-tick pulse would be lost.</td></tr>
 <tr><td><b>Gate</b> (decider: info = n, L, W)</td><td>each depot slot</td><td>Passes P and the icon to its stop only while the aux fCPU offers this slot and the order wants the trains standing here.</td></tr>
 <tr><td><b>Train released</b> (decider with memory) and <b>train report</b></td><td>providers</td><td>A smart stop lets a train go at once; a vanilla stop keeps it until the stop it is sent to is free. Without this the aux fCPU would count the same train twice and the inserters keep loading it. <b>H</b> is set when R is named and kept while the train is at the stop; the report passes the stop's contents to the aux fCPU only while H is 0, and the inserters work only while H is 0.</td></tr>
-<tr><td><b>Power-on pulse</b> and <b>start switch</b></td><td>depot</td><td>A constant, a delay and a decider make one tick of <code>fcpu-run</code> on the red bus right after the board starts; the start switch does the same by hand (the pulse is always one tick, however long the switch stays on).</td></tr>
+<tr><td><b>Control</b> (deciders)</td><td>control room</td><td>Make <b>E</b> and <b>D</b> from the three switches, and one tick of <code>white</code> the first time a run switch goes on, which starts the fCPUs.</td></tr>
+<tr><td><b>May it ask?</b> (decider)</td><td>requesters</td><td>Says what the requester wants only while E is on.</td></tr>
+<tr><td><b>Send back</b> (inserter and active provider chest)</td><td>behind every requester chest</td><td>Works while D is on; logistic robots carry the goods to the providers' requester chests.</td></tr>
 </tbody>
 </table>
 
@@ -22,4 +24,4 @@
 <li><b>deliver</b>: with cargo and a signal, go to <code>[that signal] Requester</code> and wait until empty and <b>D</b> > 0.</li>
 </ol>
 <p>After an interrupt the schedule goes on at the Depot, where the train waits for the next order. No station is named in any schedule.</p>
-{{pic circuit | The depot's circuit: the two fCPUs, the combinators that start them and the decoders.}}
+{{pic circuit | The control room beside the depot: its two fCPUs, the control panel and the combinators around them.}}

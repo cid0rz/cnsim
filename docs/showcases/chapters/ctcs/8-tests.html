@@ -1,6 +1,11 @@
 <h2>Tests and pictures</h2>
+<h3>Lessons in the Test bench</h3>
+<p>The board opens in CNSim with two lessons, each turning a switch on by itself and checking what must follow.</p>
+{{lessons ctcs}}
+<h3>Checks</h3>
 <ul>
-<li><code>npm test</code>: the six programs and the lines that differ; the whole round in the simulator (the trains load, deliver the right amounts and come home, and the depot says white); a run is the same every time and another seed changes the dice; the seven lessons pass and a wrong one fails; the board is listed with the showcases.</li>
-<li><code>npm run game-test</code> (needs the fCPU mod installed): the instruction timings above, the channel server's rhythm with the retimed programs, the failure of the published ones, and the demo in the game, built from the blueprint.</li>
+<li><code>npm test</code>: in the simulator, Run once fills every requester, Run continuously keeps going, Reset returns the goods to the providers, and no wire is too long or fCPU in error.</li>
+<li><code>npm run game-test</code> and the saves script: in a private Factorio with the fCPU mod, the board is built, run once and reset; each save is loaded again and delivers; and continuous mode delivers round after round.</li>
 </ul>
-<p>The pictures and clips of this document were taken in a private game with a graphical client that joins it (<code>tools/factorio/showcase/shoot.ts</code>); the timelines come from the simulator (<code>node docs/showcases/build.mjs --data</code>). See <code>docs/showcases/README.md</code>.</p>
+<h3>Taking the pictures again</h3>
+<p>Pictures and clips are taken from the save in a private game with a graphical client (<code>docs/showcases/capture/game.shoot.ts</code>); timelines and listings come from the simulator (<code>node docs/showcases/build.mjs --data</code>).</p>

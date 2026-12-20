@@ -20,6 +20,7 @@
 </ul>
 
 <h2>The four lines that are timed differently</h2>
+<p>Line numbers here are those of the published files.</p>
 <p>With those numbers the published programs miss each other: the channel server waits <code>slp 8</code> after saying yellow and then copies the wire, expecting the requesters' first numbers; the requesters need ten instructions from yellow to put them on the wire, so they are there one tick <em>after</em> the server looks. The server sees an empty wire and starts over; the round never books. <b>In the private game, with the programs exactly as published, that is what happens</b> (the server never sends its second yellow); with the first line below changed the server and the stations agree with the simulator tick for tick.</p>
 <table>
 <thead><tr><th>Program</th><th>Line</th><th>Changed to</th><th>Why</th></tr></thead>

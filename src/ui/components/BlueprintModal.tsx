@@ -142,6 +142,7 @@ export const BlueprintModal: React.FC<Props> = ({ world, isOpen, initialTab = 'i
           )}
           {tab === 'examples' && (
             <div className="space-y-2">
+              <div className="font-semibold text-zinc-300">Basic circuits</div>
               {EXAMPLES.map((ex) => (
                 <button
                   key={ex.id}
@@ -157,10 +158,10 @@ export const BlueprintModal: React.FC<Props> = ({ world, isOpen, initialTab = 'i
                   <div className="text-zinc-400 mt-0.5">{ex.description}</div>
                 </button>
               ))}
-              <div className="pt-2 font-semibold text-zinc-300">Showcases</div>
-              {SHOWCASES.map((s) => (
+              {SHOWCASES.map((s, i) => (
+                <React.Fragment key={s.id}>
+                  {(i === 0 || s.archive !== SHOWCASES[i - 1].archive) && <div className="pt-2 font-semibold text-zinc-300">{s.archive ? 'Archive: earlier versions' : 'Train systems'}</div>}
                 <button
-                  key={s.id}
                   onClick={() => {
                     onBeforeChange();
                     if (s.build) {
@@ -177,6 +178,7 @@ export const BlueprintModal: React.FC<Props> = ({ world, isOpen, initialTab = 'i
                   <div className="font-semibold text-sm">{s.title}</div>
                   <div className="text-zinc-400 mt-0.5">{s.description}</div>
                 </button>
+                </React.Fragment>
               ))}
             </div>
           )}

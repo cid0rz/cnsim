@@ -1,17 +1,17 @@
 <h2>Building it in the game</h2>
 <h3>What the in-game checks found</h3>
-<p>The demo was built, powered, started and left to run in a private headless Factorio with the fCPU mod. <code>npm run game-test</code> does it again: the circuit is complete and powered; the channel server's rhythm (grey, dictionary, channels, pink, yellow, the requests, the second yellow) is the simulator's, to the tick; trains load at the providers, deliver to the requesters and come home; and the blueprint exported from that game, built again on a clean surface, does the same. Because the game's dice are not the simulator's the rounds are not: a round with no order is part of the system.</p>
+<p>The demo is built, powered, run and reset in a private headless Factorio with the fCPU mod, each save is loaded again and delivers, and continuous mode delivers round after round. The game's dice are not the simulator's, so rounds differ; a round with no order is part of the system.</p>
 <h3>Things to know</h3>
 <ul>
 <li><b>The mod only sees builds it is told of.</b> A script that builds ghosts must <code>silent_revive{raise_revive=true}</code>. A player placing a blueprint is always seen.</li>
-<li><b>Processors begin halted</b> unless their blueprint tag says they were running; the demo's start switch starts them. The first round begins with that.</li>
+<li><b>Processors begin halted</b>; the control room starts them when a run switch first goes on.</li>
 <li><b>The stack.</b> The programs use no stack instruction; the mod's stack research is not needed.</li>
-<li><b>One kind of goods.</b> The programs know only wood. <a href="#goods-numbers">Goods numbers</a> would have to agree between stations before a second kind could be added.</li>
+<li><b>Goods numbers</b> are given to the stations by the board (<a href="#goods-numbers">why</a>).</li>
 </ul>
 <h3>If it does not start</h3>
 <ul>
-<li>Everything needs power (substations over the circuit: connect one to your grid).</li>
+<li>Everything needs power (the save has its own power source).</li>
 <li>The fCPU mod 0.5.1 or newer with flib 0.17 or newer, on Factorio 2.1.</li>
-<li>The Start switch: a constant combinator described "Start switch": on, then off, at least ten seconds after the build.</li>
+<li>One of the three switches in the control room must be on.</li>
 <li>Trains: the demo's locomotives hold nuclear fuel.</li>
 </ul>

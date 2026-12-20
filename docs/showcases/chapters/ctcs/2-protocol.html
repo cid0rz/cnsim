@@ -1,45 +1,13 @@
 <h2>A round, step by step</h2>
-<p>All the stations but the depot's speak and listen on <b>one red wire</b>. A signal put on it by two stations at once <em>adds up</em>: a 1 from two sources is a 2. The whole system rests on that: a value above 1 on a channel means a collision, and the stations hear it as clearly as the ones that caused it.</p>
-<p>The ticks below are those of this demo (60 ticks are a second); in the game they are the same for the server's side and the stations' answers, but the dice differ.</p>
+<p>All the stations but the depot's speak and listen on <b>one red wire</b>. A signal put on it by two stations at once <em>adds up</em>: a value above 1 on a channel means a collision, and every station hears it.</p>
+<ol>
+<li><b>Grey.</b> The server starts a round. Every station waiting for it wakes. The dictionary of stack sizes and then the list of channels (1, 2, 3, 4) are on the wire for four ticks each.</li>
+<li><b>Pink.</b> Each requester that lacks goods picks a channel at random and puts a 1 on it. A channel that reads 2 was picked twice: those requesters pick again.</li>
+<li><b>Yellow, twice.</b> Each requester says what it needs on its own channel, all in one tick: wagons, locomotives and goods first, then its number and the amount. Nine digits is all a signal holds, so it takes two.</li>
+<li><b>Cyan.</b> Each provider filters all the requests at once with vector instructions, keeps those it can fill and bids for one at random. Collisions try again.</li>
+<li><b>Green.</b> Each provider says how many trains its order takes, its number and the order, on the request's channel. The depot adds up the trains.</li>
+<li><b>The depot's stations</b>, one per channel, say <b>P</b>, the provider, to the train waiting under them.</li>
+<li><b>White.</b> When every booked train has left the depot, the next round begins.</li>
+</ol>
+<div class="callout" id="goods-numbers"><b>What a goods number is.</b> <code>idx</code> on a memory channel does not give the signal's place in the set: the mod numbers a channel's signals in the order you first look them up. With one kind of goods every station gets 1. With three, each would call its own goods 1, so version 2 gives each station its number: wood 1, iron plates 2, copper plates 3.</div>
 
-<h3>1. Grey, the dictionary, the channels</h3>
-{{timeline ctcs | 8 | 70 | The start of a round: grey, then the dictionary and the list of channels (four ticks each), then pink; two requesters collide on channel 2, bid again and agree.}}
-<ul>
-<li><b>Tick 14: grey.</b> The server's main fCPU says grey for one tick. Every station that is waiting for it (<code>btr grey</code>) wakes.</li>
-<li><b>Ticks 18 to 21: the dictionary.</b> The server copies its green wire (a constant with how many of each item fit in a stack) onto the red bus for four ticks: <code>xmov out green</code>. Everyone copies it into a memory channel with <code>xmov mem1 red</code>. The stations name goods by a number they look up in this channel with <code>idx</code>.</li>
-<li><b>Ticks 22 to 25: the channels.</b> The channel server (another fCPU) sends its own list: the signals 1, 2, 3 and 4, each with value 1.</li>
-</ul>
-
-<h3>2. Pink: bid for a channel</h3>
-<ul>
-<li><b>Tick 32: pink.</b> A requester that lacks 1000 or more of wood picks a random cell of the channel list (<code>rnd</code>, <code>mem2@7</code>) and puts a 1 on that channel's signal. Both requesters here picked channel 2: <b>tick 33, the channel carries 2</b>.</li>
-<li>Everyone, requesters and the server, reads the wire into memory. A channel with value 1 is taken by that one requester; the requester that bid on it knows (it looks for its own signal in what it read: <code>fid r2 mem3 r1</code>, is it 1?). A channel with a 2 is taken by nobody. The requesters that did not get one remove the channels that are taken (value exactly 1) from their list and, if three or more channels are left, bid again on the next pink.</li>
-<li><b>Tick 60: the second pink</b>, because the server saw a value above 1 (<code>xmax</code>). <b>Tick 61</b>: channels 2 and 3, one each. No collision: the server's next message is <b>yellow</b>.</li>
-</ul>
-<p>A requester that is left with fewer than three channels to choose from gives up for this round (the comment says: <i>to prevent infinite looping</i>); it tries again in the next.</p>
-
-<h3>3. Yellow: say what you need</h3>
-{{timeline ctcs | 60 | 300 | The requests and the bids: yellow, the first numbers (tick 81), the second yellow and numbers (167, 168), cyan and the providers' bids (205 to 271), green (290) and the answer to the depot (291 to 294).}}
-<p>On <b>yellow</b> (tick 71) each requester puts, <em>on its own channel</em> and in one tick, a number built from its request: <code>1 004 001 001</code> is "the first part; 4 wagons; 1 locomotive; goods number 1". On the <b>second yellow</b> (167) a second number: <code>2 000 001 001</code>, "the second part; station 001; 1 thousand". Nine digits is all a signal's value holds, so a request takes two.</p>
-<div class="callout" id="goods-numbers"><b>What a goods number is.</b> <code>idx</code> on a memory channel does not give the signal's place in the set. The mod numbers a channel's signals in the order you first look them up, and starts over when the channel is written or cleared. Wood is the only thing the stations look up, so it is number 1, at the requesters and at the providers alike. With two kinds of goods the two sides could give the same item different numbers.</div>
-
-<h3>4. Cyan: the providers bid</h3>
-<ul>
-<li>Every provider has read the first numbers into memory <code>mem2</code> (tick 81) and the second into <code>mem4</code> (168). With vector instructions it keeps only the requests for its own goods (<code>xceq</code> on the digits of the goods), then for its trains (the same for locomotives and wagons), then those whose amount it can fill (<code>xclt</code> against its stock). Each step is an <code>xmov</code>, an arithmetic instruction, a comparison and a filter (<code>xflt</code>) on every request <em>at once</em>: the more requests, the same number of ticks.</li>
-<li><b>Tick 205: cyan.</b> Each provider picks one of the requests left, at random, and bids on its channel, as the requesters did. <b>Ticks 227 to 231</b>: channel 2 carries a 2, both picked it. Again (<b>247</b>): both pick channel 3. The third time (<b>267</b>) channels 2 and 3 carry a 1 each, and each provider has a request of its own. The server tries ten times and then ends the booking with a <code>cyan = −1</code>.</li>
-</ul>
-
-<h3>5. Green: the booking</h3>
-<p><b>Tick 290: green</b>. Each provider answers, one after another on the next ticks, on its request's channel: the number of trains, its own number, and the order. The channel server and the depot's main fCPU hear them; the depot adds up the numbers of trains (1 and 2) and waits for that many departures. The depot's station that listens to the channel reads them too (its <code>fir</code> instructions).</p>
-
-<h3>6. The depot's stations send the trains</h3>
-<p>The station for channel 3 reads one train and provider 7: it says <b>P = 7</b> (tick 298); the decoder turns that into the icon 7; the stop under it tells the train standing there to go to the <code>[7] Provider</code>. The station for channel 2 does the same for provider 8, and asks again for its second train once the first has left.</p>
-{{clip dispatch | The depot's stations and their trains at the start of a round: trains leave for the providers.}}
-
-<h3>7. The goods</h3>
-<p>At the provider the inserters move wood from the chests into the wagons until the train holds its share of the order (the thousands asked, divided by the number of trains). Then the stop is told the icon of the requester, and the train leaves for <code>[1] Requester</code> or <code>[2] Requester</code>. There it unloads into the chests and, once empty, goes home to the depot.</p>
-{{clip loading | Loading at a provider: the inserters work until the train holds its share, then it leaves for the requester.}}
-{{clip delivery | One train followed from the depot to its provider and on to its requester.}}
-
-<h3>8. The next round</h3>
-<p>When the number of departures the depot has counted reaches the number of trains booked, the depot's main fCPU says <b>white</b> (tick 4230): every halted station starts again (the combinators at each one turn white into the run signal), the server's main fCPU starts last, a few ticks after the rest, and a new round begins with grey. A requester with its goods, or with a train still on the way, asks for nothing, so the later rounds here book nothing.</p>

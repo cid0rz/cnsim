@@ -77,6 +77,17 @@ const named = (title) => {
 };
 
 const groups = {
+  async fcpu() {
+    await app.size(1440, 900);
+    await app.load(bare);
+    await app.click('Examples');
+    await clickContaining('CTS 2: the polling');
+    await wait(1500);
+    const id = await world(`(() => { const s = [...world.entities.values()].find((e) => (e.notes ?? '').startsWith('Run once\\nSwitch')); s.enabled = true; s.commitOutputs(); for (let i = 0; i < 40; i++) world.step(); return [...world.entities.values()].find((e) => e.name === 'fcpu' && (e.customName ?? '').startsWith('Depot: main')).id; })()`);
+    await edit(id);
+    await dialog('fcpu-line');
+    await app.key?.('Escape');
+  },
   async tour() {
     await app.size(1440, 900);
     await app.load(demo);

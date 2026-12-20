@@ -1,4 +1,9 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.11.0
+Date: 2026-12-20
+  Features:
+    - The app is told which mods the game runs, once, when it connects, so that its Game tab can offer to import their entities and signals.
+---------------------------------------------------------------------------------------------------
 Version: 0.10.0
 Date: 2026-12-09
   Features:

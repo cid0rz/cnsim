@@ -1,0 +1,25 @@
+<h2>Version 2: the control room</h2>
+<p>This document is about <b>version 2</b> of the CTCS demo. The system and its programs are the author's; version 2 adds what makes the demo something you can operate. The documents of version 1 are kept in the archive: <a href="archive/ctcs-v1-handbook.html">CTCS version 1</a>.</p>
+<p>A control room stands beside the depot, with the main fCPUs and three switches. Turn on <b>one</b>:</p>
+<div class="wide"><table>
+<thead><tr><th>Switch</th><th>What happens</th><th>Control wire</th></tr></thead>
+<tbody>
+<tr><td><b>Run once</b></td><td>every requester is filled once</td><td>E</td></tr>
+<tr><td><b>Run continuously</b></td><td>robots take the delivered goods back to the providers, so it goes round for ever</td><td>E and D</td></tr>
+<tr><td><b>Reset</b></td><td>nothing more is asked for and the goods go back: the starting point</td><td>D</td></tr>
+</tbody>
+</table></div>
+<p><b>E</b> lets the requesters ask. <b>D</b> makes an inserter behind every requester chest empty it into an active provider chest, from which logistic robots carry the goods back. The first time a run switch goes on, the room also gives the one-tick <code>white</code> pulse that starts the halted fCPUs: there is no separate start switch.</p>
+{{pic control | The control room: the three switches with their lamps and signs, and the combinators that make E, D and the start pulse.}}
+<p>Robots are also there to change the setup: there are roboports over the whole board, a storage chest of spares and radar coverage, and the long wires run on big electric poles. What a requester wants is a constant combinator at its station; edit it and turn the switch on again.</p>
+{{clip robots | Run continuously: robots carry the delivered goods from a requester back to the providers. They are slowed down for this clip; in the save they are about twenty times faster.}}
+<h2>Running it</h2>
+<h3>In CNSim</h3>
+<p>Open <b>Examples</b> and choose <i>CTCS 2: the concurrent train system (fCPU)</i> under <b>Train systems</b>. It opens with numbered probes in the logic analyzer, which follow an order step by step, and two lessons in the Test bench (<b>Run once</b> and <b>Reset</b>). No mod is needed: a stand-in with the fCPU's name and size is used unless you imported the real one under <b>Mods</b>.</p>
+<h3>In Factorio</h3>
+<ol>
+<li>Install the <b>fCPU</b> mod (0.5.1 or newer; checked with 0.5.1) and its library <b>flib</b>.</li>
+<li>Make the save from the repository: <code>npx vitest run --config docs/showcases/capture/shoot.config.mjs saves</code>, and copy <code>saves/cnsim-ctcs-2.zip</code> to your <code>saves</code> folder. It has the track, circuit, power, stocked chests, robots and fuelled trains. (The blueprint <code>showcases/ctcs-2/demo.txt</code> holds the same circuit, without the robots, research and cheats.)</li>
+<li>Load it and go to the control room beside the depot. Turn on one switch.</li>
+</ol>
+<p>The save has everything researched and very fast robots, and you get cheat mode when you join.</p>

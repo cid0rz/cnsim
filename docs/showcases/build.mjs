@@ -176,7 +176,7 @@ ${css}</style></head>
 <main id="top">
 <header class="cover"><p class="eyebrow">An fCPU showcase for Factorio 2.x, by cid0rz, in CNSim</p><h1>${esc(doc.title)}</h1>
 <p class="lead">${esc(doc.sub)}</p>
-<p class="meta">${today} · checked in Factorio 2.1.24 with the fCPU mod 0.5.1 · CNSim ${version}</p>${hero}</header>
+<p class="meta">version 2 · ${today} · checked in Factorio 2.1.24 with the fCPU mod 0.5.1 · CNSim ${version}</p>${hero}</header>
 ${body}
 <footer>CNSim is an unofficial fan project, not affiliated with Wube Software. The programs are cid0rz's (MIT licence) and are shown with his permission and credit; CNSim's own work is under the MIT licence too. Factorio, its names, art and data belong to Wube Software Ltd.; the pictures and clips here that show the game contain that art. The fCPU mod is by KonStg and Krul and is not part of this repository.</footer>
 </main>

@@ -1,6 +1,6 @@
 # The showcase documents' sources
 
-`node docs/showcases/build.mjs` writes [`docs/cts-handbook.html`](../cts-handbook.html) and [`docs/ctcs-handbook.html`](../ctcs-handbook.html): one HTML file each, with every picture, clip and listing inside, that opens without a network and can be put on GitHub Pages as it is. The look is the [CNSim handbook](../cnsim-handbook.html)'s.
+`node docs/showcases/build.mjs` writes [`docs/cts-handbook.html`](../cts-handbook.html) and [`docs/ctcs-handbook.html`](../ctcs-handbook.html): one HTML file each, about version 2, with every picture, clip and listing inside, that opens without a network and can be put on GitHub Pages as it is. The look is the [CNSim handbook](../cnsim-handbook.html)'s.
 
 | Path | What it is |
 |---|---|
@@ -22,13 +22,21 @@ The blocks a chapter can use:
 
 ## The pictures of the game
 
-Taken in a private headless Factorio with the fCPU mod and a graphical client that joins it, from the demo blueprints (`showcases/cts/demo.txt`, `showcases/ctcs/demo.txt`), so that they show what a player gets:
+Taken from the version 2 saves in a private Factorio with a graphical client that joins it, so that they show what a player gets:
 
 ```bash
-SHOW=cts,ctcs npx vitest run --config docs/showcases/capture/shoot.config.mjs
+npx vitest run --config docs/showcases/capture/shoot.config.mjs saves
 ```
 
-It needs Factorio with the fCPU mod and flib in `~/.factorio/mods` (copied into a private folder; the player's game, saves and mods are not touched), a desktop session (the client opens a window for a few minutes) and ffmpeg. The demo blueprints are made by `WRITE_DEMOS=1 npm run game-test`.
+```bash
+SHOW=cts,ctcs npx vitest run --config docs/showcases/capture/shoot.config.mjs game.shoot
+```
+
+It needs Factorio with the fCPU mod and flib in `~/.factorio/mods` (copied into a private folder; the player's game, saves and mods are not touched), a desktop session (the client opens a window for a few minutes), ffmpeg and 7z. The demo blueprints are made by `WRITE_DEMOS=1 npm run game-test`.
+
+## Archive
+
+The handbooks and guides of version 1 are kept, built, in [`../archive`](../archive); they are not rebuilt. The Pages site is assembled by `.github/workflows/pages.yml`: the CNSim handbook at the root and [`showcases.html`](../site/showcases.html) listing these.
 
 ## Game art in the documentation
 
@@ -36,4 +44,4 @@ Factorio's icons and graphics belong to Wube Software. They may be shown in guid
 
 ## Saves
 
-`npx vitest run --config docs/showcases/capture/shoot.config.mjs saves` puts both showcases in `saves/` (not in the repository): `cts.cnsim.json` and `ctcs.cnsim.json`, boards to open in CNSim (**Boards** → open a file), and `cnsim-cts.zip` and `cnsim-ctcs.zip`, Factorio saves with everything built at the spawn point. In a Factorio save, turn the **Start switch** on and off. Version 2 comes too (`cts-2`, `ctcs-2`): in its control room by the depot, turn on **Run once**, **Run continuously** or **Reset**. They need the fCPU mod.
+`npx vitest run --config docs/showcases/capture/shoot.config.mjs saves` puts both showcases in `saves/` (not in the repository): `cts.cnsim.json` and `ctcs.cnsim.json` (and the `-2` ones), boards to open in CNSim (**Boards** → open a file), and `cnsim-cts.zip` and `cnsim-ctcs.zip`, Factorio saves with everything built at the spawn point. In a Factorio save, turn the **Start switch** on and off. Version 2 comes too (`cts-2`, `ctcs-2`): in its control room by the depot, turn on **Run once**, **Run continuously** or **Reset**. They need the fCPU mod.

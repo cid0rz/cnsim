@@ -8,6 +8,7 @@ export interface Example {
   build: (b: Builder) => void;
 }
 
+/** In the order the menu shows them: counting first, then memory, then handling signals. */
 export const EXAMPLES: Example[] = [
   {
     id: 'clock',
@@ -23,6 +24,75 @@ export const EXAMPLES: Example[] = [
       b.wire('green', one, clk, 'io', 'input');
       b.wire('red', clk, clk, 'output', 'input');
       b.wire('red', clk, lamp, 'output', 'io');
+    }
+  },
+  {
+    id: 'blinker',
+    title: 'Blinkers (clock + modulo)',
+    description: 'One clock drives two lamps: the first is on for the first half of every second (T < 30), the second blinks five times faster using T % 12 < 6.',
+    build: (b) => {
+      const one = b.constant(0, 0, [[V('T'), 1]], { name: '+1' });
+      const clk = b.decider(2, 0, {
+        conditions: [{ first_signal: V('T'), comparator: '<', constant: 60 }],
+        outputs: [{ signal: V('T'), copy_count_from_input: true }]
+      }, { name: 'clock 0–59' });
+      const slow = b.decider(6, -2, {
+        conditions: [{ first_signal: V('T'), comparator: '<', constant: 30 }],
+        outputs: [{ signal: V('L'), copy_count_from_input: false, constant: 1 }]
+      }, { name: 'T < 30' });
+      const mod = b.arithmetic(6, 2, { first_signal: V('T'), operation: '%', second_constant: 12, output_signal: V('M') }, { name: 'T % 12' });
+      const fast = b.decider(10, 2, {
+        conditions: [{ first_signal: V('M'), comparator: '<', constant: 6 }],
+        outputs: [{ signal: V('L'), copy_count_from_input: false, constant: 1 }]
+      }, { name: 'M < 6' });
+      const l1 = b.lamp(10, -2, { first_signal: V('L'), comparator: '>', constant: 0 }, { name: '1 Hz' });
+      const l2 = b.lamp(14, 2, { first_signal: V('L'), comparator: '>', constant: 0 }, { name: '5 Hz' });
+      b.wire('green', one, clk, 'io', 'input');
+      b.wire('red', clk, clk, 'output', 'input');
+      b.wire('red', clk, slow).wire('red', clk, mod);
+      b.wire('green', mod, fast);
+      b.wire('red', slow, l1).wire('red', fast, l2);
+    }
+  },
+  {
+    id: 'counter',
+    title: 'Tick counter with auto-reset',
+    description: 'While the input is ON it adds C=1 on the green wire; the decider holds C on its red feedback loop and resets when C reaches 100. Shows Factorio 2.0 per-wire input selection.',
+    build: (b) => {
+      const input = b.constant(0, 0, [[V('C'), 1]], { name: 'input (toggle me)' });
+      const mem = b.decider(3, 0, {
+        conditions: [{ first_signal: V('C'), first_signal_networks: { red: true, green: false }, comparator: '<', constant: 100 }],
+        outputs: [{ signal: V('C'), copy_count_from_input: true }]
+      }, { name: 'C(red) < 100 → C(red+green)' });
+      const disp = b.display(7, 0, { name: 'count' });
+      disp.staticIcon = V('C');
+      disp.messages = [{ icon: V('C'), text: '', condition: { first_signal: V('C'), comparator: '≥', constant: 0 } }];
+      b.wire('green', input, mem, 'io', 'input');
+      b.wire('red', mem, mem, 'output', 'input');
+      b.wire('red', mem, disp);
+    }
+  },
+  {
+    id: 'edge-counter',
+    title: 'Rising-edge counter',
+    description: 'Counts how many times S is switched on, however long it stays on: an edge detector produces a one-tick C=1 pulse that an accumulator (C + 0 → C with feedback) adds up.',
+    build: (b) => {
+      const s = b.constant(0, 1, [[V('S'), 1]], { name: 'S (toggle me)' });
+      s.enabled = false;
+      const delay = b.arithmetic(3, 0, { first_signal: V('S'), operation: '*', second_constant: -1, output_signal: V('S') }, { name: 'delayed −S' });
+      const edge = b.decider(6, 1, {
+        conditions: [{ first_signal: V('S'), comparator: '>', constant: 0 }],
+        outputs: [{ signal: V('C'), copy_count_from_input: false, constant: 1 }]
+      }, { name: 'edge → C=1' });
+      const acc = b.arithmetic(10, 1, { first_signal: V('C'), operation: '+', second_constant: 0, output_signal: V('C') }, { name: 'C + 0 → C' });
+      const disp = b.display(14, 1, { name: 'count' });
+      disp.messages = [{ icon: V('C'), text: '', condition: { first_signal: V('C'), comparator: '≥', constant: 0 } }];
+      b.wire('green', s, delay, 'io', 'input').wire('green', s, edge, 'io', 'input');
+      b.wire('red', delay, edge, 'output', 'input');
+      b.wire('green', edge, acc);
+      b.wire('red', acc, acc, 'output', 'input');
+      b.wire('red', acc, disp);
+      s.commitOutputs();
     }
   },
   {
@@ -68,58 +138,6 @@ export const EXAMPLES: Example[] = [
     }
   },
   {
-    id: 'filter',
-    title: 'Each filter + selector',
-    description: 'A chest feeds a decider that passes every item above 100 (Each → Each), then a selector picks the largest one.',
-    build: (b) => {
-      const chest = b.chest(0, 1, [[I('iron-plate'), 340], [I('copper-plate'), 80], [I('coal'), 150], [I('stone'), 20], [I('steel-plate'), 610]], { name: 'stock' });
-      const f = b.decider(2, 1, {
-        conditions: [{ first_signal: EACH, comparator: '>', constant: 100 }],
-        outputs: [{ signal: EACH, copy_count_from_input: true }]
-      }, { name: 'Each > 100' });
-      const sel = b.selector(5, 1, { operation: 'select', select_max: true, index_constant: 0 }, { name: 'max' });
-      const cnt = b.selector(5, 3, { operation: 'count', count_signal: V('C') }, { name: 'count' });
-      const p1 = b.pole(8, 1, { name: 'largest' });
-      const p2 = b.pole(8, 3, { name: 'how many' });
-      b.wire('red', chest, f, 'io', 'input');
-      b.wire('green', f, sel);
-      b.wire('green', f, cnt);
-      b.wire('red', sel, p1);
-      b.wire('red', cnt, p2);
-    }
-  },
-  {
-    id: 'radar',
-    title: 'Radar wireless link',
-    description: 'Factorio 2.0 radars share a red and a green channel per surface. Signals wired into one radar come out of every other radar.',
-    build: (b) => {
-      const src = b.constant(0, 1, [[V('W'), 42], [V('green'), 1]], { name: 'transmitter' });
-      const r1 = b.radar(2, 0);
-      const r2 = b.radar(14, 0);
-      const lamp = b.lamp(18, 1, { first_signal: V('W'), comparator: '=', constant: 42 }, { name: 'receiver', colors: true });
-      b.wire('red', src, r1);
-      b.wire('red', r2, lamp);
-    }
-  },
-  {
-    id: 'counter',
-    title: 'Tick counter with auto-reset',
-    description: 'While the input is ON it adds C=1 on the green wire; the decider holds C on its red feedback loop and resets when C reaches 100. Shows Factorio 2.0 per-wire input selection.',
-    build: (b) => {
-      const input = b.constant(0, 0, [[V('C'), 1]], { name: 'input (toggle me)' });
-      const mem = b.decider(3, 0, {
-        conditions: [{ first_signal: V('C'), first_signal_networks: { red: true, green: false }, comparator: '<', constant: 100 }],
-        outputs: [{ signal: V('C'), copy_count_from_input: true }]
-      }, { name: 'C(red) < 100 → C(red+green)' });
-      const disp = b.display(7, 0, { name: 'count' });
-      disp.staticIcon = V('C');
-      disp.messages = [{ icon: V('C'), text: '', condition: { first_signal: V('C'), comparator: '≥', constant: 0 } }];
-      b.wire('green', input, mem, 'io', 'input');
-      b.wire('red', mem, mem, 'output', 'input');
-      b.wire('red', mem, disp);
-    }
-  },
-  {
     id: 'register',
     title: 'Memory register (write enable)',
     description: 'Stores the value of V while W is on and keeps it after W turns off. Two deciders share a red feedback loop: one holds (W = 0, copy V from red), one writes (W > 0, copy V from green). Change V, then toggle W.',
@@ -146,34 +164,6 @@ export const EXAMPLES: Example[] = [
     }
   },
   {
-    id: 'blinker',
-    title: 'Blinkers (clock + modulo)',
-    description: 'One clock drives two lamps: the first is on for the first half of every second (T < 30), the second blinks five times faster using T % 12 < 6.',
-    build: (b) => {
-      const one = b.constant(0, 0, [[V('T'), 1]], { name: '+1' });
-      const clk = b.decider(2, 0, {
-        conditions: [{ first_signal: V('T'), comparator: '<', constant: 60 }],
-        outputs: [{ signal: V('T'), copy_count_from_input: true }]
-      }, { name: 'clock 0–59' });
-      const slow = b.decider(6, -2, {
-        conditions: [{ first_signal: V('T'), comparator: '<', constant: 30 }],
-        outputs: [{ signal: V('L'), copy_count_from_input: false, constant: 1 }]
-      }, { name: 'T < 30' });
-      const mod = b.arithmetic(6, 2, { first_signal: V('T'), operation: '%', second_constant: 12, output_signal: V('M') }, { name: 'T % 12' });
-      const fast = b.decider(10, 2, {
-        conditions: [{ first_signal: V('M'), comparator: '<', constant: 6 }],
-        outputs: [{ signal: V('L'), copy_count_from_input: false, constant: 1 }]
-      }, { name: 'M < 6' });
-      const l1 = b.lamp(10, -2, { first_signal: V('L'), comparator: '>', constant: 0 }, { name: '1 Hz' });
-      const l2 = b.lamp(14, 2, { first_signal: V('L'), comparator: '>', constant: 0 }, { name: '5 Hz' });
-      b.wire('green', one, clk, 'io', 'input');
-      b.wire('red', clk, clk, 'output', 'input');
-      b.wire('red', clk, slow).wire('red', clk, mod);
-      b.wire('green', mod, fast);
-      b.wire('red', slow, l1).wire('red', fast, l2);
-    }
-  },
-  {
     id: 'mux',
     title: 'Multiplexer (pick a channel)',
     description: 'Three deciders each pass one data signal when the selector S matches (S=1 → A, S=2 → B, S=3 → C); an arithmetic combinator renames whatever comes through to O. Change S on the selector.',
@@ -194,6 +184,27 @@ export const EXAMPLES: Example[] = [
         b.wire('green', c, ren);
       }
       b.wire('red', ren, disp);
+    }
+  },
+  {
+    id: 'filter',
+    title: 'Each filter + selector',
+    description: 'A chest feeds a decider that passes every item above 100 (Each → Each), then a selector picks the largest one.',
+    build: (b) => {
+      const chest = b.chest(0, 1, [[I('iron-plate'), 340], [I('copper-plate'), 80], [I('coal'), 150], [I('stone'), 20], [I('steel-plate'), 610]], { name: 'stock' });
+      const f = b.decider(2, 1, {
+        conditions: [{ first_signal: EACH, comparator: '>', constant: 100 }],
+        outputs: [{ signal: EACH, copy_count_from_input: true }]
+      }, { name: 'Each > 100' });
+      const sel = b.selector(5, 1, { operation: 'select', select_max: true, index_constant: 0 }, { name: 'max' });
+      const cnt = b.selector(5, 3, { operation: 'count', count_signal: V('C') }, { name: 'count' });
+      const p1 = b.pole(8, 1, { name: 'largest' });
+      const p2 = b.pole(8, 3, { name: 'how many' });
+      b.wire('red', chest, f, 'io', 'input');
+      b.wire('green', f, sel);
+      b.wire('green', f, cnt);
+      b.wire('red', sel, p1);
+      b.wire('red', cnt, p2);
     }
   },
   {
@@ -250,26 +261,16 @@ export const EXAMPLES: Example[] = [
     }
   },
   {
-    id: 'edge-counter',
-    title: 'Rising-edge counter',
-    description: 'Counts how many times S is switched on, however long it stays on: an edge detector produces a one-tick C=1 pulse that an accumulator (C + 0 → C with feedback) adds up.',
+    id: 'radar',
+    title: 'Radar wireless link',
+    description: 'Factorio 2.0 radars share a red and a green channel per surface. Signals wired into one radar come out of every other radar.',
     build: (b) => {
-      const s = b.constant(0, 1, [[V('S'), 1]], { name: 'S (toggle me)' });
-      s.enabled = false;
-      const delay = b.arithmetic(3, 0, { first_signal: V('S'), operation: '*', second_constant: -1, output_signal: V('S') }, { name: 'delayed −S' });
-      const edge = b.decider(6, 1, {
-        conditions: [{ first_signal: V('S'), comparator: '>', constant: 0 }],
-        outputs: [{ signal: V('C'), copy_count_from_input: false, constant: 1 }]
-      }, { name: 'edge → C=1' });
-      const acc = b.arithmetic(10, 1, { first_signal: V('C'), operation: '+', second_constant: 0, output_signal: V('C') }, { name: 'C + 0 → C' });
-      const disp = b.display(14, 1, { name: 'count' });
-      disp.messages = [{ icon: V('C'), text: '', condition: { first_signal: V('C'), comparator: '≥', constant: 0 } }];
-      b.wire('green', s, delay, 'io', 'input').wire('green', s, edge, 'io', 'input');
-      b.wire('red', delay, edge, 'output', 'input');
-      b.wire('green', edge, acc);
-      b.wire('red', acc, acc, 'output', 'input');
-      b.wire('red', acc, disp);
-      s.commitOutputs();
+      const src = b.constant(0, 1, [[V('W'), 42], [V('green'), 1]], { name: 'transmitter' });
+      const r1 = b.radar(2, 0);
+      const r2 = b.radar(14, 0);
+      const lamp = b.lamp(18, 1, { first_signal: V('W'), comparator: '=', constant: 42 }, { name: 'receiver', colors: true });
+      b.wire('red', src, r1);
+      b.wire('red', r2, lamp);
     }
   }
 ];

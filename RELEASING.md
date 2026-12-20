@@ -51,7 +51,7 @@ A number that was uploaded cannot be used again, and a bad file cannot be swappe
 
 ## Checklist
 
-1. Choose the new number. Write what changed in `CHANGELOG.md` (newest first, `## x.y.z - YYYY-MM-DD`) and in `factorio-mod/cnsim-bridge/changelog.txt` (say "nothing changed in the mod" if so), and raise `package.json` and `info.json` to it.
+1. Choose the new number. Write what changed in `CHANGELOG.md` (newest first, `## x.y.z - DD/MM/YYYY`) and in `factorio-mod/cnsim-bridge/changelog.txt` (say "nothing changed in the mod" if so), and raise `package.json` and `info.json` to it.
 2. `npm test`, then `npm run build`, then `npm run game-test` (needs Factorio 2.1).
 3. `npm run package`. Read the list it prints.
 4. Try what you made, from the downloads and not from the source folder:

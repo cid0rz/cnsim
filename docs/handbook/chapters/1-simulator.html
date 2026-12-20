@@ -9,7 +9,7 @@
 <div class="card"><h4>Exchange</h4><p>Blueprint strings both ways, named boards, files and share links.</p></div>
 <div class="card"><h4>Trains</h4><p>Schedules, wait conditions, interrupts and wagon inserters, so that train logic can be tried without rails.</p></div>
 <div class="card"><h4>Live</h4><p>Follow the board in your game: signals and trains, every tick, with pause and slow motion, also with other players.</p></div>
-<div class="card"><h4>Learn</h4><p>12 examples, 16 challenges and two train logistics showcases.</p></div>
+<div class="card"><h4>Learn</h4><p>12 basic examples, 16 challenges and three train systems.</p></div>
 <div class="card"><h4>Verify</h4><p>The same circuits run in the simulator and in a headless Factorio, and are compared tick by tick.</p></div>
 </div>
 
@@ -66,8 +66,8 @@ npm run dev                # http://localhost:3000, reachable from this computer
 {{marked hero | The app, here running the 2.0 demo with the Trains tab open
 time: <b>Time controls:</b> step back, Run/Pause, step 1, step 60, reset, speed, and the current tick.
 edit: <b>Undo, redo, Alt mode</b> (settings and outputs on the board) and <b>wire display</b>.
-files: <b>Boards</b> (save and open), <b>Examples</b>, <b>Library</b> (blueprints, import and export), <b>Share</b>, clear, and help.
-tools: <b>Toolbar:</b> select, red wire, green wire, wire cutter, the nine most used parts and “⋯” for the whole catalogue.
+files: <b>Boards</b> (save and open), <b>Examples</b>, <b>Library</b> (blueprints, import and export), <b>Mods</b>, <b>Workbench</b>, <b>Share</b>, clear, and help.
+tools: <b>Toolbar:</b> select, red wire, green wire, measure and stopwatch, the nine most used parts and “⋯” for the whole catalogue.
 board: <b>The board.</b> Drag the background or hold <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> to pan, turn the wheel to zoom (1% to 333%), press <kbd>F</kbd> to fit.
 minimap: <b>Minimap</b>, on large boards.
 analyzer: <b>Logic analyzer:</b> one trace per probe.
@@ -187,8 +187,9 @@ panel: <b>Side panel:</b> Inspector, Test bench, Challenges, Game, and Trains wh
 </ul>
 <p>An entity of a mod that moves it with its own scripts (found by looking for its name in the mod's runtime files) is a wired placeholder unless a <b>behaviour plugin</b> for that mod exists.</p>
 <h3>The fCPU plugin</h3>
-<p>The first plugin is for <a href="https://mods.factorio.com/mod/fcpu">fCPU</a>, the programmable combinator. Import the mod, place the <b>Programmable combinator</b>, and double-click it: the program is written there, with its line numbers and the mistakes of each line. The panel of the entity in the inspector shows the processor: running, halted or sleeping, the line it is at, its registers and outputs, with run, halt, step and restart. Programs are kept in blueprints where the mod keeps them, so strings go both ways.</p>
-<p>It runs one instruction a tick, with the registers, the stack, procedures and local variables, tests, branches, waits for signals, the output registers and the control signals (halt, run, step, sleep, jump) as the mod's readme describes them. The vector instructions (<code>xmov</code> and the others) work on whole sets of signals in the four memory channels, the wires and the output; one that reads the wires takes three ticks. <b>Not yet simulated:</b> the logistic network channel: a program that uses it stops at that line and says so. The plugin is written from the mod's public readme and none of the mod's code or pictures are used or shipped; how exactly the timing of sleeps and waits compares with the game's has not been checked against a running game.</p>
+<p>The first plugin is for <a href="https://mods.factorio.com/mod/fcpu">fCPU</a>, the programmable combinator. Import the mod, place the <b>Programmable combinator</b>, and double-click it: the program is written there, with its line numbers and the mistakes of each line. The panel of the entity in the inspector shows the processor: running, halted or sleeping, its registers and outputs, with run, halt, step and restart, and the program with the line it is at marked, which follows while the simulation runs. The same mark is in the editor. Step the simulation one tick at a time to read a program as it executes. Programs are kept in blueprints where the mod keeps them, so strings go both ways.</p>
+{{shot fcpu-line 720 | An fCPU of the CTS 2 demo, opened while it runs: the marked line is the one the processor is at}}
+<p>It runs one instruction a tick, with the registers, the stack, procedures and local variables, tests, branches, waits for signals, the output registers and the control signals (halt, run, step, sleep, jump) as the mod's readme describes them. The vector instructions (<code>xmov</code> and the others) work on whole sets of signals in the four memory channels, the wires and the output; they take as many ticks as they do in the game: four for a copy, five or six for arithmetic and filters. <b>Not yet simulated:</b> the logistic network channel: a program that uses it stops at that line and says so. The plugin is written from the mod's public readme and none of the mod's code or pictures are used or shipped; the timing of instructions, sleeps and waits is compared with the real mod by <code>npm run game-test</code>.</p>
 <h3>Writing a plugin</h3>
 <p>After an import, <b>What is missing</b> names the entities that will do nothing and why, and offers a <b>plugin template</b>. A plugin of your own is one JavaScript file: <code>export default { mod, entities }</code>, where each entity has a <code>tick({ red, green, state, tick, settings })</code> that returns the signals for its output wires. Add it with <b>Add plugin file…</b>; it is kept in the browser, listed under <b>Plugins</b>, and is a program, so add only what you trust. The <a href="https://github.com/cid0rz/cnsim/blob/main/docs/plugins.md">plugin guide</a> has the details. Plugins that need more than the wires, as fCPU's editor, are part of the app's source:</p>
 <p>A plugin gives the entities of a mod the behaviour the mod's scripts would. It extends <code>ScriptedEntity</code> (<code>src/core/mods/scripted.ts</code>): <code>run(inputs, ctx)</code> is called once a tick with what is on the red and green input wires and returns what to put on the output wires; <code>reset()</code> goes back to the start; <code>saveState</code> and <code>loadState</code> take part in stepping back. It is registered for a mod with <code>registerDriver({ mod, entities })</code> and loaded from <code>src/plugins/index.ts</code>. An entity that also implements <code>Programmable</code> gets the program editor and the state panel. <code>src/plugins/fcpu</code> is the example.</p>
@@ -365,9 +366,13 @@ panel: <b>Side panel:</b> Inspector, Test bench, Challenges, Game, and Trains wh
 <li><b>Save and copy link</b>, or download it as a file.</li>
 </ol>
 <p>Players get only the pieces that a stimulus or a check points at, locked and without wires, each with its settings, plus the tests, written out in words. Check the wire after a combinator rather than the combinator itself, or it goes to the player too. Your circuit stays in your browser: <b>Edit</b> brings it back, and changes can be saved over the challenge or as a new one. Others add a challenge by opening its link, or with <b>Import</b>.</p>
-<h3>Showcases</h3>
-<p><b>Rail dispatcher 2.0</b> is the subject of <a href="#what-the-system-does">Part III</a>. The smaller <b>1.0</b> showcase is still included. Both are under <b>Examples</b>.</p>
-
+<h3>Train systems</h3>
+<p>Under <b>Examples</b>, below the basic circuits:</p>
+<ul>
+<li><b>Rail dispatcher 2.0</b>, run by combinators: the subject of <a href="#what-the-system-does">Part III</a>.</li>
+<li><b>CTS 2</b> and <b>CTCS 2</b>, cid0rz's train systems in fCPU assembly, with a control room and three switches. Each has its own handbook: <a href="cts-handbook.html">CTS</a>, <a href="ctcs-handbook.html">CTCS</a>.</li>
+<li>The <b>archive</b>: Rail dispatcher 1.0, CTS 1 and CTCS 1.</li>
+</ul>
 <h2>Fidelity and limits</h2>
 <table>
 <thead><tr><th>Topic</th><th>Behaviour</th></tr></thead>

@@ -1,10 +1,12 @@
 # The CTCS showcase
 
-The **Cidorz Train Concurrent System** by cid0rz ([source](https://github.com/cid0rz/CTCS-Cidorz-Train-Concurrent-System), MIT) is the sequel to the [CTS](cts-showcase.md): a train dispatcher written in the assembly of the [fCPU](https://mods.factorio.com/mod/fcpu) mod in which nobody is polled in turn. Everybody talks at once on one wire, and the programs settle who speaks by chance and by trying again. This page explains the board CNSim builds for it (**Examples** → *CTCS concurrent train system by cid0rz*), the lines of the programs that are changed on the board, and what to try.
+> **Archive.** This is version 1. Version 2 is in the [showcase handbooks](../site/showcases.html).
+
+The **Cidorz Train Concurrent System** by cid0rz ([source](https://github.com/cid0rz/CTCS-Cidorz-Train-Concurrent-System), MIT) is the sequel to the [CTS](cts-v1-showcase.md): a train dispatcher written in the assembly of the [fCPU](https://mods.factorio.com/mod/fcpu) mod in which nobody is polled in turn. Everybody talks at once on one wire, and the programs settle who speaks by chance and by trying again. This page explains the board CNSim builds for it (**Examples** → *CTCS concurrent train system by cid0rz*), the lines of the programs that are changed on the board, and what to try.
 
 The programs are the author's, apart from four timing lines, the few lines the goods need (below), and one line in each of the depot's stations, which names the channel that station listens to (as the author's comment in `D-Station.asm` asks).
 
-**What is cid0rz's and what was added:** the system, protocol and programs are the author's; the circuit on this board was built for CNSim. The full list is in [authorship](fcpu-showcases-authorship.md).
+**What is cid0rz's and what was added:** the system, protocol and programs are the author's; the circuit on this board was built for CNSim. The full list is in [authorship](../fcpu-showcases-authorship.md).
 
 ## What is on the board
 
@@ -17,7 +19,7 @@ The programs are the author's, apart from four timing lines, the few lines the g
 | Providers | 7, 8 | 6000 and 4000 wood in chests, each with a stop on its own track and loading inserters |
 | Depot stations | one per channel (four) | each listens to its channel, on a track of its own; when an order is booked there it asks for one train at a time |
 
-Four trains stand in the depot slots (one locomotive and four wagons each), on the loop of track of the rail dispatcher showcase, so that the board can be built in the game: **[the full document](ctcs-handbook.html)** has the programs explained, pictures and clips of the game. Wire colours: **red** is the common wire that the server, the requesters and the providers speak and listen on (the depot's main fCPU and its stations only listen); **green** is private to a station: its data, what a depot station says to its stop, and the departures it counts.
+Four trains stand in the depot slots (one locomotive and four wagons each), on the loop of track of the rail dispatcher showcase, so that the board can be built in the game: **[the full document](ctcs-v1-handbook.html)** has the programs explained, pictures and clips of the game. Wire colours: **red** is the common wire that the server, the requesters and the providers speak and listen on (the depot's main fCPU and its stations only listen); **green** is private to a station: its data, what a depot station says to its stop, and the departures it counts.
 
 ## One round, step by step
 
@@ -60,7 +62,7 @@ As published, in the game and in the simulator alike, the channel server reads n
 
 ## Things to try
 
-- **Another seed.** Change `seed` in `SETTINGS_CTCS` (in [`ctcs.ts`](../src/minigame/showcase/ctcs.ts)): some seeds have requesters that collide in the first round, some have a single request left over for both providers, which then keep bidding for it until the server tells them to stop (the request is never dropped: see the line taken out above).
+- **Another seed.** Change `seed` in `SETTINGS_CTCS` (in [`ctcs.ts`](../../src/minigame/showcase/ctcs.ts)): some seeds have requesters that collide in the first round, some have a single request left over for both providers, which then keep bidding for it until the server tells them to stop (the request is never dropped: see the line taken out above).
 - **More requests.** Add a requester: copy a requester's fCPU, its start combinator and its data, change the station number. The channel list has four; with three requesters the collisions and the giving up are common (a requester left with fewer than three channels gives up for the round).
 - **Another amount.** Change what a requester lacks (wood in its data): the number of trains follows.
 - **Probe the memory.** Select an fCPU and look at its memory channels while a round is running: the requests arrive in `mem2`, the channel list in `mem1`.

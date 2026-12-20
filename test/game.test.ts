@@ -19,6 +19,9 @@ import { Contents, contentsOf, partKey } from '../src/core/blueprint/workbench/c
 import { BLUEPRINT_VERSION_2_0 } from '../src/core/blueprint/serialize.js';
 import { decodeBlueprintString, encodeBlueprintString } from '../src/core/blueprint/decoder.js';
 import { SHOWCASES } from '../src/minigame/showcase/showcases.js';
+
+/** The showcases that are blueprints. Those built in code need the fCPU mod: demos.game.test.ts builds them. */
+const BLUEPRINTS = SHOWCASES.flatMap((s) => (s.blueprint ? [{ ...s, blueprint: s.blueprint }] : []));
 import { buildDataSource, gameDataSource, recipeDataSource, GameInfo, Prototypes } from '../tools/factorio/game-data.js';
 import { compareReach } from '../tools/factorio/reach.js';
 import { GameLink } from '../tools/factorio/link.js';
@@ -94,7 +97,7 @@ describe.skipIf(!enabled)('simulator against the real game', () => {
     });
 
     it('counts the showcase blueprints as the game does', async () => {
-      for (const s of SHOWCASES) {
+      for (const s of BLUEPRINTS) {
         const { cost, error } = await game.call('cost', { bp: s.blueprint });
         expect(error).toBeUndefined();
         const inGame = Object.fromEntries((cost as { name: string; quality?: string; count: number }[]).map((c) => [partKey(c.name, c.quality), c.count]));
@@ -104,7 +107,7 @@ describe.skipIf(!enabled)('simulator against the real game', () => {
     }, 60000);
 
     it('takes the blueprints the workbench edits', async () => {
-      for (const s of SHOWCASES) {
+      for (const s of BLUEPRINTS) {
         const source = decodeBlueprintString(s.blueprint).blueprint!;
         let bp: any = replaceName(source, 'entity', 'fast-inserter', 'bulk-inserter').bp;
         bp = replaceName(bp, 'quality', 'normal', 'rare').bp;
@@ -231,7 +234,7 @@ describe.skipIf(!enabled)('simulator against the real game', () => {
 
     it('turns rails, signals, stops and trains as the game does', async () => {
       // the showcases' railways are laid by the game's own rules
-      for (const sh of SHOWCASES) {
+      for (const sh of BLUEPRINTS) {
         const source = decodeBlueprintString(sh.blueprint).blueprint!;
         const turned = rotateEntities(source, new Set(source.entities!.map((e) => e.entity_number)));
         const ours = await ghostsOf(turned);
@@ -242,7 +245,7 @@ describe.skipIf(!enabled)('simulator against the real game', () => {
     }, 120000);
 
     it('takes a tiled blueprint', async () => {
-      for (const s of SHOWCASES) {
+      for (const s of BLUEPRINTS) {
         const source = decodeBlueprintString(s.blueprint).blueprint!;
         const tiled = tileBlueprint(source, 2, 2, 4, 4);
         expect(problemsIn(tiled)).toEqual([]);

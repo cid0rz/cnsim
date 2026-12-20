@@ -1,7 +1,41 @@
-import React, { useEffect, useMemo, useReducer, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { Pause, Play, RotateCcw, StepForward } from 'lucide-react';
-import { isProgrammable, Programmable } from '../../core/mods/scripted.js';
+import { isProgrammable, Programmable, ProgramDebug } from '../../core/mods/scripted.js';
 import type { BaseEntity } from '../../core/entities/base-entity.js';
+
+/** Pixels of one line of code (leading-5) and above the first (py-1). */
+const LINE = 20;
+const PAD = 4;
+
+/** The colour of the bar on the line the processor is at. */
+const MARK: Record<ProgramDebug['status'], string> = {
+  running: 'bg-emerald-500/25 border-emerald-400',
+  halted: 'bg-amber-500/25 border-amber-400',
+  sleeping: 'bg-sky-500/25 border-sky-400',
+  error: 'bg-red-500/30 border-red-400'
+};
+
+/** Keeps a line of a scrolling listing in sight, moving only the listing and only when the line leaves it. */
+function follow(box: HTMLElement | null, line: number) {
+  if (!box) return;
+  const top = PAD + (line - 1) * LINE;
+  if (top < box.scrollTop + LINE || top > box.scrollTop + box.clientHeight - 2 * LINE) box.scrollTop = Math.max(0, top - box.clientHeight / 2);
+}
+
+/** Where the processor is, asked often enough to be seen moving while the simulation runs. */
+function useWhere(entity: Programmable): { line: number; status: ProgramDebug['status'] } {
+  const [where, set] = useState(() => entity.debug());
+  useEffect(() => {
+    const look = () => {
+      const d = entity.debug();
+      set((old) => (old.line === d.line && old.status === d.status ? old : d));
+    };
+    look();
+    const timer = setInterval(look, 50);
+    return () => clearInterval(timer);
+  }, [entity]);
+  return where;
+}
 
 /** The program of an entity that runs one, as text with the mistakes of each line pointed out. */
 export const ProgramEditor: React.FC<{ entity: BaseEntity & Programmable; edit: (fn: () => void) => void }> = ({ entity, edit }) => {
@@ -9,6 +43,13 @@ export const ProgramEditor: React.FC<{ entity: BaseEntity & Programmable; edit: 
   useEffect(() => setText(entity.programText), [entity]);
   const problems = useMemo(() => entity.check(text), [entity, text]);
   const rows = text.split('\n').length;
+  const where = useWhere(entity);
+  const box = useRef<HTMLDivElement>(null);
+  const typing = useRef(false);
+  // not while typing: the listing must stay where the writer is
+  useEffect(() => {
+    if (!typing.current) follow(box.current, where.line);
+  }, [where.line]);
   const apply = (value: string) => {
     setText(value);
     edit(() => entity.setProgram(value));
@@ -19,7 +60,8 @@ export const ProgramEditor: React.FC<{ entity: BaseEntity & Programmable; edit: 
         <h4 className="font-semibold text-zinc-200">Program</h4>
         <span className="text-zinc-500">{entity.language} · {rows} line{rows === 1 ? '' : 's'}</span>
       </div>
-      <div className="flex rounded border border-zinc-700 bg-zinc-950 focus-within:border-amber-500 font-mono text-[12px] leading-5 max-h-72 overflow-auto">
+      <div ref={box} className="relative flex items-start rounded border border-zinc-700 bg-zinc-950 focus-within:border-amber-500 font-mono text-[12px] leading-5 max-h-72 overflow-auto">
+        <div aria-hidden data-testid="running-line" className={`absolute left-0 right-0 h-5 border-l-2 pointer-events-none ${MARK[where.status]}`} style={{ top: PAD + (where.line - 1) * LINE }} />
         <div aria-hidden className="select-none text-right text-zinc-600 py-1 pl-2 pr-2 border-r border-zinc-800 shrink-0">
           {Array.from({ length: rows }, (_, i) => (
             <div key={i} className={problems.some((p) => p.line === i + 1) ? 'text-red-400' : ''}>
@@ -30,6 +72,8 @@ export const ProgramEditor: React.FC<{ entity: BaseEntity & Programmable; edit: 
         <textarea
           value={text}
           onChange={(e) => apply(e.target.value)}
+          onFocus={() => (typing.current = true)}
+          onBlur={() => (typing.current = false)}
           spellCheck={false}
           wrap="off"
           aria-label="Program text"
@@ -60,6 +104,9 @@ export const ProgramState: React.FC<{ entity: BaseEntity & Programmable }> = ({ 
   const [, again] = useReducer((n: number) => n + 1, 0);
   const d = entity.debug();
   const s = STATUS[d.status];
+  const box = useRef<HTMLDivElement>(null);
+  const code = entity.programText.split('\n');
+  useLayoutEffect(() => follow(box.current, d.line), [d.line]);
   const act = (a: 'run' | 'halt' | 'step' | 'restart') => {
     entity.control(a);
     again();
@@ -87,6 +134,16 @@ export const ProgramState: React.FC<{ entity: BaseEntity & Programmable }> = ({ 
         </button>
       </div>
       {d.message && <p className="text-red-300">Line {d.line}: {d.message}</p>}
+      {entity.programText && (
+        <div ref={box} aria-label="Running program" className="relative max-h-56 overflow-auto rounded border border-zinc-800 font-mono leading-5 py-1">
+          {code.map((line, i) => (
+            <div key={i} aria-current={i + 1 === d.line ? 'step' : undefined} className={`flex gap-2 h-5 whitespace-pre border-l-2 ${i + 1 === d.line ? `${MARK[d.status]} text-zinc-50` : 'border-transparent text-zinc-400'}`}>
+              <span className="w-7 shrink-0 text-right text-zinc-600 select-none">{i + 1}</span>
+              <span>{line}</span>
+            </div>
+          ))}
+        </div>
+      )}
       {d.registers.length > 0 && (
         <div className="grid grid-cols-2 gap-x-3 font-mono text-zinc-300">
           {d.registers.map((r) => (
@@ -105,7 +162,7 @@ export const ProgramState: React.FC<{ entity: BaseEntity & Programmable }> = ({ 
           ))}
         </div>
       )}
-      <p className="text-zinc-600">Edit the program with double-click. The logistic network channel is not simulated yet.</p>
+      <p className="text-zinc-600">The marked line is the one the processor is at. Edit the program with double-click. The logistic network channel is not simulated yet.</p>
     </div>
   );
 };

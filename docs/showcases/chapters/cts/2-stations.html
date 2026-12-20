@@ -4,7 +4,7 @@
 <h3>A provider</h3>
 {{pic provider | Provider 4 (the one with wood): the four chests and stack inserters beside the wagons, the stop at the right, and the circuit behind them with its wires (red and green) running to the poles.}}
 <ul>
-<li><b>Chests and inserters.</b> Four chests with 1500 wood each, and four stack inserters that load the wagons. An inserter works while the aux fCPU has not yet named the requester: naming it means the train is full, and from then on a decider (<i>train released</i>) holds the inserters off while that train still stands there.</li>
+<li><b>Chests and inserters.</b> Four chests (1500 wood each at provider 4, 1000 plates each at 5 and 6), refilled by robots, and four stack inserters that load the wagons. An inserter works while the aux fCPU has not yet named the requester: naming it means the train is full, and from then on a decider (<i>train released</i>) holds the inserters off while that train still stands there.</li>
 <li><b>The stop.</b> Named <code>[4] Provider</code>. It reads what is in its train and tells the aux fCPU (on red), and it is told where the train goes next (on green).</li>
 <li><b>The data constant.</b> Station number, locomotives and wagons the station accepts (one and four): the main fCPU reads them from here.</li>
 <li><b>Decoders.</b> One decider for each requester: <i>R = 2?</i> says <code>2</code> (the icon) so that the interrupt can send the train to the stop named <code>[2] Requester</code>.</li>
@@ -13,18 +13,18 @@
 <h3>A requester</h3>
 {{pic requester | Requester 2: the stop, four chests that the inserters fill from the wagons, and the circuit.}}
 <ul>
-<li><b>Unloading.</b> Four inserters move the wood from the wagons to four chests.</li>
-<li><b>What is missing.</b> The constant says how much the requester wants to keep; an arithmetic combinator subtracts what the chests hold. The main fCPU reads the result.</li>
+<li><b>Unloading.</b> Four inserters move the goods from the wagons to four chests. Behind each, the version 2 inserter and chest that send them back while D is on.</li>
+<li><b>What is missing.</b> The constant says how much the requester wants to keep, and a gate passes it on only while the control wire has E; an arithmetic combinator subtracts what the chests hold. The main fCPU reads the result.</li>
 <li><b>Departure pulse.</b> A delay combinator and a decider make the one-tick <code>destination</code> signal that the aux fCPU counts: the train was at the stop a tick ago and is not now.</li>
 </ul>
 
 <h3>The depot</h3>
-{{pic depot | The depot: three slots, each a stop with a train waiting and a gate; the two fCPUs and the dictionary of stack sizes are on the first track.}}
+{{pic depot | The depot: three slots, each a stop with a train waiting and a gate; the two fCPUs are in the control room beside them.}}
 <ul>
 <li><b>Slots.</b> Three stops named <code>Depot</code>, one train waiting at each. Each slot has a gate (a decider) that lets the order through to its stop only while the aux fCPU is offering it that slot.</li>
-<li><b>Dictionary.</b> Two constants with how many of an item fit in a stack of a wagon's slot. The author gives wood 5, so that a small order already takes several trains.</li>
+<li><b>Dictionary.</b> Two constants with how many of an item fit in a stack of a wagon's slot. The author gives wood 5, so that large orders take several trains; the 400 of this demo fit in one.</li>
 <li><b>Departure memory.</b> A decider that feeds itself keeps a departure until the aux fCPU has seen it and says <code>black</code>.</li>
-<li><b>Start.</b> A power-on pulse and the start switch (below).</li>
+<li><b>One train at a time.</b> A provider is offered only while no train stands there or is on its way: a second order would otherwise book a train that takes on the whole stock.</li>
 </ul>
 
 <h3>The wires</h3>

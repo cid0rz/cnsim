@@ -105,14 +105,14 @@
 
 <h2>How it is verified</h2>
 <h3>Unit tests</h3>
-<p><code>npm test</code> runs vitest over the engine and the content: combinator behaviour, blueprints and saved boards, wire reach, trains, probes and test bench, the live protocol and relay, the mod's rules against a stand-in game, every challenge's reference solution, both showcases delivering in the simulator, the release server and the release packaging.</p>
+<p><code>npm test</code> runs vitest over the engine and the content: combinator behaviour, blueprints and saved boards, wire reach, trains, probes and test bench, the live protocol and relay, the mod's rules against a stand-in game, every challenge's reference solution, the train showcases delivering in the simulator, the release server and the release packaging.</p>
 <h3>Against the game</h3>
 <p><code>npm run game-test</code> starts a private headless Factorio in <code>.game-test/</code>, bound to this computer, with a copy of the mod and extra test commands (<code>factorio-mod/test-runner</code>). Your saves and mods are not touched. It checks:</p>
 <ul>
 <li>every circuit imports, each entity lands where the simulator put it, and wires and settings survive;</li>
 <li>signals on every wired pin, lamp states and colours, display messages and enable conditions, tick by tick;</li>
 <li>item tables, entity sizes, circuit connectors and wire reach against the game's prototypes;</li>
-<li>the live bridge end to end, and both showcases with real trains.</li>
+<li>the live bridge end to end, and the train showcases with real trains.</li>
 </ul>
 <pre>npm run game-test -- -t clock                    # only matching cases
 GAME_BLUEPRINT=my-circuit.txt npm run game-test  # compare your own blueprint</pre>
@@ -125,11 +125,13 @@ GAME_BLUEPRINT=my-circuit.txt npm run game-test  # compare your own blueprint</p
   graph/                       wire networks, connector ids
   engine/                      simulation-world, test-bench, clipboard
   blueprint/                   string ⇄ JSON ⇄ entities
+  mods/                        imported mods: packs, plugins, what is missing
   trains/                      schedules, trains and inserters
   board.ts board-store.ts      saved boards
   share.ts unpack.ts           share links, size limits
   version.ts                   app version and the mod it expects
   live.ts probes.ts pacer.ts   live frames, probes, real-time speed
+src/plugins/                   behaviour plugins that come with the app (fCPU)
 src/renderer/ src/debugger/    board canvas, logic analyzer
 src/ui/components/             panels and dialogs
 src/minigame/                  builder, examples, levels, showcases
