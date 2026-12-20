@@ -1,0 +1,78 @@
+<h2>Exercises</h2>
+<p>Seven things to do with the demo, from watching to changing it. Each says what to do, asks you to predict, and then gives what the <b>simulator</b> measured, to compare with what you see (in the game the trains take slightly different times, so expect the same order of events and close numbers, not the same ticks). Ticks are counted from the moment <b>Run once</b> is turned on, 60 to a second. To run a case again, turn on <b>Reset</b>, wait for the goods to go back, and turn on <b>Run once</b>.</p>
+<p>A requester's order is changed in the constant combinator at its station called <i>what it wants</i> (it says <i>Edit me</i>). In the app, click it and change the number; in the game, open it.</p>
+
+<h3>1. Follow one order</h3>
+<p><b>Do.</b> In CNSim open the CTS 2 example, press play with <b>Run once</b> on, and open the logic analyzer. Find the probes numbered 2, 3 and 4.</p>
+<p><b>Answer from the probes.</b> At what ticks does the depot ask a requester, and which? At what ticks does it ask a provider? When is the first order booked, and how many trains is it?</p>
+<details><summary>Check</summary>
+<p>It says grey = 1 at tick 7 and grey = 2 at tick 16: there is no requester 1, so that question costs nine ticks and gets no answer; requester 2 answers. Then it says yellow = 1, 2, 3 and 4 at ticks 26, 43, 60 and 77, 17 ticks apart: providers 1 to 3 do not exist, and provider 4 has the wood. The order is booked at tick 95, one train.</p>
+<p><b>What to take away.</b> The depot counts up from 1 and asks every number, whether a station has it or not. Asking costs time for every number, and the cost is paid again for each order.</p>
+</details>
+
+<h3>2. What a number costs</h3>
+<p><b>Predict.</b> If the wood were at provider 5, or at 6, when would the first order be booked? And if only requester 3 wanted anything (set the other two to 0), or only requester 7?</p>
+<details><summary>Check</summary>
+<table>
+<thead><tr><th>Case</th><th>Order booked (tick)</th></tr></thead>
+<tbody>
+<tr><td>wood at provider 4 (the demo), requester 2</td><td>95</td></tr>
+<tr><td>wood at provider 5, requester 2</td><td>112</td></tr>
+<tr><td>wood at provider 6, requester 2</td><td>129</td></tr>
+<tr><td>wood at provider 4, only requester 3 wants</td><td>104</td></tr>
+<tr><td>wood at provider 4, only requester 7 wants</td><td>140</td></tr>
+</tbody>
+</table>
+<p>17 ticks for each provider number the depot asks, 9 for each requester number. To move the wood in the game, take it out of provider 4's chests and put it in the chests of provider 5 or 6 (the save gives you cheat mode).</p>
+<p>A system with providers numbered up to 40 would spend about 40 × 17 = 680 ticks (11 seconds) asking providers, for <em>one</em> order. That is the cost the CTCS was written to avoid; see <a href="https://cid0rz.github.io/cnsim/compare.html">the comparison</a>.</p>
+</details>
+
+<h3>3. Who is served first?</h3>
+<p><b>Predict.</b> Make requester 2 want copper plates and requester 7 want wood (change the item in each <i>what it wants</i> constant), keeping 400. In which order do the requesters receive their goods?</p>
+<details><summary>Check</summary>
+<p>Requester 2 (now copper) first, at tick 2250; then 3 (iron plates), at 2442; then 7 (now wood), at 2686. In the demo the order was 2, 3, 7 as well (2078, 2408, 2818): the depot goes by <b>requester number</b>, not by goods or by provider. Which goods a requester wants only changes how far the depot has to go to find a provider, and how far the train has to travel.</p>
+</details>
+
+<h3>4. An order of more than one train</h3>
+<p><b>Do.</b> Change what requester 2 wants to 800, then 1000, 2000 and 4000 wood. Write down how many trains are booked (the probe <i>4 · trains booked</i>), and when each requester is filled.</p>
+<details><summary>Check</summary>
+<table>
+<thead><tr><th>Requester 2 wants</th><th>Trains booked</th><th>Requester 2 filled</th></tr></thead>
+<tbody>
+<tr><td>400 (the demo)</td><td>1</td><td>2078</td></tr>
+<tr><td>800</td><td>2</td><td>3135</td></tr>
+<tr><td>1000</td><td>2</td><td>3495</td></tr>
+<tr><td>2000</td><td>3</td><td>5488</td></tr>
+<tr><td>4000</td><td>6</td><td>9620</td></tr>
+</tbody>
+</table>
+<p>The others wait too. With 4000 wood requested, the iron requester is filled at tick 9568 (2408 in the demo) and the copper requester at 11033 (2818). One depot, one question at a time: a big order keeps everybody behind it waiting. Compare the same exercise in <a href="ctcs-handbook.html#exercises">the CTCS</a>, where it does not.</p>
+</details>
+
+<h3>5. The smallest order</h3>
+<p><b>Predict.</b> Requester 2 wants 99 wood; then 100. What happens?</p>
+<details><summary>Check</summary>
+<p>With 99 nothing is ever booked; with 100 the order is booked at tick 95 and delivered at tick 1358. The requester books from 100 items missing (line 10 of <code>REQU.asm</code>, <code>bge r2 100 :listen</code>; the published program says 1000). Below that it does not ask, however long you wait: it looks at its stock again every five seconds (<code>slp 300</code>) and finds the same shortfall.</p>
+</details>
+
+<h3>6. Two requesters want the same goods</h3>
+<p><b>Predict.</b> Make requester 3 want 400 wood as well. Who waits, and for what?</p>
+<details><summary>Check</summary>
+<p>Requester 2 is served as before (tick 2078). The other wood requester, 3, is filled at tick 4344, and the copper requester, 7, which did not change, at 4288 instead of 2818. Provider 4 serves one train at a time: it is offered to the depot only while no train stands there or is on its way (<a href="#the-stations">the depot</a>, last bullet), so the second wood order cannot be placed until the first train has gone. The copper requester is filled later than in the demo as well; what the depot does in the meantime is in <a href="#one-order-tick-by-tick">the tick-by-tick chapter</a>, and the probes show it.</p>
+</details>
+
+<h3>7. Read a program</h3>
+<p><b>Do.</b> Open <code>REQU.asm</code> in <a href="#the-six-programs">the programs chapter</a> and answer without running anything:</p>
+<ol>
+<li>What does the requester do at <code>:check_req</code> when it lacks fewer than 100 items?</li>
+<li>What is it waiting for at <code>:listen</code>, and what makes it answer?</li>
+<li>What does it send at <code>:answer</code>, in what order?</li>
+</ol>
+<details><summary>Check</summary>
+<ol>
+<li>It sleeps 300 ticks (five seconds) and looks again: <code>bge r2 100 :listen</code> falls through to <code>slp 300</code> and then <code>jmp :check_req</code>.</li>
+<li>For a <code>grey</code> signal whose value is its own station number (kept in <code>r3</code>): <code>bne r1 r3 :listen</code> sends it back to wait if the number is someone else's.</li>
+<li>On its output, one after another: its station number, the number of locomotives, the number of wagons, how much it needs, and a zero to end.</li>
+</ol>
+<p>Then do the same for <code>PROV.asm</code>: what does a provider say with <code>green</code>, and when?</p>
+</details>

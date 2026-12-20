@@ -1,5 +1,5 @@
 # Publishes the handbooks, self-contained HTML files, as the repository's GitHub Pages site: the
-# CNSim handbook at the root, and the CTS and CTCS showcases listed at showcases.html.
+# CNSim handbook at the root, and the CTS and CTCS showcases listed at showcases.html, and their comparison.
 # Switch it on once: Settings > Pages > Source: GitHub Actions.
 name: handbook
 
@@ -29,7 +29,7 @@ jobs:
       - run: |
           mkdir -p site/archive
           cp docs/cnsim-handbook.html site/index.html
-          cp docs/site/showcases.html docs/cts-handbook.html docs/ctcs-handbook.html site/
+          cp docs/site/showcases.html docs/site/compare.html docs/cts-handbook.html docs/ctcs-handbook.html site/
           cp docs/archive/*.html site/archive/
       - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5

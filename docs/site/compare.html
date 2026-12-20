@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CTS and CTCS compared</title>
+<style>
+:root{color-scheme:light dark}
+body{font:16px/1.6 system-ui,sans-serif;max-width:50rem;margin:0 auto;padding:2rem 1.25rem}
+h1{line-height:1.2} h2{margin-top:2rem} li{margin:.4rem 0} small{opacity:.75}
+table{border-collapse:collapse;width:100%;margin:1rem 0;font-size:.95rem}
+th,td{border:1px solid #8885;padding:.4rem .6rem;text-align:left;vertical-align:top}
+th{background:#8882}
+.wide{overflow-x:auto}
+.note{border-left:4px solid #8886;padding:.2rem 1rem;margin:1rem 0;background:#8881}
+</style></head>
+<body>
+<p><a href="showcases.html">&larr; Train systems</a></p>
+<h1>CTS and CTCS compared</h1>
+<p>Two train dispatchers in fCPU assembly, designed and programmed by <b>cid0rz</b>. They are two designs chosen under the author's own constraints: interests, time and capabilities. They are not the only ways to do it. The author saw that the first one, which polls, was slow on large systems, and wrote the second to improve on that substantially.</p>
+<p>This page puts the two side by side. Everything marked <b>measured</b> was run in the CNSim simulator on the demo boards (three providers, three requesters). Everything marked <b>model</b> is an estimate from those measurements. Large systems were <em>not</em> measured: the demo boards are built for three stations of each kind and cannot be resized.</p>
+
+<h2>The idea</h2>
+<div class="wide"><table>
+<thead><tr><th></th><th><a href="cts-handbook.html">CTS</a> (the polling system)</th><th><a href="ctcs-handbook.html">CTCS</a> (the concurrent system)</th></tr></thead>
+<tbody>
+<tr><td>How a provider is found</td><td>The depot asks requester 1, 2, 3&hellip; one after another until one needs something, then asks provider 1, 2, 3&hellip; until one can fill it.</td><td>A round: every requester bids for a channel at random and says what it needs, all at once; every provider reads all the requests at once and bids for one; collisions try again.</td></tr>
+<tr><td>Who talks</td><td>One at a time: the depot asks, one station answers.</td><td>Everybody on one red wire at the same time, like a radio net.</td></tr>
+<tr><td>Orders in flight</td><td>One order is booked at a time; the next waits.</td><td>Every order that fits is booked in the same round.</td></tr>
+<tr><td>Chance</td><td>None. The same run every time.</td><td>Random choice of channel and of request. Runs differ in the game.</td></tr>
+<tr><td>Instructions used</td><td>Plain scalar instructions only.</td><td>The vector coprocessor (<code>xmov</code>, <code>xflt</code>, <code>xmax</code>&hellip;).</td></tr>
+<tr><td>Timing</td><td>No timing line needed changing for the demo (only signal names, the goods and the sleep and threshold of the requester).</td><td>Pulses one tick long; the coprocessor's few ticks decide whether a pulse is caught. Four lines needed retiming for the mod version used here (<a href="ctcs-handbook.html#the-timing-of-the-vector-coprocessor">why</a>).</td></tr>
+<tr><td>The depot</td><td>Three slots, each a stop with a train.</td><td>One station for each channel, each with its own track and train.</td></tr>
+<tr><td>Size of the programs</td><td>Six programs, 194 lines in all.</td><td>Six programs, 293 lines in all.</td></tr>
+</tbody>
+</table></div>
+
+<h2>What happened in the demo (measured)</h2>
+<p>Ticks from <b>Run once</b>, 60 to a second. The CTCS has dice; the ranges are over nine seeds.</p>
+<div class="wide"><table>
+<thead><tr><th>Case</th><th>CTS</th><th>CTCS</th></tr></thead>
+<tbody>
+<tr><td>One order booked (400 wood)</td><td>95</td><td>442</td></tr>
+<tr><td>The goods delivered for that order</td><td>2078</td><td>2451</td></tr>
+<tr><td>Three orders: last one booked</td><td>505</td><td>470 (all three at once)</td></tr>
+<tr><td>Three orders: last goods delivered</td><td>2818</td><td>2667 to 2730</td></tr>
+<tr><td>Wood at a higher provider number, order booked</td><td>95, 112, 129 for providers 4, 5, 6</td><td>442 at 7, 8 and 9</td></tr>
+<tr><td>Two requesters want the same goods: the copper requester is delivered at</td><td>4288 (2818 in the demo)</td><td>2667 (as in the demo)</td></tr>
+<tr><td>One requester asks for 4000 wood: the iron and copper requesters are delivered at</td><td>9568 and 11033 (2408 and 2818)</td><td>2621 and 2667 (as in the demo)</td></tr>
+</tbody>
+</table></div>
+<p>With one order and a small system the CTS is clearly quicker to book (95 against 442 ticks) and also to deliver. By three orders the two are nearly level on booking, and the CTCS delivers the last goods a little sooner. The exercises at the end of each handbook reproduce these numbers.</p>
+
+<h2>Why the CTCS scales better (model)</h2>
+<p>The cost of finding goods in the CTS grows with the numbers it has to go through. In the demo the depot spends 9 ticks on each requester number and 17 on each provider number it asks, counted from 1 whether or not a station has that number. That is measured (the order is booked at tick 95, 112 and 129 with the wood at provider 4, 5 and 6; 104 and 140 with only requester 3, or only requester 7, asking). It is paid again for every order, one order after another.</p>
+<p>The CTCS round takes about the same time wherever the goods are and however many orders there are: 442 ticks for one order or two, 470 for three, and the same for any provider holding the wood. Only collisions add to it, and the dice settle those in a few tries.</p>
+<div class="note">Put together, as an <b>estimate</b>: a CTS order for a good held at provider number <i>p</i>, asked for by requester number <i>r</i>, takes about 95 + 17 &times; (<i>p</i> &minus; 4) + 9 &times; (<i>r</i> &minus; 2) ticks to book and the next order starts after it. A system with providers up to number 40 would spend about 680 ticks asking providers for each order. The CTCS keeps its fixed 440 or so ticks for all the orders of the round. I have not built or run a system that large, so the crossover for your own layout is not known; this is the shape of the argument, not a measurement.</div>
+
+<h2>What the CTCS costs</h2>
+<ul>
+<li><b>Timing.</b> It depends on a handful of ticks. As published, in the version of the mod used here, the round never books (measured, in the simulator and in the private game); four lines were retimed. A different version of the mod may need different numbers.</li>
+<li><b>Chance.</b> Rounds differ from run to run, and a round with no order is part of the system. In the simulator it is repeatable only because the dice are seeded.</li>
+<li><b>A provider books one request per round.</b> Two requests for goods that only one provider has take two rounds (measured: the second waits until tick 4979).</li>
+<li><b>More to read.</b> 293 lines against 194, and the vector instructions on top.</li>
+</ul>
+
+<h2>What the CTS costs</h2>
+<ul>
+<li><b>Orders in a line.</b> One depot, one question at a time: a big order keeps every other waiting (measured, above).</li>
+<li><b>Time grows with the station numbers.</b> And again for every order.</li>
+</ul>
+
+<h2>Which to start with</h2>
+<p>Read the CTS first: it is shorter, deterministic, and every step can be followed on the probes. Then read the CTCS to see what changes when the same job is done concurrently, and why the timing of the vector instructions matters.</p>
+<p><small>Unofficial fan project, not affiliated with Wube Software. The programs are cid0rz's (MIT licence). Numbers: CNSim 0.11.0 simulator, fCPU 0.5.1, Factorio 2.1.24.</small></p>
+</body></html>

@@ -79,11 +79,12 @@ The app does not contain the game's art. Where Factorio is installed it reads th
 | | |
 |---|---|
 | **[Handbook](https://cid0rz.github.io/cnsim/)** | Every feature, the architecture and the rail dispatcher 2.0 step by step, with pictures and clips. Also one offline file: [docs/cnsim-handbook.html](docs/cnsim-handbook.html). |
-| [CTS handbook](docs/cts-handbook.html) | cid0rz's polling train system in fCPU assembly, version 2: the control room and switches, the six programs, one order tick by tick, with pictures and clips from the game (one HTML file, opens offline). |
-| [CTCS handbook](docs/ctcs-handbook.html) | The same for the concurrent system: channels, collisions, vector instructions, the timing measured in the game. |
+| [CTS handbook](https://cid0rz.github.io/cnsim/cts-handbook.html) | cid0rz's polling train system in fCPU assembly, version 2: the control room and switches, the six programs, one order tick by tick, with pictures and clips from the game (also one HTML file for offline use, `docs/cts-handbook.html`). |
+| [CTCS handbook](https://cid0rz.github.io/cnsim/ctcs-handbook.html) | The same for the concurrent system: channels, collisions, vector instructions, the timing measured in the game. |
+| [CTS and CTCS compared](https://cid0rz.github.io/cnsim/compare.html) | The two designs side by side: what each costs, what was measured on the demo boards, and why the second scales better. Each handbook ends with exercises. |
 | [What is cid0rz's and what was added](docs/fcpu-showcases-authorship.md) | Where the author's design and programs end and the CNSim demo begins, and the bugs fixed. |
 | [Plugin guide](docs/plugins.md) | Write the behaviour of a mod's entities yourself. |
-| Archive | Version 1 of the fCPU showcases: [CTS](docs/archive/cts-v1-handbook.html), [CTCS](docs/archive/ctcs-v1-handbook.html). |
+| Archive | Version 1 of the fCPU showcases: [CTS](https://cid0rz.github.io/cnsim/archive/cts-v1-handbook.html), [CTCS](https://cid0rz.github.io/cnsim/archive/ctcs-v1-handbook.html). |
 | [Rail dispatcher 2.0 guide](docs/rail-dispatcher-2.0-guide.md) | Learn the train logistics showcase: how it runs, how every row works, exercises. Also [1.0](docs/rail-dispatcher-1.0-how-it-works.md), the [design](docs/rail-dispatcher-2.0-design.md) and the [plan](docs/rail-dispatcher-2.0-plan.md). |
 | [factorio-mod/README.md](factorio-mod/README.md) | The mod: setup, use, what is tested and what needs a real player |
 | [CHANGELOG.md](CHANGELOG.md) | What changed in the app (the mod has its own, in `factorio-mod/cnsim-bridge/changelog.txt`) |

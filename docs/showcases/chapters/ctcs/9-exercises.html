@@ -1,0 +1,79 @@
+<h2>Exercises</h2>
+<p>Eight things to do with the demo, from watching a round to changing a program. Each says what to do, asks you to predict, and then gives what the <b>simulator</b> measured, to compare with what you see. Ticks are counted from the moment <b>Run once</b> is turned on, 60 to a second. In the game the dice are not the simulator's, so rounds differ from run to run and a few trains take slightly different times: expect the same shape, not the same ticks. To run a case again, turn on <b>Reset</b>, wait for the goods to go back, and turn on <b>Run once</b>.</p>
+<p>A requester's order is changed in the constant combinator at its station called <i>what it wants</i> (it says <i>Edit me</i>). In the app, click it and change the number; in the game, open it.</p>
+
+<h3>1. Follow the rounds</h3>
+<p><b>Do.</b> In CNSim open the CTCS 2 example, press play with <b>Run once</b> on, and open the logic analyzer. Look at the probes numbered 2 to 6.</p>
+<p><b>Answer from the probes.</b> How many rounds start (probe 2) before the booking is over (probe 6)? In the round that books, how many times does the server call for channel bids (probe 3), and why?</p>
+<details><summary>Check</summary>
+<p>Rounds start at ticks 16, 74 and 234; the booking is over at tick 470, and the next round starts at 516. The first two book nothing: in the second, the server calls for bids at 92 and says yellow at 103, nobody answers, and it waits a hundred ticks and starts again (the <code>:wait</code> at the end of <code>CCKey-S.asm</code>). In the round of tick 234 it calls for bids twice, at 252 and 280: two requesters chose the same channel, and it says pink again until no channel reads more than 1 (the loop at <code>:assign_ch</code>). Then yellow at 291 and 387 (the requests go out), cyan at 425 and 445 (the providers bid, collide and bid again), and green at 470.</p>
+</details>
+
+<h3>2. Does it matter which provider has the goods?</h3>
+<p><b>Predict.</b> In the CTS, wood at a higher provider number was booked later. Put the wood at provider 8, then 9 instead of 7 (in the game, move it from chest to chest; you have cheat mode) and watch probe 6. When is the first booking over?</p>
+<details><summary>Check</summary>
+<table>
+<thead><tr><th>Wood at</th><th>Booking over (tick)</th><th>Requester filled (tick)</th></tr></thead>
+<tbody>
+<tr><td>provider 7</td><td>442</td><td>2451</td></tr>
+<tr><td>provider 8</td><td>442</td><td>2518</td></tr>
+<tr><td>provider 9</td><td>442</td><td>2586</td></tr>
+</tbody>
+</table>
+<p>(One requester asking.) Booking takes the same time wherever the goods are, because every provider listens at once. The goods arrive later from a provider that is further along the track: that is the train's journey, not the dispatcher.</p>
+</details>
+
+<h3>3. How much does a request cost?</h3>
+<p><b>Predict.</b> The demo books three orders in one round, at tick 470. How long does one order take? Two? (Set the wants of the others to 0.)</p>
+<details><summary>Check</summary>
+<p>One order: booked at tick 442. Two: 442. Three: 470. A round takes about 440 ticks (7 seconds) before it books; more orders added 28 ticks here. It does not grow with the number of orders the way the CTS does. In the CTS the same three orders were booked at ticks 95, 257 and 505, one after another.</p>
+</details>
+
+<h3>4. Two requesters want the same goods</h3>
+<p><b>Predict.</b> Make requester 2 want 400 wood as well. There is only one wood provider, and it bids for one request per round. Who is filled when?</p>
+<details><summary>Check</summary>
+<p>Requester 2 (wood) at tick 2557 and the copper requester at 2667, which is as in the demo. Requester 1, the other wood requester, waits for the next round: tick 4979. The copper requester is not held up. In the CTS the same case delayed the copper requester from 2818 to 4288.</p>
+</details>
+
+<h3>5. A big order</h3>
+<p><b>Predict.</b> Change what requester 1 wants to 4000 wood. Who waits?</p>
+<details><summary>Check</summary>
+<p>Requester 1 is filled at tick 9599. The iron and copper requesters are filled at 2621 and 2667, as in the demo. The big order books many trains in the same round as the small ones and the three providers load at once. In the CTS, 4000 wood put the iron requester at 9568 and the copper requester at 11033. Both systems take as long as they must to move 4000 wood; only the CTCS lets the others go past.</p>
+</details>
+
+<h3>6. The smallest order</h3>
+<p><b>Predict.</b> Requester 1 wants 99 wood; then 100.</p>
+<details><summary>Check</summary>
+<p>With 99 nothing is booked, ever: the requester asks from 100 items missing (<code>bge r6 100 :make_req</code> in <code>CCREQ.asm</code>; the published program says 1000). With 100 the booking is over at tick 442 and the wood is delivered at tick 1731.</p>
+</details>
+
+<h3>7. Break the timing</h3>
+<p><b>Do.</b> The chapter on the vector coprocessor lists four lines the board changes. Put one back as the author published it and run the demo. In the app, open the channel server (<code>CCKey-S.asm</code>) and edit the line; in the game the fCPU's editor does the same.</p>
+<ol>
+<li>Line 21: <code>slp 9</code> back to <code>slp 8</code>.</li>
+<li>Line 24: <code>slp 80</code> back to <code>slp 58</code>.</li>
+<li>Line 44: <code>slp 13</code> back to <code>slp 10</code>.</li>
+</ol>
+<details><summary>Check</summary>
+<ol>
+<li>Nothing is ever booked (the demo ran 6000 ticks, a hundred seconds, with no order delivered): the server looks at the wire one tick before the requesters' numbers arrive, sees nothing, and starts over, round after round.</li>
+<li>The round books, late (tick 614 instead of 470), and the wood requester still has nothing after 6000 ticks. The handbook's reason: a provider needs about 78 ticks to filter the requests, and the second yellow comes sooner.</li>
+<li>Booked at tick 467 and delivered at 2476: it still works. This is the loosest of the four lines in this demo; the handbook's reason for 13 (a provider needs a few ticks more to count its trains) did not show in this run.</li>
+</ol>
+<p><b>What to take away.</b> A system of one-tick pulses depends on a few ticks, and the vector instructions take more than one. This is also the part of the CTCS that is hardest to move to a different version of the fCPU mod.</p>
+</details>
+
+<h3>8. Read a program</h3>
+<p><b>Do.</b> Open <code>CCKey-S.asm</code> in <a href="#the-six-programs">the programs chapter</a> and answer without running anything:</p>
+<ol>
+<li>What makes the server say pink again?</li>
+<li>What does it do when nobody asks (<code>beq cnm2 0 :wait</code>)?</li>
+<li>How many times may it say cyan, and what does it say after the last try?</li>
+</ol>
+<details><summary>Check</summary>
+<ol>
+<li>After pink it copies the red wire and takes the largest value (<code>xmax r1 mem1</code>); if it is more than 1, two requesters chose the same channel, and it sleeps 16 ticks and says pink again (<code>ble r1 1 :allow_comm</code> falls through to <code>slp 16</code> and <code>jmp :assign_ch</code>).</li>
+<li>It sleeps a hundred ticks, says white (which the board turns into the restart) and begins a new round.</li>
+<li>It counts the tries in <code>r8</code>; at 10 (<code>bge r8 10 :end_v</code>) it says cyan with the value −1, clears the output, and the program runs on into <code>:confirm</code>.</li>
+</ol>
+</details>
